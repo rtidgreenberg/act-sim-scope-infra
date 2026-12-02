@@ -33,8 +33,7 @@
   const LINK_STATS_URL = `${HTTP_ORIGIN}/api/link_stats`;
   const WS_URL = `${WS_ORIGIN}/ws`;
   const ASSIGN_URL = `${HTTP_ORIGIN}/api/team_assignment`;
-  const STATUS_MODE_URL = `${HTTP_ORIGIN}/api/status_resolution`;
-  const PLATFORM_STATUS_URL = `${HTTP_ORIGIN}/api/platform_status`;
+  const PLATFORM_TOPICS_URL = `${HTTP_ORIGIN}/api/platform_topics`;
   const REST_REFRESH_MS = 500;
   let websocketConnected = false;
 
@@ -60,13 +59,13 @@
   const KNOWN_NODE_COLOR = EDGE_SOURCE_COLOR.mesh_status;
   const PLACEHOLDER_NODE_COLOR = EDGE_SOURCE_COLOR.peers_seen;
   const RECONNECT_DELAY_MS = 3000;
-  const STATUS_LEVEL_FRESH_MS = 5000;
   const WAN_FILTER_REPORT_STALE_MS = 8000;
   const WAN_FILTER_SNAPSHOT_STALE_MS = 35000;
   const LINK_MESSAGE_AGE_WARN_MS = 5000;
   const HEARTBEAT_RTT_MAX_AGE_MS = 32000;
 
-  const platformStatusCache = new Map(); // nodeId -> {primary, detail, debug, updated_at}
+  const topicViews = new Map();
+  const pendingWrites = new Set();
   let latestLinkStatsRows = [];
   const knownLinkPairs = new Map();
   const MAX_ACTIVITY_ENTRIES = 100;
@@ -144,12 +143,19 @@
   const PLATFORM_PIN_X_SPACING = 210; // 140 * 1.5 (2026-07-23, user ask: widen 50%)
   const PLATFORM_ROW_Y_FIELDS = { y: PLATFORM_PIN_Y, fixed: { x: true, y: true } };
   const nodeRates = new Map(); // node name -> capture-time DDS rate history
-  const RESOLUTION_BADGES = {
-    all: { label: "ALL", color: "#3aa655" },
-    init: { label: "INIT", color: "#8a94a6" },
-    mission: { label: "MISSION", color: "#e0b84d" },
-    debug: { label: "DEBUG", color: "#e6553a" },
-  };
+  function reportedMissionState(node) {
+    const view = topicViews.get(node.id);
+    if (view) return missionLabel(view.snapshot?.mission_state);
+    if (node.presence !== "PRESENCE_ALIVE") return "Unknown";
+    const phase = node.health?.receive_state;
+    if (["TRANSIT", "ORBIT", "RTB", "HOLDING"].includes(phase)) return "Mission";
+    if (["IDLE", "COMPLETE", "CANCELLED", "Init"].includes(phase)) return "Idle";
+    return "Unknown";
+  }
+
+  function missionLabel(state) {
+    return state === "Idle" || state === "Mission" ? state : "Unknown";
+  }
 
   function relayoutPlatformRow() {
     const rowNodes = nodes.get({ filter: (node) => node.kind === "peer" || node.kind === "placeholder" });
@@ -546,28 +552,29 @@
       }
       ctx.font = "10px sans-serif"; ctx.fillStyle = "#d7efff"; ctx.textAlign = "center";
       const mission = boat.mission || {};
-      ctx.fillText(`${team[0]} · ${mission.phase || "IDLE"} · ${mission.waypoint_index || 0}/${mission.waypoints_total || 0}`,
+      ctx.fillText(`${team[0]} · ${mission.phase || "Unknown"} · ${mission.waypoint_index || 0}/${mission.waypoints_total || 0}`,
         position.x, position.y + 68);
       ctx.restore();
     });
-    nodes.get({ filter: (node) => node.kind === "peer" && node.resolutionMode }).forEach((node) => {
-      const badge = RESOLUTION_BADGES[node.resolutionMode];
+    nodes.get({ filter: isPlatform }).forEach((node) => {
+      const state = reportedMissionState(node);
+      const label = `Mission state: ${state}`;
       const position = network.getPositions([node.id])[node.id];
-      if (!badge || !position) return;
+      if (!position) return;
       ctx.save();
       ctx.font = "bold 9px sans-serif";
-      const width = ctx.measureText(badge.label).width + 12;
+      const width = ctx.measureText(label).width + 12;
       const height = 17;
       const x = position.x - width / 2;
       const y = position.y - 34;
-      ctx.fillStyle = badge.color;
+      ctx.fillStyle = state === "Mission" ? "#705a19" : "#505869";
       ctx.beginPath();
       ctx.roundRect(x, y, width, height, 4);
       ctx.fill();
       ctx.fillStyle = "#ffffff";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
-      ctx.fillText(badge.label, position.x, y + height / 2);
+      ctx.fillText(label, position.x, y + height / 2);
       ctx.restore();
     });
     nodes.get({ filter: (node) => node.kind === "peer" }).forEach((node) => {
@@ -740,88 +747,8 @@
     return detailSection(node.id, "wan-filters", "Observed WAN filters", html);
   }
 
-  function badge(label, active) {
-    const bg = active ? "#3aa655" : "#3a3f4a";
-    const fg = active ? "#ffffff" : "#c7ccd3";
-    return `<span style="display:inline-block;margin-right:6px;padding:2px 8px;` +
-      `border-radius:10px;background:${bg};color:${fg};font-size:11px;` +
-      `text-transform:uppercase;">${label}</span>`;
-  }
-
-  function summarizeTopicGroup(groupObj) {
-    const keys = Object.keys(groupObj || {});
-    if (!keys.length) return "(no samples)";
-    return keys.map((k) => {
-      const sample = groupObj[k] || {};
-      // Flat status types (detail, mission, debug, etc.) have fields at top level;
-      // legacy base_type-wrapped types have msg.payload. Show a compact summary of
-      // the most informative fields for either layout.
-      if (sample.msg && sample.msg.payload) {
-        const payload = (sample.msg.payload || []).slice(0, 5).join(",");
-        const sourceType = sample.msg.source_type || "-";
-        return `${k} [${sourceType}] payload:[${payload}]`;
-      }
-      // Flat struct: pick up to 4 non-key, non-timestamp numeric/string fields.
-      const skip = new Set(["source", "timestamp"]);
-      const fields = Object.keys(sample)
-        .filter((f) => !skip.has(f) && sample[f] != null)
-        .slice(0, 4)
-        .map((f) => {
-          const v = sample[f];
-          return `${f}=${typeof v === "number" ? v.toFixed(1) : v}`;
-        });
-      return `${k}: ${fields.join(", ") || "(empty)"}`;
-    }).join("<br>");
-  }
-
-  // Route-name → badge-label mapping. The router config names routes by the topic they
-  // forward; the badge labels are the user-facing resolution modes.
-  const ROUTE_BADGE_MAP = {
-    platform_init_status: "init",
-    platform_detail_status: "mission",
-    platform_debug_status: "debug",
-  };
-
-  // Extract per-route operational state from health.routes (populated by the C++ router in
-  // RouterHealth). Returns { init: "ROUTE_ENABLED"|..., mission: ..., debug: ... } or {}
-  // if no routes array is present (e.g. before router populates it).
-  function routeStatesFromHealth(health) {
-    const result = {};
-    if (!health || !Array.isArray(health.routes)) return result;
-    health.routes.forEach((rs) => {
-      const label = ROUTE_BADGE_MAP[rs.route_name];
-      if (label) result[label] = rs.state;
-    });
-    return result;
-  }
-
-  function resolutionModeFromHealth(health) {
-    if (health && health.reporting_policy === "always_on") return "all";
-    const routeStates = routeStatesFromHealth(health);
-    if (routeStates.debug === "ROUTE_ENABLED") return "debug";
-    if (routeStates.mission === "ROUTE_ENABLED") return "mission";
-    return "init";
-  }
-
-  function routeBadge(label, routeState) {
-    // Green = route enabled/forwarding; amber = waiting/resolving; red = error; grey = disabled/unknown
-    let bg, fg;
-    switch (routeState) {
-      case "ROUTE_ENABLED":
-        bg = "#3aa655"; fg = "#ffffff"; break;
-      case "ROUTE_WAITING_FOR_DISCOVERY":
-      case "ROUTE_RESOLVING":
-        bg = "#c9a227"; fg = "#ffffff"; break;
-      case "ROUTE_DEGRADED":
-      case "ROUTE_ERROR":
-        bg = "#cc4444"; fg = "#ffffff"; break;
-      default: // ROUTE_DISABLED or not present
-        bg = "#3a3f4a"; fg = "#c7ccd3"; break;
-    }
-    const safeTitle = (routeState || "unknown").replace(/[&<>"']/g, "");
-    return `<span style="display:inline-block;margin-right:6px;padding:2px 8px;` +
-      `border-radius:10px;background:${bg};color:${fg};font-size:11px;` +
-      `text-transform:uppercase;" title="${safeTitle}">${label}</span>`;
+  function isPlatform(node) {
+    return node?.kind === "peer" && node.health?.role === "platform";
   }
 
   const routerDiagnosticsCache = new Map();
@@ -849,46 +776,29 @@
   }, 2000);
   refreshRouterDiagnostics();
 
+  function writerEvidence(topic) {
+    if (topic.observed != null && !currentWriterEvidence(topic)) return "WAN filter unknown: observation expired";
+    if (topic.verification === "verified" && topic.observed === topic.selected) {
+      return `WAN filter verified ${topic.observed ? "on" : "off"}`;
+    }
+    if (topic.verification === "mismatch" && typeof topic.observed === "boolean") {
+      return `Mismatch: WAN filter ${topic.observed ? "on" : "off"}, requested ${topic.selected ? "on" : "off"}`;
+    }
+    return `WAN filter unknown${topic.verification_reason ? ": " + topic.verification_reason : ""}`;
+  }
+
+  function currentWriterEvidence(topic) {
+    return Number.isFinite(topic.evidenceUntil) && performance.now() < topic.evidenceUntil;
+  }
+
   function renderPlatformDataSection(nodeId) {
-    // Derive badge state from route status in RouterHealth (authoritative, comes over WAN)
     const nodeObj = nodes.get(nodeId);
     const health = nodeObj && nodeObj.health;
-    const routeStates = routeStatesFromHealth(health);
-    const hasRouteData = Object.keys(routeStates).length > 0;
-
-    // Route-status-driven badges (primary signal: the router knows its own route states)
-    let badgeHtml;
-    if (health && health.reporting_policy === "always_on") {
-      badgeHtml = routeBadge("all reports (always on)", "ROUTE_ENABLED");
-    } else if (hasRouteData) {
-      badgeHtml = routeBadge("init", routeStates.init) +
-                  routeBadge("mission", routeStates.mission) +
-                  routeBadge("debug", routeStates.debug);
-    } else {
-      // Fallback: data-freshness badges (legacy, before router populates routes)
-      const data = platformStatusCache.get(nodeId);
-      if (!data) {
-        return `<div class="detail-note">No route status or platform data yet.</div>`;
-      }
-      const now = Date.now();
-      const initAge = Math.max(0, now - (data.init_updated_at || data.updated_at || 0));
-      const missionAge = Math.max(0, now - (data.mission_updated_at || data.updated_at || 0));
-      const debugAge = Math.max(0, now - (data.debug_updated_at || data.updated_at || 0));
-      const initActive = Object.keys(data.init || {}).length > 0 && initAge < STATUS_LEVEL_FRESH_MS;
-      const missionActive = Object.keys(data.mission || {}).length > 0 && missionAge < STATUS_LEVEL_FRESH_MS;
-      const debugActive = Object.keys(data.debug || {}).length > 0 && debugAge < STATUS_LEVEL_FRESH_MS;
-      badgeHtml = badge("init", initActive) + badge("mission", missionActive) + badge("debug", debugActive);
-    }
-
-    // Platform data section (still shows actual samples when available)
-    const data = platformStatusCache.get(nodeId);
-    const age = data ? Math.max(0, Date.now() - (data.updated_at || 0)) : null;
-
-    let platformHtml = `<div class="detail-row"><span class="k">resolution</span><span class="v">` +
-      badgeHtml + `</span></div>`;
+    const view = topicViews.get(nodeId);
+    let platformHtml = detailRow("Mission state", reportedMissionState(nodeObj));
     if (health && health.receive_profile) {
-      platformHtml += detailRow("WAN receive profile", escHtml(health.receive_profile)) +
-                      detailRow("local mission state", escHtml(health.receive_state));
+      platformHtml += detailRow("WAN receive profile", escHtml(health.receive_profile));
+      if (health.receive_state) platformHtml += detailRow("Platform-reported phase", escHtml(health.receive_state));
       if (health.receive_profile === "Init" || health.receive_profile === "ActiveMission") {
         const interests = health.receive_profile === "ActiveMission"
           ? "C2: Mission, Team; fleet navigation: PlatformStatus; same-team peers: PlatformMissionStatus, ContactReport"
@@ -900,14 +810,31 @@
       }
     }
 
-    if (data) {
-      platformHtml += detailRow("init data", summarizeTopicGroup(data.init)) +
-                      detailRow("mission data", summarizeTopicGroup(data.mission)) +
-                      detailRow("debug data", summarizeTopicGroup(data.debug)) +
-                      detailRow("status age", `${age} ms`);
+    if (view?.message) platformHtml += `<p role="status">${escHtml(view.message)}</p>`;
+    if (view?.snapshot) {
+      const verified = view.snapshot.topics.filter(t =>
+        t.selected && t.verification === "verified" && t.observed === true && currentWriterEvidence(t));
+      platformHtml += detailRow("Verified enabled",
+        verified.length ? verified.map(t => escHtml(t.name)).join(", ") : "None verified");
+      const selected = view.snapshot.topics.filter(topic => topic.selected);
+      const mismatches = view.snapshot.topics.filter(topic => !topic.selected && topic.verification === "mismatch");
+      for (const topic of mismatches) {
+        platformHtml += detailRow(escHtml(topic.name), escHtml(writerEvidence(topic)));
+      }
+      if (!selected.length) platformHtml += `<p>No topics requested.</p>`;
+      for (const topic of selected) {
+        platformHtml += `<strong>Requested: ${escHtml(topic.name)}</strong><p>${escHtml(writerEvidence(topic))}</p>`;
+        if (topic.sample_available === false) {
+          platformHtml += `<p>${escHtml(topic.reason || "Original sample unavailable.")}</p>`;
+        } else if (typeof topic.sample_json !== "string") {
+          platformHtml += `<p>Waiting for fresh data…</p>`;
+        } else {
+          platformHtml += `<pre class="platform-sample">${escHtml(topic.sample_json)}</pre>`;
+        }
+      }
     }
 
-    let html = detailSection(nodeId, "platform-data", "Platform Data", platformHtml);
+    let html = isPlatform(nodeObj) ? detailSection(nodeId, "platform-data", "Platform Data", platformHtml) : "";
 
     // Route detail table (when routes array is available from health)
     if (health && Array.isArray(health.routes) && health.routes.length) {
@@ -980,23 +907,13 @@
     return html;
   }
 
-  async function refreshPlatformStatus(nodeId) {
-    try {
-      const resp = await fetch(`${PLATFORM_STATUS_URL}?platform=${encodeURIComponent(nodeId)}`);
-      if (!resp.ok) return;
-      const data = await resp.json();
-      if (data && typeof data === "object") {
-        platformStatusCache.set(nodeId, data);
-      }
-    } catch (_err) {
-      // Best-effort refresh only.
-    }
-  }
-
   function renderDetail(id) {
     const n = nodes.get(id);
     if (!n) { hideDetail(); return; }
-    selectedId = id;
+    if (selectedId !== id) {
+      selectedId = id;
+      syncTopicViews();
+    }
     let body = "";
     if (n.kind === "observer") {
       body = `<div class="detail-note">This dashboard's own vantage point.</div>` +
@@ -1056,6 +973,7 @@
   function hideDetail() {
     detailEl.style.display = "none";
     selectedId = null;
+    syncTopicViews();
     applyViewFilters();
   }
 
@@ -1537,7 +1455,6 @@
     if (p.nodes.length) {
       hideEdgeDetail();
       renderDetail(p.nodes[0]);
-      refreshPlatformStatus(p.nodes[0]);
       applyViewFilters();
     }
   });
@@ -1707,7 +1624,6 @@
         // Stashed for the detail panel (interactivity) + team filter — read back from the
         // DataSet on click, so the panel never re-parses the wire.
         kind: "peer", health: health, teamNames: teamNames,
-        resolutionMode: resolutionModeFromHealth(health),
         presence: peerEntry.presence, lastSeenMs: peerEntry.last_seen_delta_ms,
         healthAgeMs: reportAge(peerEntry.health_age_ms), meshReceivedAtMs: performance.now(),
         wanFilterAgeMs: peerEntry.wan_writer_filters_age_ms === undefined
@@ -1812,13 +1728,7 @@
       }
       window.dispatchEvent(new CustomEvent("act-dashboard-message", { detail: msg }));
 
-      if (msg.type === "platform_status") {
-        if (msg.platform && msg.data) {
-          platformStatusCache.set(msg.platform, msg.data);
-          if (selectedId === msg.platform) renderDetail(msg.platform);
-        }
-        return;
-      }
+      if (msg.type === "platform_status") return;
 
       if (msg.type === "traffic_node_stats") {
         if (msg.data.schema_version < 2) return;
@@ -1870,21 +1780,6 @@
     });
   }
 
-  function publishStatusResolution(platformNode, mode) {
-    const sample = { platform_node: platformNode, mode };
-    return fetch(STATUS_MODE_URL, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(sample),
-    }).then((resp) => {
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      setStatus(`Mode ${platformNode} → ${mode === "debug" ? "Debug" : "Auto (mission state)"}`);
-      refreshPlatformStatus(platformNode);
-    }).catch((err) => {
-      setStatus(`Status mode update failed: ${err}`);
-    });
-  }
-
   // Context menu (right-click on a node). Vis.js fires "oncontext" but doesn't expose
   // a built-in context menu, so we position a small custom one at the pointer and let
   // the user pick "Assign to team" or "Remove from team".
@@ -1896,10 +1791,156 @@
   document.body.appendChild(ctxMenu);
   let ctxNodeId = null;
 
-  function hideCtxMenu() { ctxMenu.style.display = "none"; ctxNodeId = null; }
+  function syncTopicViews(poll = false) {
+    const activeTab = document.body.dataset.activeTab;
+    const ids = new Set((!activeTab || activeTab === "mesh" ? [ctxNodeId, selectedId] : [])
+      .filter(id => id && isPlatform(nodes.get(id))));
+    for (const id of topicViews.keys()) if (!ids.has(id)) topicViews.delete(id);
+    for (const id of ids) {
+      const existing = topicViews.get(id);
+      const view = existing || { revision: 0, message: "Loading requested topics…" };
+      topicViews.set(id, view);
+      if (poll && ctxNodeId === id) renderRequestedTopics(id); // Expire evidence even during a slow request.
+      if ((!existing || poll) && !view.reading && !pendingWrites.has(id)) readTopics(id, view);
+    }
+  }
+
+  async function topicResponse(id, response, started) {
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || `HTTP ${response.status}`);
+    }
+    const data = await response.json();
+    if (data.platform_node !== id || !Array.isArray(data.topics) ||
+        !data.topics.every(t => t && typeof t.name === "string" &&
+          typeof t.selected === "boolean" && typeof t.editable === "boolean")) {
+      throw new Error("Invalid platform topic response");
+    }
+    for (const t of data.topics) {
+      t.evidenceUntil = Number.isFinite(t.verification_ttl_ms) ? started + t.verification_ttl_ms : 0;
+    }
+    return data;
+  }
+
+  function updateTopicUI(id) {
+    if (ctxNodeId === id) renderRequestedTopics(id);
+    if (selectedId === id) renderDetail(id);
+    network.redraw();
+  }
+
+  async function readTopics(id, view) {
+    const revision = ++view.revision;
+    view.reading = true;
+    try {
+      const started = performance.now();
+      const response = await fetch(`${PLATFORM_TOPICS_URL}?platform_node=${encodeURIComponent(id)}`,
+        { cache: "no-store", signal: AbortSignal.timeout(10000) });
+      const snapshot = await topicResponse(id, response, started);
+      if (topicViews.get(id) !== view || view.revision !== revision) return;
+      view.snapshot = snapshot;
+      view.message = view.actionError || "";
+    } catch (error) {
+      if (topicViews.get(id) !== view || view.revision !== revision) return;
+      view.snapshot = null;
+      view.message = `Requested topics unavailable: ${error.message}`;
+    } finally {
+      if (topicViews.get(id) === view && view.revision === revision) {
+        view.reading = false;
+        updateTopicUI(id);
+      }
+    }
+  }
+
+  async function changeTopic(id, view, topic) {
+    if (topicViews.get(id) !== view || !view.snapshot?.topics.includes(topic) ||
+        !topic.editable || pendingWrites.has(id) || missionLabel(view.snapshot.mission_state) === "Unknown") return;
+    const body = { platform_node: id, topic: topic.name, enabled: !topic.selected,
+      mission_state: view.snapshot.mission_state };
+    pendingWrites.add(id);
+    ++view.revision; // A read started before this edit cannot acknowledge it.
+    view.reading = false;
+    view.actionError = "";
+    view.message = `Waiting for ${topic.name} acknowledgement…`;
+    updateTopicUI(id);
+    try {
+      const started = performance.now();
+      const response = await fetch(PLATFORM_TOPICS_URL, { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const snapshot = await topicResponse(id, response, started);
+      if (topicViews.get(id) !== view) return;
+      view.snapshot = snapshot;
+      view.message = "";
+      if (!snapshot.topics.some(t => t.name === topic.name && t.selected === body.enabled)) {
+        throw new Error("Selection was not acknowledged");
+      }
+    } catch (error) {
+      if (topicViews.get(id) !== view) return;
+      view.snapshot = null;
+      view.message = view.actionError = `Change not confirmed: ${error.message}`;
+    } finally {
+      pendingWrites.delete(id);
+      const current = topicViews.get(id);
+      if (current) {
+        updateTopicUI(id);
+        if (current !== view || !current.snapshot) readTopics(id, current);
+      }
+    }
+  }
+
+  function renderRequestedTopics(id) {
+    const view = topicViews.get(id);
+    const list = ctxMenu.querySelector(".requested-topic-list");
+    if (!view || !list) return;
+    const mission = missionLabel(view.snapshot?.mission_state);
+    ctxMenu.querySelector(".topic-feedback").textContent = view.message || "";
+    const topics = view.snapshot?.topics || [];
+    const disabled = pendingWrites.has(id) || mission === "Unknown";
+    // Samples change more often than permissions. Keep keyboard focus while polling.
+    const signature = JSON.stringify([disabled, topics.map(t => [t.name, t.selected, t.editable, t.reason, writerEvidence(t)])]);
+    if (list.dataset.signature === signature) return;
+    list.dataset.signature = signature;
+    list.replaceChildren();
+    for (const t of topics) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = t.selected;
+      input.disabled = disabled || !t.editable;
+      input.addEventListener("change", () => {
+        const current = view.snapshot?.topics.find(topic => topic.name === t.name);
+        input.checked = Boolean(current?.selected);
+        if (current) changeTopic(id, view, current);
+      });
+      label.append(input, t.name);
+      const evidence = document.createElement("small");
+      evidence.textContent = writerEvidence(t);
+      label.append(evidence);
+      if (t.reason && !t.editable) {
+        const reason = document.createElement("small");
+        reason.textContent = t.reason;
+        label.append(reason);
+      }
+      list.append(label);
+    }
+  }
+
+  setInterval(() => syncTopicViews(true), 1500);
+  window.addEventListener("act-workspace-change", ({detail}) => {
+    if (detail.name !== "mesh") hideCtxMenu();
+    else syncTopicViews(true);
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && ctxNodeId) hideCtxMenu();
+  });
+
+  function hideCtxMenu() {
+    ctxMenu.style.display = "none";
+    ctxNodeId = null;
+    syncTopicViews();
+  }
   document.addEventListener("click", (e) => {
     // Don't hide if clicking inside the team-input modal
-    if (e.target.closest("#team-input-modal")) return;
+    if (e.target.closest("#team-input-modal, #ctx-menu")) return;
     hideCtxMenu();
   });
   document.addEventListener("contextmenu", (e) => {
@@ -1988,31 +2029,15 @@
     ctxMenu.appendChild(ctxItem("Remove from team", (nodeId) => {
       publishTeamAssignment(nodeId, "");
     }));
-    if (n.health && n.health.reporting_policy === "always_on") {
-      const mode = document.createElement("div");
-      mode.textContent = "Mode: All reports (always on)";
-      mode.setAttribute("aria-disabled", "true");
-      ctxMenu.appendChild(mode);
-      if (n.health.receive_profile) {
-        const receive = document.createElement("div");
-        receive.textContent = `WAN receive: ${n.health.receive_profile}`;
-        receive.setAttribute("aria-disabled", "true");
-        ctxMenu.appendChild(receive);
-      }
-    } else {
-      ctxMenu.appendChild(ctxItem("Mode: Auto (Init / Mission)", (nodeId) => {
-        publishStatusResolution(nodeId, "init");
-        network.selectNodes([nodeId]);
-        renderDetail(nodeId);
-      }));
-      ctxMenu.appendChild(ctxItem("Mode: Debug", (nodeId) => {
-        publishStatusResolution(nodeId, "debug");
-        network.selectNodes([nodeId]);
-        renderDetail(nodeId);
-      }));
+    if (isPlatform(n)) {
+      ctxMenu.insertAdjacentHTML("beforeend", `<details class="requested-topics"><summary>Requested topics</summary>
+        <small>Checked = requested by C2. WAN filter status is reported separately.</small>
+        <div class="requested-topic-list"></div></details><div role="status" class="topic-feedback"></div>`);
     }
-    ctxMenu.style.left = params.event.pageX + "px";
-    ctxMenu.style.top = params.event.pageY + "px";
+    syncTopicViews(true);
+    renderRequestedTopics(nodeId);
+    ctxMenu.style.left = `${Math.max(0, Math.min(params.event.pageX, window.innerWidth - 300))}px`;
+    ctxMenu.style.top = `${Math.max(0, Math.min(params.event.pageY, window.innerHeight / 2))}px`;
     ctxMenu.style.display = "block";
   });
 

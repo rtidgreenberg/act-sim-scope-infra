@@ -367,7 +367,7 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
             get(page, "/api/platform_status?platform=" + platform).get(level)
             for platform in platforms for level in ("init", "mission", "debug")))
         assert page.locator(
-            'script[src="mesh_graph.js?v=20261114-mission-cft-v2"]').count() == 1
+            'script[src="mesh_graph.js?v=20261202-writer-verified-v1"]').count() == 1
         assert get(page, "/api/system_config")["format"] == "routing_service_xml"
         page.locator('[data-tab="config"]').click()
         page.wait_for_function(
@@ -383,9 +383,11 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
             return {x: box.x + point.x, y: box.y + point.y};
         }""")
         page.mouse.click(position["x"], position["y"], button="right")
-        assert page.locator('#ctx-menu [aria-disabled="true"]').all_text_contents() == [
-            "Mode: All reports (always on)", "WAN receive: Init"]
-        assert "Mode: Debug" not in page.locator("#ctx-menu").inner_text()
+        page.locator("#ctx-menu summary", has_text="Requested topics").click()
+        page.locator("#ctx-menu label", has_text="PlatformStatus").wait_for()
+        page.locator("#ctx-menu label", has_text="PlatformStatus").get_by_text(
+            "WAN filter verified on", exact=True).wait_for(timeout=45000)
+        assert page.locator("#ctx-menu input:disabled").count() > 0
         page.mouse.click(15, 15)
         page.mouse.click(position["x"], position["y"])
         section = page.locator('#detail [data-section-key="Platform_30:platform-data"]')

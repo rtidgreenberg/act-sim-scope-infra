@@ -136,6 +136,7 @@ class PassiveRttJsonTests(unittest.TestCase):
             return SimpleNamespace(take=lambda: samples)
 
         bridge.reader = reader(mesh)
+        bridge.admin_ack_reader = reader()
         bridge.command_ack_reader = reader()
         bridge.diagnostics_reader = reader()
         bridge.scenario_reader = reader()

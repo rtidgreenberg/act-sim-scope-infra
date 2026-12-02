@@ -6,6 +6,7 @@ docs/cpp_router/mesh-dashboard-bridge-implementation-plan.md.
 Reads ActRouterMeshStatus (control_lan, domain 20 by default) and serves it as:
   GET  /api/mesh_status        -> [{"data": {...}}, ...]  (current cached samples)
   GET  /ws                     -> WebSocket; pushes {"data": {...}} per new sample
+  GET/POST /api/platform_topics -> inspect/update C2's committed report selections
   POST /api/team_assignment    -> body {"platform_node": ..., "team_name": ...};
                                    writes one Team sample, 204 on success
   POST /api/mission_validate   -> {targets, waypoints}; returns a five-minute plan_id
@@ -37,6 +38,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from harness_v2.receive_policy import ReceivePolicyHistory
+from gui.mesh_dashboard.server.platform_topics import ReportSamples
+from gui.mesh_dashboard.server.topic_verification import verify_topics
 
 from aiohttp import web
 try:
@@ -98,6 +101,8 @@ MISSION_ACK_TIMEOUT_MS = 15_000
 MISSION_FRESHNESS_MS = 12_000
 MISSION_PLAN_TTL_MS = 300_000
 MISSION_PLAN_LIMIT = 200
+SET_REPORT_SELECTION = 6
+REPORT_COMMAND_TIMEOUT = 5
 
 
 class MissionConflict(ValueError):
@@ -231,6 +236,9 @@ class DdsBridge:
         self.mesh_received_at = {}
         self.platform_cache = {} # platform_node -> latest per-resolution topic samples
         self.cache_lock = threading.Lock()
+        self.report_samples = ReportSamples()
+        self.report_pending = {}
+        self.report_changed = threading.Condition(self.cache_lock)
         self.ws_clients = set()  # set[web.WebSocketResponse]
         self.loop = None         # set once the aiohttp event loop is running
         self._stop = threading.Event()
@@ -277,7 +285,7 @@ class DdsBridge:
             subscriber, mesh_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_mesh_status"))
         diagnostics_topic = dds.DynamicData.Topic(self.participant, "ActRouterDiagnostics", diagnostics_type)
         self.diagnostics_reader = dds.DynamicData.DataReader(
-            subscriber, diagnostics_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_event"))
+            subscriber, diagnostics_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_status"))
         self.router_diagnostics_cache = {}
         link_stats_topic = dds.DynamicData.Topic(self.participant, LINK_STATS_TOPIC,
                                                  link_stats_type)
@@ -291,6 +299,9 @@ class DdsBridge:
             self.participant, CONTROL_COMMAND_ACK_TOPIC, control_command_ack_type)
         self.command_ack_reader = dds.DynamicData.DataReader(
             subscriber, ack_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_event"))
+        admin_ack = dds.DynamicData.Topic(self.participant, "ActRouterCommandAck", qp.type("RouterCommandAck"))
+        self.admin_ack_reader = dds.DynamicData.DataReader(
+            subscriber, admin_ack, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_command_ack"))
         self.scenario_type = qp.type("contact_report")
         self.scenario_topic = dds.DynamicData.Topic(self.participant, "ContactReport", self.scenario_type)
         self.scenario_reader = dds.DynamicData.DataReader(
@@ -306,6 +317,7 @@ class DdsBridge:
             topic_specs.append(("mission", topic, tname))
         for topic, tname in DEBUG_STATUS_TOPICS.items():
             topic_specs.append(("debug", topic, tname))
+        topic_specs.append((None, "PlatformData", "platform_data"))
 
         for level, topic_name, type_name in topic_specs:
             dtype = qp.type(type_name)
@@ -350,6 +362,10 @@ class DdsBridge:
 
         # TeamAssignmentWriterQos equivalent: VOLATILE + RELIABLE.
         publisher = dds.Publisher(self.participant)
+        self.admin_command_type = qp.type("RouterCommand")
+        admin_command = dds.DynamicData.Topic(self.participant, "ActRouterCommand", self.admin_command_type)
+        self.admin_writer = dds.DynamicData.DataWriter(
+            publisher, admin_command, qp.datawriter_qos_from_profile("ACT_QOS_LIB::router_admin_command"))
         self.scenario_writer = dds.DynamicData.DataWriter(
             publisher, self.scenario_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
         self.writer = dds.DynamicData.DataWriter(publisher, self.team_topic)
@@ -385,23 +401,34 @@ class DdsBridge:
                 self._broadcast({"type": "mesh_status", "data": sample})
                 self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
 
+            for data, info in self.admin_ack_reader.take():
+                if info.valid:
+                    self._record_report_ack(json.loads(data.to_json()))
             for data, info in self.command_ack_reader.take():
                 if not info.valid:
                     continue
                 sample = json.loads(data.to_json())
+                self._record_report("PlatformCommandAck", sample)
                 self.record_mission_ack(sample)
             for data, info in self.diagnostics_reader.take():
                 if info.valid:
-                    self.record_router_diagnostics(json.loads(data.to_json()))
+                    sample = json.loads(data.to_json())
+                    self._record_report("ActRouterDiagnostics", sample)
+                    self.record_router_diagnostics(sample)
             for data, info in self.scenario_reader.take():
                 if info.valid:
-                    self.record_scenario_report(json.loads(data.to_json()))
+                    sample = json.loads(data.to_json())
+                    self._record_report("ContactReport", sample)
+                    self.record_scenario_report(sample)
 
             for level, topic_name, reader in self.platform_readers:
                 for data, info in reader.take():
                     if not info.valid:
                         continue
                     sample = json.loads(data.to_json())
+                    self._record_report(topic_name, sample)
+                    if level is None:
+                        continue
                     # New types have source at top level; legacy types nested in msg
                     platform_node = sample.get("source") or sample.get("msg", {}).get("source")
                     if not platform_node:
@@ -482,6 +509,93 @@ class DdsBridge:
             return [{"data": sample, "telemetry_age_ms": max(
                 0, (now - self.mesh_received_at[key]) * 1000)}
                 for key, sample in self.cache.items()]
+
+    def _record_report(self, topic, sample):
+        with self.cache_lock:
+            self.report_samples.record(self.audit_run_id, topic, sample)
+
+    def _record_report_ack(self, ack):
+        key = (ack["target_node"], ack["target_router"], ack["route_name"], ack["command_id"])
+        with self.report_changed:
+            if key in self.report_pending:
+                self.report_pending[key] = ack
+                self.report_changed.notify_all()
+
+    def _report_run(self, node):
+        if not isinstance(node, str) or not PLATFORM_NODE_RE.fullmatch(node):
+            raise ValueError("Expected platform_node Platform_30..Platform_99")
+        run = self._mission_audit_path().with_name("run_id").read_text(encoding="utf-8").strip()
+        if not run:
+            raise RuntimeError("Current C2 audit run is unavailable")
+        if node not in self._audit_nodes_for_run(run):
+            raise ValueError("Platform is not in the current run")
+        return run
+
+    def _report_snapshot_locked(self, run, node):
+        if run != self.audit_run_id or self.audit_policy_record_errors.get(run):
+            raise RuntimeError("Current receive policy audit is unavailable or invalid")
+        records = self.audit_policy_history.records.get((run, "Control_20"), ())
+        snapshot = self.report_samples.snapshot(run, node, records)
+        received = self.mesh_received_at.get("Control_20")
+        age_ms = -1 if received is None else (time.monotonic() - received) * 1000
+        return verify_topics(snapshot, self.cache.get("Control_20", {}), age_ms,
+                             self.delivery_config, records[-1][0])
+
+    def platform_topics(self, node):
+        run = self._report_run(node)
+        with self.cache_lock:
+            return self._report_snapshot_locked(run, node)
+
+    def set_platform_topic(self, body):
+        if (not isinstance(body, dict) or set(body) != {"platform_node", "topic", "enabled", "mission_state"}
+                or not isinstance(body["topic"], str) or type(body["enabled"]) is not bool
+                or body["mission_state"] not in ("Idle", "Mission")):
+            raise ValueError("Expected platform_node, topic, boolean enabled and mission_state Idle or Mission")
+        node, topic, enabled, expected = (body[k] for k in ("platform_node", "topic", "enabled", "mission_state"))
+        run = self._report_run(node)
+        with self.cache_lock:
+            snapshot = self._report_snapshot_locked(run, node)
+            row = next((r for r in snapshot["topics"] if r["name"] == topic), None)
+            if row is None:
+                raise ValueError("Unknown report topic")
+            if expected != snapshot["mission_state"]:
+                raise MissionConflict("Platform mission state changed; refresh the selection")
+            if not row["editable"]:
+                raise MissionConflict(row["reason"])
+            router = self.cache.get("Control_20", {}).get("observer_router")
+            if not router:
+                raise RuntimeError("Exact C2 router identity is unavailable")
+            key = ("Control_20", router, topic, uuid.uuid4().hex)
+            self.report_pending[key] = None
+        try:
+            command = dds.DynamicData(self.admin_command_type)
+            for name, value in dict(target_node=key[0], target_router=router, command_id=key[3],
+                                    kind=SET_REPORT_SELECTION, participant_name=node, route_name=topic,
+                                    partition_name=expected, payload_json=json.dumps(enabled)).items():
+                command[name] = value
+            self.admin_writer.write(command)
+            deadline = time.monotonic() + REPORT_COMMAND_TIMEOUT
+            with self.report_changed:
+                while True:
+                    ack = self.report_pending[key]
+                    if ack is not None:
+                        if not ack["accepted"]:
+                            raise MissionConflict(ack["message"] or "C2 rejected the report selection")
+                        snapshot = self._report_snapshot_locked(run, node)
+                        if snapshot["mission_state"] != expected:
+                            raise MissionConflict("Platform mission state changed; refresh the selection")
+                        if any(r["name"] == topic and r["selected"] == enabled for r in snapshot["topics"]):
+                            break
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise RuntimeError("Timed out waiting for C2 acknowledgement or committed policy")
+                    self.report_changed.wait(remaining)
+            if self._report_run(node) != run:
+                raise MissionConflict("C2 audit run changed; refresh the selection")
+            return snapshot
+        finally:
+            with self.cache_lock:
+                del self.report_pending[key]
 
     def traffic_snapshot(self):
         with self.cache_lock:
@@ -595,20 +709,16 @@ class DdsBridge:
         return sorted(set(nodes))
 
     def _active_audit_event_paths(self, filename="events.jsonl"):
-        if self.audit_run_id is None:
-            run_id_path = _THIS_FILE.parents[3] / "debug" / "control_20_debug" / "run_id"
-            try:
-                self.audit_run_id = run_id_path.read_text(encoding="utf-8").strip()
-            except OSError:
-                return []
-            if not self.audit_run_id:
-                return []
+        try:
+            run = self._mission_run_id()
+        except MissionConflict:
+            return []
 
         debug_root = _THIS_FILE.parents[3] / "debug"
         paths = []
         for run_id_path in debug_root.glob("*_debug/run_id"):
             try:
-                if run_id_path.read_text(encoding="utf-8").strip() != self.audit_run_id:
+                if run_id_path.read_text(encoding="utf-8").strip() != run:
                     continue
             except OSError:
                 continue
@@ -680,7 +790,7 @@ class DdsBridge:
             sent_at_ns = int(event.get("sent_at_ns", 0))
             if not self._platform_topic_expected(event["source_node"], event["topic"], sent_at_ns):
                 return []
-            recipients = ["Control_20"]
+            recipients = ["Control_20"] if self.audit_policy_history.control_expects(event) else []
             if event["topic"] in {"PlatformMissionStatus", "ContactReport"}:
                 source_teams = set(self._receive_policy_at(event, event["source_node"])["teams"])
                 recipients.extend(
@@ -760,7 +870,7 @@ class DdsBridge:
                         continue
                     self.audit_offsets[path] = event_file.tell()
                     required = {"event", "run_id", "node", "topic", "source_node", "sequence", "sent_at_ns"}
-                    if not required.issubset(event):
+                    if not required.issubset(event) or event["run_id"] != self.audit_run_id:
                         continue
                     key = (event["run_id"], event["topic"], event["source_node"], event["sequence"])
                     with self.cache_lock:
@@ -770,6 +880,7 @@ class DdsBridge:
                             except ValueError as error:
                                 self.audit_policy_record_errors.setdefault(event["run_id"], set()).add(str(error))
                                 logger.error("Invalid receive-policy audit: %s", error)
+                            self.report_changed.notify_all()
                             changed = True
                         elif event["event"] == "sent":
                             if key in self.audit_sent:
@@ -1955,6 +2066,21 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
         platform_node = request.rel_url.query.get("platform")
         return web.json_response(bridge.platform_snapshot(platform_node))
 
+    async def platform_topics(request):
+        try:
+            if request.method == "POST":
+                function, arg = bridge.set_platform_topic, await request.json()
+            else:
+                function, arg = bridge.platform_topics, request.query.get("platform_node")
+            result = await asyncio.get_running_loop().run_in_executor(None, function, arg)
+            return web.json_response(result)
+        except MissionConflict as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except (dds.Exception, OSError, RuntimeError) as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+        except (TypeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+
     async def websocket_handler(request):
         ws = web.WebSocketResponse()
         await ws.prepare(request)
@@ -2062,6 +2188,8 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
 
     app.router.add_get("/api/mesh_status", get_mesh_status)
     app.router.add_get("/api/platform_status", get_platform_status)
+    app.router.add_get("/api/platform_topics", platform_topics)
+    app.router.add_post("/api/platform_topics", platform_topics)
     app.router.add_get("/api/mission_inventory", get_mission_inventory)
     app.router.add_get("/api/mission_acks", get_mission_acks)
     app.router.add_get("/api/mission_commands", get_mission_commands)

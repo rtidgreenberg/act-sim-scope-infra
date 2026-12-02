@@ -127,6 +127,14 @@
   #detail .detail-title { font-weight: 600; font-size: 13px; margin-bottom: 8px;
                           word-break: break-all; padding-right: 16px; }
   #detail .detail-note { color: #a7b0c0; line-height: 1.5; }
+  #detail .platform-sample { white-space: pre-wrap; overflow-wrap: anywhere; }
+  #ctx-menu { max-height: 48vh; max-width: min(295px, 98vw); overflow: auto; }
+  #ctx-menu .requested-topics, #ctx-menu .topic-feedback {
+    padding: 3px 14px; overflow-wrap: anywhere; }
+  #ctx-menu .topic-feedback:empty { display: none; }
+  #ctx-menu summary, #ctx-menu label:has(input:enabled) { cursor: pointer; }
+  #ctx-menu label, #ctx-menu small { display: block; }
+  #ctx-menu small { color: #a7b0c0; margin-left: 24px; }
   #detail .detail-row { display: flex; justify-content: space-between; gap: 12px;
                         padding: 3px 0; border-bottom: 1px solid #232a34; }
   #detail .detail-row .k { color: #8a94a6; white-space: nowrap; }
@@ -718,8 +726,8 @@
 </main>
 <script src="vendor/vis-network.min.js"></script>
 <script src="traffic_rates.js?v=20261106-capture-time-v1"></script>
-<script src="mesh_graph.js?v=20261114-mission-cft-v2"></script>
-<script src="traffic_chart.js?v=20261113-semantic-wan-v1"></script>
+<script src="mesh_graph.js?v=20261202-writer-verified-v1"></script>
+<script src="traffic_chart.js?v=20261202-tx-breakdown-v1"></script>
   <script src="operator_tabs.js?v=20261110-config-tab-v1"></script>
 <script src="config_tab.js?v=20261123-six-topic-config-v1"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>

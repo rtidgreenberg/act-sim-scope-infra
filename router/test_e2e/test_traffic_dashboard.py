@@ -19,6 +19,142 @@ STATIC = Path(__file__).resolve().parents[2] / "gui/mesh_dashboard/static"
 
 @unittest.skipIf(sync_playwright is None, "Playwright is required for browser verification")
 class TrafficDashboardTests(unittest.TestCase):
+    def test_platform_requested_topics_acknowledgement_samples_and_stale_reads(self):
+        document = (STATIC / "index.html").read_text()
+        html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", document)
+        mesh = {"observer_node": "Control_20", "observer_router": "Control_20/router",
+                "peers": [{"health": {"router": f"{node}/router", "role": "platform",
+                                      "routes": [], "peers_seen": [], "team_partition": []},
+                           "presence": "PRESENCE_ALIVE"} for node in ("BoatA", "BoatB")]}
+        snapshot = {"platform_node": "BoatA", "mission_state": "Idle", "topics": [
+            {"name": "RouterHealth", "editable": False, "reason": "No original LAN reader",
+             "selected": True, "sample_available": False, "sample": None},
+            {"name": "Contacts", "editable": False, "reason": "not for C2", "selected": False, "sample": None},
+            {"name": "Power", "editable": True, "reason": "", "selected": False, "sample": None}]}
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.route("**/*", lambda route: route.fulfill(content_type="text/html", body=html))
+            page.goto("http://topics.test/")
+            page.evaluate("""mesh => {
+                window.WebSocket = class {};
+                window.requests = [];
+                const timer = window.setInterval;
+                window.setInterval = (fn, delay) => {
+                    if (delay === 1500) { window.pollTopics = fn; return 0; }
+                    return timer(fn, delay);
+                };
+                window.fetch = async (url, opts = {}) => {
+                    if (url.includes('/api/platform_topics')) return new Promise(resolve => {
+                        requests.push({url, body: opts.body && JSON.parse(opts.body), resolve});
+                    });
+                    return Response.json(url.includes('mesh_status') ? [{data: mesh}] : {rows: []});
+                };
+            }""", mesh)
+            for script in ("vendor/vis-network.min.js", "traffic_rates.js", "mesh_graph.js"):
+                page.add_script_tag(path=str(STATIC / script))
+            page.wait_for_function("window.__network.body.data.nodes.get('BoatB')")
+
+            def click_node(boat, button):
+                xy = page.evaluate("""id => {
+                    const n = window.__network;
+                    n.fit({animation: false});
+                    const p = n.canvasToDOM(n.getPositions([id])[id]);
+                    const box = document.querySelector('#graph').getBoundingClientRect();
+                    return [box.x + p.x, box.y + p.y];
+                }""", boat)
+                page.mouse.click(*xy, button=button)
+
+            def open_menu(boat):
+                click_node(boat, "right")
+                page.locator("#ctx-menu summary").click()
+
+            def reply(index, data, status=200):
+                page.wait_for_function("i => requests.length > i", arg=index)
+                page.evaluate("([i, data, status]) => requests[i].resolve(Response.json(data, {status}))",
+                              [index, data, status])
+
+            open_menu("BoatA")
+            reply(0, snapshot)
+            self.assertTrue(page.evaluate("requests[0].url.endsWith('?platform_node=BoatA')"))
+            page.locator("#ctx-menu input").last.wait_for()
+            self.assertNotIn("Mission state:", page.locator("#ctx-menu").inner_text())
+            checks = page.locator("#ctx-menu input")
+            self.assertEqual(checks.count(), 3)
+            self.assertTrue(checks.nth(0).is_checked() and checks.nth(0).is_disabled())
+            self.assertTrue(not checks.nth(1).is_checked() and checks.nth(1).is_disabled())
+            self.assertIn("not for C2", page.locator("#ctx-menu").inner_text())
+            page.evaluate("pollTopics()")  # GET 1 still in flight when the edit is sent.
+            checks.nth(2).click()
+            self.assertFalse(checks.nth(2).is_checked())
+            self.assertTrue(checks.nth(2).is_disabled())
+            self.assertEqual(page.evaluate("requests[2].body"),
+                             dict(platform_node="BoatA", topic="Power", enabled=True, mission_state="Idle"))
+            snapshot["topics"][2]["selected"] = True
+            snapshot["topics"][2].update(verification="unknown", observed=None,
+                                         verification_reason="Awaiting platform writer")
+            reply(2, snapshot)
+            page.wait_for_function("document.querySelector('#ctx-menu label:last-child input')?.checked")
+            reply(1, dict(snapshot, mission_state="Mission", topics=[]))
+            self.assertTrue(checks.nth(2).is_checked())
+            self.assertIn("WAN filter unknown: Awaiting platform writer", page.locator("#ctx-menu").inner_text())
+            self.assertFalse(checks.nth(2).is_disabled())
+            self.assertFalse(page.locator("#detail").is_visible())
+            page.keyboard.press("Escape")
+            click_node("BoatA", "left")
+            reply(3, snapshot)
+            section = page.locator('#detail [data-section-key="BoatA:platform-data"]')
+            self.assertEqual(section.locator("button").get_attribute("aria-expanded"), "false")
+            section.locator("button").click()
+            self.assertIn("Waiting for fresh data", section.inner_text())
+            self.assertIn("None verified", section.inner_text())
+            self.assertIn("No original LAN reader", section.inner_text())
+            self.assertEqual(section.inner_text().count("Waiting for fresh data"), 1)
+            self.assertEqual(section.locator("pre").count(), 0)
+            page.evaluate("pollTopics()")
+            sample = {"msg": {"payload": [2, 4, 6, 8, 10, 12]}, "original": "<b>not HTML</b>",
+                      "sent_at_ns": 1796248875972964197}
+            snapshot["topics"][2].update(verification="verified", observed=True, verification_ttl_ms=8000,
+                                         sample_json=json.dumps(sample, indent=2))
+            snapshot["topics"][1].update(verification="mismatch", observed=True, verification_ttl_ms=8000)
+            snapshot["topics"][2]["sample"] = sample
+            reply(4, snapshot)
+            self.assertEqual(json.loads(section.locator("pre").inner_text()), sample)
+            self.assertIn("WAN filter verified on", section.inner_text())
+            self.assertIn("Mismatch: WAN filter on, requested off", section.inner_text())
+            self.assertFalse(section.locator("pre b").count())
+            page.evaluate("""() => {
+                const now = performance.now.bind(performance);
+                performance.now = () => now() + 9000;
+                pollTopics();
+            }""")
+            section.get_by_text("WAN filter unknown: observation expired", exact=True).first.wait_for()
+            self.assertIn("None verified", section.inner_text())
+            page.locator("#detail .detail-close").click()
+            open_menu("BoatB")
+            reply(6, dict(snapshot, platform_node="BoatB", mission_state=None))
+            page.locator("#ctx-menu input").last.wait_for()
+            reply(5, snapshot)
+            self.assertTrue(checks.nth(2).is_disabled())
+            page.evaluate("pollTopics()")
+            reply(7, dict(snapshot, platform_node="BoatB", mission_state="Mission"))
+            checks.nth(2).click()
+            self.assertEqual(page.evaluate("requests[8].body"),
+                             dict(platform_node="BoatB", topic="Power", enabled=False, mission_state="Mission"))
+            reply(8, {"error": "mission changed"}, 409)
+            reply(9, dict(snapshot, platform_node="BoatB"))
+            page.locator("#ctx-menu input").last.wait_for()
+            self.assertTrue(checks.nth(2).is_checked())
+            self.assertIn("Change not confirmed: mission changed", page.locator("#ctx-menu").inner_text())
+            page.keyboard.press("Escape")
+            self.assertFalse(page.locator("#detail").is_visible())
+            page.evaluate("pollTopics()")
+            self.assertEqual(page.evaluate("requests.length"), 10)
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_heartbeat_rtt_interval_validity_age_and_open_inspector_expiry(self):
         document = (STATIC / "index.html").read_text()
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", document)
@@ -68,7 +204,7 @@ class TrafficDashboardTests(unittest.TestCase):
             page.add_script_tag(path=str(STATIC / "vendor/vis-network.min.js"))
             page.add_script_tag(path=str(STATIC / "traffic_rates.js"))
             page.add_script_tag(url=f"http://telemetry.test/{graph_src}")
-            self.assertIn("?v=20261114-mission-cft-v2", graph_src)
+            self.assertIn("?v=20261202-writer-verified-v1", graph_src)
             self.assertTrue(page.locator(f'script[src="http://telemetry.test/{graph_src}"]').count())
             page.wait_for_function("window.__network.body.data.edges.length > 0 && window.meshSocket")
             page.evaluate("""() => {
@@ -244,7 +380,7 @@ class TrafficDashboardTests(unittest.TestCase):
                     };
                 }
                 context.stroke = function(...args) {
-                    if (this.strokeStyle === '#3a7bd9' && this.lineWidth === 1.5) {
+                    if (this.strokeStyle === '#e0ce64' && this.lineWidth === 1.5) {
                         window.applicationPaths.push(this.trafficPath);
                     }
                     return stroke.apply(this, args);
@@ -271,7 +407,7 @@ class TrafficDashboardTests(unittest.TestCase):
 
             assert_panel_hidden()
             sample = {
-                "scope": "network", "domain_id": 200, "schema_version": 3,
+                "scope": "network", "domain_id": 200, "schema_version": 4,
                 "capture_timestamp": int(time.time() * 1000) - 3000,
                 "reported_at_ms": int(time.time() * 1000),
                 "timestamp_basis": "capture", "capture_timing_valid": True, "windows_aligned": True,
@@ -283,6 +419,9 @@ class TrafficDashboardTests(unittest.TestCase):
                 "data_tx_bytes_per_second": 100100,
                 "discovery_tx_bytes_per_second": 10, "reliability_tx_bytes_per_second": 20,
                 "mixed_tx_bytes_per_second": 0, "unknown_tx_bytes_per_second": 0,
+                "tx_bytes_per_second": 100100, "application_payload_tx_bytes_per_second": 100,
+                "overhead_tx_bytes_per_second": 100000,
+                "discovery_payload_tx_bytes_per_second": 10, "unclassified_tx_bytes_per_second": 0,
             }
 
             def send(payload, kind="traffic_stats"):
@@ -314,7 +453,7 @@ class TrafficDashboardTests(unittest.TestCase):
             sample["capture_timestamp"] += 1000
             send(sample)
             assert_panel_hidden()
-            self.assertFalse(page.locator('[data-series="data_tx"]').is_visible())
+            self.assertFalse(page.locator('[data-series="tx"]').is_visible())
             self.assertEqual(page.locator('[data-series="infrastructure_tx"]').count(), 0)
             assert_stacked_stats(0)
             self.assertEqual(page.locator("#rf-summary").count(), 0)
@@ -323,12 +462,11 @@ class TrafficDashboardTests(unittest.TestCase):
             page.evaluate("window.drawn = []")
             toggle.check()
             self.assertTrue(panel.is_visible())
-            self.assertTrue(page.locator('[data-series="data_tx"]').is_visible())
-            self.assertIn("includes health", page.locator('[data-series="data_tx"]').inner_text())
-            self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="data_tx"]').inner_text())
-            self.assertIn("shared Event/Status", panel.inner_text())
-            self.assertIn("Discovery may be zero", panel.inner_text())
-            assert_stacked_stats(5)
+            self.assertTrue(page.locator('[data-series="tx"]').is_visible())
+            self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
+            self.assertIn("router health", panel.inner_text())
+            self.assertIn("shared packet headers", panel.inner_text())
+            assert_stacked_stats(4)
             page.set_viewport_size({"width": 1280, "height": 600})
             page.wait_for_timeout(100)
             self.assertLessEqual(abs(page.locator("#graph").bounding_box()["height"] +
@@ -337,14 +475,14 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertGreater(page.locator("#graph").bounding_box()["height"], 0)
             page.set_viewport_size({"width": 640, "height": 900})
             page.wait_for_timeout(100)
-            assert_stacked_stats(5)
+            assert_stacked_stats(4)
             self.assertLessEqual(abs(page.locator("#graph").bounding_box()["height"] +
                                      page.locator("#graph").bounding_box()["y"] -
                                      page.locator("#traffic-panel").bounding_box()["y"]), 1)
             page.set_viewport_size({"width": 1280, "height": 900})
             page.wait_for_timeout(100)
             self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
-            self.assertTrue(any("WAN data TX (includes health) peak" in text for text in page.evaluate("window.drawn")))
+            self.assertTrue(any("Total DDS/RTPS TX peak" in text for text in page.evaluate("window.drawn")))
             self.assertFalse(any("heartbeat TX" in text for text in page.evaluate("window.drawn")))
             page.evaluate("window.drawn = []")
             toggle.uncheck()
@@ -355,15 +493,15 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertTrue(page.locator("#toggle-relayed-links").is_checked())
             sample["aggregated_at_ms"] = sample["capture_timestamp"] + 1
             sample["application_tx_bytes_per_second"] = 10000
-            sample["data_tx_bytes_per_second"] = 110000
+            sample["tx_bytes_per_second"] = 110000
             page.evaluate("window.drawn = []")
             send(sample)
-            data_label = page.locator('[data-series="data_tx"] .tp-subplot-average')
+            data_label = page.locator('[data-series="tx"] .tp-subplot-average')
             self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
             assert_panel_hidden()
             self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
             send(dict(sample, aggregated_at_ms=sample["aggregated_at_ms"] - 1,
-                      data_tx_bytes_per_second=1))
+                      tx_bytes_per_second=1))
             self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
             for _ in range(10):
                 sample["aggregated_at_ms"] += 1
@@ -418,21 +556,29 @@ class TrafficDashboardTests(unittest.TestCase):
             sample["aggregated_at_ms"] += 1
             sample["stale"] = True
             send(sample)
-            self.assertIn("unavailable", page.locator('[data-series="data_tx"]').inner_text())
-            sample.pop("data_tx_bytes_per_second")
+            self.assertIn("unavailable", page.locator('[data-series="tx"]').inner_text())
+            sample.pop("tx_bytes_per_second")
             sample["stale"] = False
             sample["aggregated_at_ms"] += 1
             send(sample)
             self.assertIn("DDS counters unavailable", panel.inner_text())
             self.assertEqual(data_label.inner_text(), "unavailable")
-            sample.update(data_tx_bytes_per_second=10000,
+            sample.update(tx_bytes_per_second=10000,
                           infrastructure_tx_bytes_per_second=0)
             for _ in range(3):
                 sample["capture_timestamp"] += 1000
                 sample["aggregated_at_ms"] = sample["capture_timestamp"] + 1
                 send(sample)
             self.assertEqual(data_label.inner_text(), "3s avg 80.0 kb/s")
-            self.assertIn("3s avg 0.0 kb/s", page.locator('[data-series="unknown_tx"]').inner_text())
+            self.assertEqual(page.locator('[data-series="unknown_tx"]').count(), 0)
+            sample.update(classification_complete=False, unclassified_tx_bytes_per_second=125)
+            sample["aggregated_at_ms"] += 1
+            send(sample)
+            self.assertIn("Unclassified TX: 1.0 kb/s", panel.inner_text())
+            sample.update(schema_version=3, classification_complete=True)
+            sample["aggregated_at_ms"] += 1
+            send(sample)
+            self.assertIn("Updated traffic monitor required", panel.inner_text())
             self.assertEqual(errors, [])
             browser.close()
 

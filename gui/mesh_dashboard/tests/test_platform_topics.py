@@ -1,0 +1,208 @@
+import io
+import json
+import os
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+from gui.mesh_dashboard.server.platform_topics import FRESH_NS, ReportSamples
+from harness_v2.receive_policy import ReceivePolicyHistory
+
+
+NODE = "Platform_30"
+DETAIL = "PlatformDetailStatus"
+
+
+def policy(history, stamp, *, active=False, overrides=None):
+    history.add(dict(node="Control_20", run_id="run", sent_at_ns=stamp,
+                     receive_profile="PerPlatformMission", detail_sources=[NODE] if active else [],
+                     report_topics=["PlatformStatus", "PlatformMissionStatus", DETAIL,
+                                    "ActRouterDiagnostics", "ContactReport"],
+                     report_overrides=overrides or {}, observed_sources=[NODE]))
+
+
+def rows(snapshot):
+    return {row["name"]: row for row in snapshot["topics"]}
+
+
+class InspectorTests(unittest.TestCase):
+    def test_delivery_audit_uses_selection_at_send_not_current_selection(self):
+        from harness_v2.scripts.delivery_audit_report import expected_receivers
+        history = ReceivePolicyHistory()
+        policy(history, 100)
+        policy(history, 200, overrides={NODE: {DETAIL: True}})
+        policy(history, 300, active=True, overrides={NODE: {DETAIL: False}})
+        rule = {"enabled": True, "recipient_rule": {"kind": "fixed_nodes", "nodes": ["Control_20"]}}
+        sent = dict(run_id="run", topic=DETAIL, source_node=NODE)
+        for timestamp, recipients in ((150, []), (250, ["Control_20"]), (350, [])):
+            self.assertEqual(expected_receivers(dict(sent, sent_at_ns=timestamp), rule, history), recipients)
+        self.assertEqual(expected_receivers(dict(sent, sent_at_ns=250, source_node="Platform_31"),
+                                            rule, history), [])
+
+    def test_original_samples_must_postdate_enable_and_match_source_run(self):
+        samples = ReportSamples()
+        history = ReceivePolicyHistory()
+        now = time.time_ns()
+        policy(history, now - 60, active=True)
+        records = history.records["run", "Control_20"]
+        contact = dict(source=NODE, source_node=NODE, run_id="run", contact_id="17",
+                       sent_at_ns=now - 50, classification="unknown")
+        diagnostics = dict(router=NODE + "/router", send_timestamp=now - 50,
+                           routes=[{"route_name": "a"}])
+        ack = dict(source=NODE, source_node=NODE, run_id="run", sent_at_ns=now - 55,
+                   command_id="cmd-17", accepted=True)
+        samples.record("run", "PlatformCommandAck", ack)
+        samples.record("run", "ContactReport", contact)
+        samples.record("run", "ActRouterDiagnostics", diagnostics)
+        samples.record("run", "ContactReport", dict(contact, run_id="old", sent_at_ns=now))
+        samples.record("run", "ContactReport", dict(contact, sent_at_ns=now - 55))
+        first = rows(samples.snapshot("run", NODE, records))
+        self.assertEqual(first["ContactReport"]["sample"], contact)
+        self.assertIn(str(contact["sent_at_ns"]), first["ContactReport"]["sample_json"])
+        self.assertEqual(first["ActRouterDiagnostics"]["sample"], diagnostics)
+        self.assertFalse(first["PlatformMissionStatus"]["editable"])
+        self.assertFalse(first["PlatformData"]["selected"])
+        self.assertFalse(first["PlatformData"]["editable"])
+        self.assertTrue(first["PlatformStatus"]["selected"])
+        self.assertFalse(first["PlatformStatus"]["editable"])
+        self.assertFalse(first["PlatformCommandAck"]["editable"])
+        self.assertEqual(first["PlatformCommandAck"]["sample"], ack)
+        self.assertTrue(first["PlatformCommandAck"]["sample_available"])
+        for topic in ("RouterConfig", "RouterHealth"):
+            self.assertTrue(first[topic]["selected"])
+            self.assertFalse(first[topic]["sample_available"])
+            self.assertIn("not published on the control LAN", first[topic]["reason"])
+            self.assertIsNone(first[topic]["sample"])
+        policy(history, now - 40)
+        policy(history, now - 30, overrides={NODE: {"ContactReport": True}})
+        result = samples.snapshot("run", NODE, records)
+        self.assertEqual(result["mission_state"], "Idle")
+        self.assertTrue(rows(result)["ContactReport"]["selected"])
+        self.assertIsNone(rows(result)["ContactReport"]["sample"])
+        samples.record("run", "ContactReport", dict(contact, sent_at_ns=now, contact_id="18"))
+        self.assertEqual(rows(samples.snapshot("run", NODE, records))["ContactReport"]["sample"]["contact_id"], "18")
+        with patch("time.time_ns", return_value=now + FRESH_NS + 1):
+            self.assertIsNone(rows(samples.snapshot("run", NODE, records))["ContactReport"]["sample"])
+        unknown = samples.snapshot("run", "Platform_31", records)
+        self.assertIsNone(rows(unknown)["ContactReport"]["sample"])
+        self.assertEqual(unknown["mission_state"], "Unknown")
+        self.assertFalse(any(row["editable"] for row in unknown["topics"]))
+
+
+class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        from aiohttp.test_utils import TestClient, TestServer
+        try:
+            from gui.mesh_dashboard.server import mesh_bridge as module
+        except ModuleNotFoundError as e:
+            if e.name not in ("rti", "rti.connextdds"):
+                raise
+            self.skipTest("Connext is required to exercise the dashboard bridge")
+        self.module = module
+        b = self.bridge = module.DdsBridge.__new__(module.DdsBridge)
+        b.start_poll_thread = Mock()
+        b.cache_lock = threading.Lock()
+        b.report_changed = threading.Condition(b.cache_lock)
+        b.cache = {"Control_20": {"observer_router": "control-router"}}
+        b.mesh_received_at = {}
+        b.delivery_config = {}
+        b.report_samples = ReportSamples()
+        b.report_pending = {}
+        b.admin_command_type = None
+        b.admin_writer = Mock()
+        b.audit_run_id = "run"
+        b.audit_policy_record_errors = {}
+        b.audit_policy_history = ReceivePolicyHistory()
+        b._mission_audit_path = Mock()
+        self.run_id = b._mission_audit_path.return_value.with_name.return_value.read_text
+        self.run_id.return_value = "run"
+        b._audit_nodes_for_run = lambda run: [NODE]
+        self.now = time.time_ns()
+        policy(b.audit_policy_history, self.now)
+        schema = os.environ.get("ACT_REPORT_TEST_TYPES")
+        if schema:
+            self.types = module.dds.QosProvider(schema)
+            b.admin_command_type = self.types.type("RouterCommand")
+        else:
+            patcher = patch.object(module.dds, "DynamicData", lambda _: {})
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.client = TestClient(TestServer(module.build_app(b, module.DEFAULT_STATIC_DIR)))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+        self.url = "/api/platform_topics"
+        self.body = dict(platform_node=NODE, mission_state="Idle", topic=DETAIL, enabled=True)
+
+    def ack(self, cmd, **changes):
+        result = {k: cmd[k] for k in ("target_node", "target_router", "route_name", "command_id")}
+        result.update(accepted=True, message="")
+        result.update(changes)
+        self.bridge._record_report_ack(result)
+
+    async def test_post_command_ack_and_authoritative_policy(self):
+        b = self.bridge
+        def accept(cmd):
+            self.assertEqual([cmd[k] for k in ("target_node", "target_router", "participant_name",
+                                               "route_name", "partition_name", "payload_json")],
+                             ["Control_20", "control-router", NODE, DETAIL, "Idle", "true"])
+            self.assertIn(str(cmd["kind"]), {"6", "SET_REPORT_SELECTION"})
+            self.ack(cmd)
+            with b.report_changed:
+                policy(b.audit_policy_history, self.now + 1, overrides={NODE: {DETAIL: True}})
+                b.report_changed.notify_all()
+
+        b.admin_writer.write.side_effect = accept
+        response = await self.client.post(self.url, json=self.body)
+        self.assertEqual(response.status, 200, await response.text())
+        payload = await response.json()
+        self.assertTrue(rows(payload)[DETAIL]["selected"])
+        self.assertEqual(payload, await (await self.client.get(self.url, params={"platform_node": NODE})).json())
+
+    async def test_dds_poll_updates_topic_get_without_delivery_requests(self):
+        b = self.bridge
+        read = lambda: self.client.get(self.url, params={"platform_node": NODE})
+        self.assertFalse(rows(await (await read()).json())[DETAIL]["selected"])
+        event = json.dumps(dict(event="receive_policy", run_id="run", node="Control_20",
+                                topic="PlatformStatus", sequence=2, source_node="Control_20",
+                                sent_at_ns=self.now + 1, receive_profile="PerPlatformMission",
+                                detail_sources=[], observed_sources=[NODE], report_topics=["PlatformStatus", DETAIL],
+                                report_overrides={NODE: {DETAIL: True}})) + "\n"
+        log = Mock()
+        log.stat.return_value.st_size = len(event)
+        log.open.return_value = io.StringIO(event)
+        b._active_audit_event_paths = lambda: [log]
+        b.audit_offsets, b.audit_sent, b.audit_received = {}, {}, {}
+        b.poll_wire_events = lambda: False
+        b.expire_mission_commands = b.reconcile_team_missions = Mock()
+        empty = Mock()
+        empty.take.return_value = []
+        b.reader = b.admin_ack_reader = b.command_ack_reader = b.diagnostics_reader = b.scenario_reader = empty
+        b.platform_readers = []
+        b._stop = threading.Event()
+        b._stop.wait = lambda _: b._stop.set()
+        b.poll_interval = 0
+        b._poll_loop()
+        self.assertTrue(rows(await (await read()).json())[DETAIL]["selected"])
+
+    async def test_rejection_missing_ack_or_audit_never_succeeds(self):
+        b = self.bridge
+        for side_effect, status in (
+                (lambda cmd: self.ack(cmd, accepted=False, message="not accepted"), 409),
+                (lambda cmd: self.ack(cmd, target_router="incorrect"), 503),
+                (lambda cmd: self.ack(cmd), 503)):
+            b.admin_writer.write.side_effect = side_effect
+            with patch.object(self.module, "REPORT_COMMAND_TIMEOUT", 0.02):
+                reply = await self.client.post(self.url, json=self.body)
+            self.assertEqual(reply.status, status, await reply.text())
+            self.assertFalse(b.report_pending)
+        b.admin_writer.write.reset_mock()
+        for changes, status in (({"topic": "PlatformStatus"}, 409), ({"topic": "PlatformData"}, 409),
+                                ({"mission_state": "Mission"}, 409), ({"enabled": "true"}, 400)):
+            self.assertEqual((await self.client.post(self.url, json=dict(self.body, **changes))).status, status)
+        self.run_id.return_value = "other"
+        self.assertEqual((await self.client.get(self.url, params={"platform_node": NODE})).status, 503)
+        self.run_id.return_value = "run"
+        b.audit_policy_history = ReceivePolicyHistory()
+        self.assertEqual((await self.client.post(self.url, json=self.body)).status, 503)
+        b.admin_writer.write.assert_not_called()

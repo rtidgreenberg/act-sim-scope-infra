@@ -244,6 +244,27 @@ these records cannot retroactively qualify mission-dependent application deliver
 
 The workspace tabs are **Graph**, **Mission**, **Delivery**, and **EMANE**.
 
+Right-click a platform in the graph and expand **Requested topics** to inspect
+what C2 requests from that platform. Checked means requested, not verified or
+received. Each row separately reports the platform WAN writer's observation of
+the exact C2 reader on the configured WAN family. **Verified enabled** lists
+only requested topics that the observed filter admits from that platform.
+An ACK and a matching audit entry confirm a request, not the native filter or
+delivery. If the two disagree, the row shows both states. Missing, stale,
+incomplete, pre-policy or unrecognized filter evidence is **unknown**; allow
+up to the 30-second native snapshot refresh for a change to propagate.
+Mandatory and non-C2 topics are read-only; the menu shows the reason. Edits
+include the observed **Mission state** (Idle or Mission); an unknown state does
+not permit edits. The dashboard waits for the bridge to confirm the selection.
+Editing a topic leaves the current stats view in place. To see samples, click
+the platform and expand **Platform Data**. It displays the full original JSON for
+requested topics without rounding 64-bit values, or “Waiting for fresh data”
+until a sample arrives. This LAN sample is separate evidence from native
+filter verification. If the
+bridge has no original LAN reader for a topic, the inspector explains why no
+sample can be shown instead of waiting indefinitely. The menu
+and inspector poll `/api/platform_topics` while open on the Graph tab.
+
 The graph starts in the C2 operator view. **Infrastructure stats** is unchecked on
 every fresh page. It controls both the entire WAN traffic panel (including WAN
 data TX) and node DDS TX/RX overlays. Enabling it shows data,
@@ -303,15 +324,22 @@ Click its title to expand it alongside the graph or collapse it again. Filters
 stack above the scrollable activity list, and the drawer stops above the WAN
 chart. The graph reserves the drawer's width so activity does not cover nodes.
 
-Normal chart rates count known application-carrying **Ethernet frames**, including
-their transport overhead and any piggybacked protocol submessages, not just serialized
-application payload. RouterHealth is infrastructure; debug
-diagnostic traffic is operator-selected application telemetry. LAN-only RouterLinkStats
-publication bytes do not enter the domain-200 WAN chart. Ambiguous topic roles stay
-mixed/unknown and produce a lower-bound warning rather than fabricated application bytes.
-SPDP2 bootstrap/configuration traffic is recognized by its verified built-in writer
-IDs, without requiring SEDP topic metadata. Other RTI-specific writer IDs are not
-automatically treated as discovery.
+The chart plots total DDS/RTPS TX, discovery payload, mesh overhead and application
+payload. Ethernet, IP, UDP and RTPS headers, reliability/control messages,
+RouterHealth, RouterConfig and ActRouterDiagnostics count as overhead. Periodic
+writers can carry both diagnostics and application reports: the monitor reads the
+original topic from a complete plain or zlib-compressed envelope and counts its
+on-wire bytes, not its inflated size. Unsupported encodings, unknown originals
+and partial RTPS samples on these shared writers remain unclassified. This is
+distinct from IP fragmentation, which the monitor reassembles.
+The compressed application payload
+includes the router envelope: its compressed bytes cannot be separated exactly.
+Discovery excludes shared packet headers. LAN-only RouterLinkStats bytes do not
+enter the domain-200 WAN chart. Undecodable or unidentified bytes are excluded
+from the three categories and shown in an explicit unclassified warning; they
+are still included in total TX. SPDP2 bootstrap/configuration traffic is recognized
+by its built-in writer IDs; other RTI-specific writer IDs are not automatically
+treated as discovery.
 
 The DDS values are domain-200 RTPS traffic captured at `emane0`, not native EMANE
 MAC counters and not payload-only throughput. Node rates include all captured DDS
@@ -320,7 +348,9 @@ using the latest capture window common to all expected contributors.
 Each chart series title appears above its three-second average; the stat blocks
 wrap on narrow screens and the graph spacing follows the rendered panel height.
 
-Monitor schema 3 assigns each physical frame to its original capture-time window,
+Monitor schema 4 supplies the TX byte breakdown; older monitors must be restarted
+before the new chart can display rates. Schema 3 and later assign each physical
+frame to its original capture-time window,
 not the time tshark finishes decoding it. Reporting waits two seconds for decoding
 and holds windows containing unresolved IP fragments until reassembly/expiry.
 Late rows are explicitly counted and invalidate rates rather than being moved
