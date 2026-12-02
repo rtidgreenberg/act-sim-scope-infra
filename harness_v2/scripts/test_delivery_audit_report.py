@@ -202,6 +202,38 @@ class DeliveryAuditExpectationTests(unittest.TestCase):
         self.assertFalse(history.has_node("old", "Platform_31"))
         self.assertEqual(3, len(history.records[("r1", "Platform_31")]))
 
+    def test_control_only_expects_details_for_selected_source_at_send_time(self):
+        history = REPORT.ReceivePolicyHistory()
+        for timestamp, sources in ((1, []), (100, ["Platform_30"]), (200, [])):
+            history.add({"node": "Control_20", "run_id": "r1", "sent_at_ns": timestamp,
+                         "receive_profile": "PerPlatformMission", "detail_sources": sources})
+        rule = {"enabled": True, "recipient_rule": {"kind": "fixed_nodes", "nodes": ["Control_20"]}}
+        event = {"run_id": "r1", "source_node": "Platform_30", "topic": "PlatformMissionStatus"}
+        for timestamp, expected in ((50, []), (150, ["Control_20"]), (250, [])):
+            self.assertEqual(REPORT.expected_receivers(dict(event, sent_at_ns=timestamp), rule, history),
+                             expected)
+        self.assertFalse(history.control_expects(dict(event, sent_at_ns=150, source_node="Platform_31")))
+        self.assertTrue(history.control_expects(dict(event, sent_at_ns=250, topic="PlatformStatus")))
+
+    def test_control_overrides_apply_only_to_the_requested_source_topic_and_time(self):
+        history = REPORT.ReceivePolicyHistory()
+        for ts, overrides in ((1, {}), (2, {"Boat1": {"PlatformDetailStatus": False},
+                                             "Boat2": {"PlatformDetailStatus": True}}), (3, {})):
+            history.add({"node": "Control_20", "run_id": "r", "sent_at_ns": ts,
+                         "receive_profile": "PerPlatformMission", "detail_sources": ["Boat1"],
+                         "report_topics": ["PlatformStatus", "PlatformDetailStatus", "ContactReport"],
+                         "report_overrides": overrides})
+        def expected(source, topic, ts):
+            return history.control_expects({"source_node": source, "topic": topic,
+                                            "run_id": "r", "sent_at_ns": ts})
+        self.assertEqual([True, False, True], [expected("Boat1", "PlatformDetailStatus", t)
+                                               for t in (1, 2, 3)])
+        self.assertEqual([False, True, False], [expected("Boat2", "PlatformDetailStatus", t)
+                                                for t in (1, 2, 3)])
+        self.assertTrue(expected("Boat1", "ContactReport", 2))
+        self.assertFalse(expected("Boat1", "PlatformWaypointStatus", 2))
+        self.assertFalse(expected("Boat2", "ContactReport", 2))
+
     def test_shared_location_snapshot_includes_peers_not_source(self):
         manifest = {**MANIFEST, "run_id": "r1", "shared_platform_locations": True,
                     "nodes": ["control_20", "platform_30", "platform_31"]}

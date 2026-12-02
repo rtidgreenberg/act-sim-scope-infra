@@ -594,7 +594,7 @@ class NativeConfigurationTests(unittest.TestCase):
         self.assertNotIn("'TEAM_A'", state["parameters"])
         self.assertEqual(model["publication_priorities"]["ContactReport"], 200)
 
-    def test_mission_init_defaults_required_bindings_and_control_invariance(self):
+    def test_mission_init_defaults_and_required_bindings(self):
         properties = mission_properties()
         result = self.native_properties(properties)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -625,8 +625,11 @@ class NativeConfigurationTests(unittest.TestCase):
         static_result = self.native_properties(control)
         self.assertEqual(mission_result.returncode, 0, mission_result.stderr)
         self.assertEqual(static_result.returncode, 0, static_result.stderr)
-        self.assertEqual(yaml.safe_load(mission_result.stdout)["wan"],
-                         yaml.safe_load(static_result.stdout)["wan"])
+        mission_wan = {port["name"]: port for port in yaml.safe_load(mission_result.stdout)["wan"]}
+        static_wan = {port["name"]: port for port in yaml.safe_load(static_result.stdout)["wan"]}
+        self.assertIn("'PlatformStatus'", mission_wan["Periodic"]["expression"])
+        self.assertNotIn("'PlatformMissionStatus'", mission_wan["Periodic"]["expression"])
+        self.assertIn("'PlatformMissionStatus'", static_wan["Periodic"]["expression"])
 
     def test_explicit_unassigned_platform_protects_identity_and_counts_it_in_team_bound(self):
         for teams in (None, "", ";".join(f"T{i}" for i in range(15)),
@@ -740,7 +743,7 @@ class NativeConfigurationTests(unittest.TestCase):
             self.assertEqual(model["topic_families"]["PlatformDetailStatus"], "P3_Periodic")
             self.assertEqual(model["publication_priorities"]["RouterConfig"], 600)
             self.assertEqual(model["publication_priorities"]["RouterHealth"], 600)
-            self.assertEqual(model["publication_priorities"]["Mission"], 400)
+            self.assertEqual(model["publication_priorities"]["Mission"], 300)
             self.assertEqual(model["publication_priorities"]["ContactReport"], 250)
             self.assertEqual(model["publication_priorities"]["PlatformStatus"], 200)
             self.assertEqual(model["publication_priorities"]["PlatformDetailStatus"], 100)
@@ -825,6 +828,9 @@ class NativeConfigurationTests(unittest.TestCase):
                             for key, value in properties.items())
         mission_entries = ",\n".join("{" + json.dumps(key) + "," + json.dumps(value) + "}"
                                     for key, value in mission_properties().items())
+        control_properties = dict(mission_properties(), **{"act.role": "control"})
+        control_entries = ",\n".join("{" + json.dumps(key) + "," + json.dumps(value) + "}"
+                                    for key, value in control_properties.items())
         source = """
 #include "GatewayModel.hpp"
 #include <algorithm>
@@ -956,9 +962,36 @@ int main() {
     if (utf8.size() != 254 || utf8.substr(251) != "...") return 32;
     if (act_rs::lan_participant_identity("Boat30", "rs", "lan") != "Boat30/rs/lan") return 33;
     if (act_rs::lan_participant_identity(std::string(252, 'n'), "rs", "lan") != LONG_LAN_IDENTITY) return 34;
+    act_rs::GatewayModel control(std::map<std::string,std::string>{CONTROL_ENTRIES});
+    if (!control.control_detail_sources().empty()) return 35;
+    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "TRANSIT", 100, 1);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat30"}) return 36;
+    const auto selected = control.receive_filter("Periodic");
+    if (selected.expression.find("'PlatformMissionStatus' AND (source_id = %") == std::string::npos ||
+        std::find(selected.parameters.begin(), selected.parameters.end(), "'Boat30'") == selected.parameters.end())
+        return 37;
+    control.observe_control_report("PlatformStatus", "Boat31", "run", "", "IDLE", 101, 1);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat30"}) return 38;
+    control.observe_control_report("PlatformStatus", "Boat31", "run", "m2", "TRANSIT", 102, 2);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat30","Boat31"}) return 45;
+    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "COMPLETE", 102, 2);
+    if (control.control_detail_sources().count("Boat30") != 1) return 39;
+    control.observe_control_report("PlatformMissionStatus", "Boat30", "run", "m1", "COMPLETE", 103, 3);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 40;
+    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "COMPLETE", 104, 3);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 41;
+    control.observe_control_report("PlatformStatus", "Boat31", "run", "m2", "COMPLETE", 103, 3);
+    control.observe_control_report("PlatformMissionStatus", "Boat31", "run", "m2", "COMPLETE", 104, 4);
+    if (!control.control_detail_sources().empty()) return 46;
+    control.observe_control_report("PlatformStatus", "Boat31", "run", "fast", "CANCELLED", 105, 4);
+    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 42;
+    control.observe_control_report("PlatformMissionStatus", "Boat31", "run", "fast", "CANCELLED", 106, 5);
+    if (!control.control_detail_sources().empty()) return 43;
+    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "ORBIT", 99, 99);
+    if (!control.control_detail_sources().empty()) return 44;
     return 0;
 }
-""".replace("MISSION_ENTRIES", mission_entries).replace("ENTRIES", entries).replace(
+""".replace("CONTROL_ENTRIES", control_entries).replace("MISSION_ENTRIES", mission_entries).replace("ENTRIES", entries).replace(
             "LONG_LAN_IDENTITY", json.dumps(lan_participant_identity({
                 "act.node": "n" * 252, "act.router": "rs", "act.lan_participant": "lan"})))
         compile_flags = []

@@ -19,7 +19,7 @@ from harness_v2.receive_policy import ReceivePolicyHistory
 from harness_v2.scripts.delivery_audit_report import expected_receivers
 from test_routing_service import rs_build, rs_contract, rs_mesh, configure_contract
 from conftest import REPO_ROOT, RouterProcess, render_config, set_wan_qos_env
-from util.dds_probe import Probe, reader_qos, writer_qos, write_until_seen
+from util.dds_probe import COMMAND_KIND, Probe, reader_qos, writer_qos, write_until_seen
 
 
 RS_WAN_CONTRACT = "three_topic_union"
@@ -72,6 +72,156 @@ def absent(reader, sequence, seconds=0.8):
         assert not any(info.valid and data["audit_sequence"] == sequence
                        for data, info in reader.take())
         time.sleep(0.04)
+
+
+@pytest.mark.parametrize("rs_contract", ["three_topic_union", "six_topic_union"], indirect=True)
+def test_control_selects_reports_per_platform_and_drains_final_mission(rs_mesh, rs_contract):
+    nodes, _ = rs_mesh
+    control, boat, peer = (nodes[node][1] for node in ("Control_20", "Boat30", "Boat31"))
+    status_reader = control.reader("PlatformStatus", "platform_init_status", reader_qos("lan_status"))
+    detail_reader = control.reader("PlatformDetailStatus", "platform_detail_status", reader_qos("lan_status"))
+    mission_reader = control.reader("PlatformMissionStatus", "platform_mission_status", reader_qos("lan_status"))
+    verify_push = os.environ.get("ACT_VERIFY_CONTROL_WAN_PUSH") == "1"
+    if verify_push:
+        link_reader = boat.reader("ActRouterLinkStats", "RouterLinkStats", reader_qos("router_link_stats"))
+    writers = {}
+    for node, probe in (("Boat30", boat), ("Boat31", peer)):
+        writers[node] = {
+            "status": probe.writer("PlatformStatus", "platform_init_status", writer_qos("lan_event")),
+            "detail": probe.writer("PlatformDetailStatus", "platform_detail_status", writer_qos("lan_event")),
+            "mission": probe.writer("PlatformMissionStatus", "platform_mission_status", writer_qos("lan_event")),
+        }
+
+    def sample(probe, type_name, node, sequence, **fields):
+        return probe.sample(type_name, source=node, source_node=node, run_id="control-policy",
+                            audit_sequence=sequence, sent_at_ns=time.time_ns(), **fields)
+
+    idle30 = sample(boat, "platform_init_status", "Boat30", 1, mission_phase="IDLE")
+    idle31 = sample(peer, "platform_init_status", "Boat31", 1, mission_phase="IDLE")
+    detail30 = sample(boat, "platform_detail_status", "Boat30", 10)
+    detail31 = sample(peer, "platform_detail_status", "Boat31", 11)
+
+    def pushed_while_publishing():
+        link_reader.take()
+        end = time.monotonic() + 4
+        pushed = intervals = 0
+        while time.monotonic() < end:
+            detail30["audit_sequence"] += 1
+            writers["Boat30"]["detail"].write(detail30)
+            for data, info in link_reader.take():
+                if not info.valid or data["peer_router"] != "Control_20/rs":
+                    continue
+                for stats in data["topic_stats"]:
+                    if (stats["direction"] == "writer" and
+                            stats["topic_name"] == ("P2_Periodic" if rs_contract == "six_topic_union"
+                                                    else "Periodic")):
+                        pushed += int(stats["pushed_samples"])
+                        intervals += 1
+            time.sleep(0.05)
+        assert intervals >= 2, "missing native per-peer WAN writer statistics"
+        return pushed
+
+    for node, status in (("Boat30", idle30), ("Boat31", idle31)):
+        assert write_until_seen(lambda: writers[node]["status"].write(status), status_reader,
+                                lambda data: data["source"], node).get(node)
+    for _ in range(10):
+        writers["Boat30"]["detail"].write(detail30)
+        writers["Boat31"]["detail"].write(detail31)
+        time.sleep(0.05)
+    assert not any(info.valid for _, info in detail_reader.take())
+    admin = control.writer("ActRouterCommand", "RouterCommand", writer_qos("router_admin_command"))
+    acks = control.reader("ActRouterCommandAck", "RouterCommandAck", reader_qos("router_admin_command_ack"))
+
+    def select(topic, state, enabled, accepted):
+        identifier = f"manual-{time.time_ns()}"
+        cmd = control.sample("RouterCommand", target_node="Control_20", target_router="rs",
+                             kind=COMMAND_KIND["SET_REPORT_SELECTION"], command_id=identifier,
+                             participant_name="Boat30", partition_name=state, route_name=topic,
+                             payload_json=json.dumps(enabled))
+        ack = wait_sample(acks, lambda data: data if data["command_id"] == identifier else None,
+                          send=lambda: admin.write(cmd))
+        assert ack["accepted"] == accepted, ack["message"]
+
+    select("PlatformDetailStatus", "Mission", True, False)
+    select("PlatformStatus", "Idle", False, False)
+    select("PlatformData", "Idle", True, False)
+    mesh = control.reader("ActRouterMeshStatus", "RouterMeshStatus", reader_qos("router_mesh_status"))
+    select("PlatformDetailStatus", "Idle", True, True)
+    changed_at = time.time_ns()
+    wait_sample(mesh, lambda data: any(peer["health"]["router"] == "Boat30/rs"
+                                       and peer["health"]["send_timestamp"] > changed_at
+                                       for peer in data["peers"]))
+    assert write_until_seen(lambda: writers["Boat30"]["detail"].write(detail30), detail_reader,
+                            lambda data: data["source"], "Boat30").get("Boat30")
+    writers["Boat31"]["detail"].write(detail31)
+    absent(detail_reader, 11)
+    select("PlatformDetailStatus", "Idle", False, True)
+    detail_reader.take()
+    writers["Boat30"]["detail"].write(detail30)
+    absent(detail_reader, 10)
+    if verify_push:
+        time.sleep(2)
+        idle_pushes = pushed_while_publishing()
+
+    active = sample(boat, "platform_init_status", "Boat30", 2,
+                    mission_id="m30", mission_phase="ORBIT")
+    assert write_until_seen(lambda: writers["Boat30"]["status"].write(active), status_reader,
+                            lambda data: data["audit_sequence"], 2).get(2)
+    assert write_until_seen(lambda: writers["Boat30"]["detail"].write(detail30), detail_reader,
+                            lambda data: data["source"], "Boat30").get("Boat30")
+    if verify_push:
+        time.sleep(2)
+        active_pushes = pushed_while_publishing()
+        assert active_pushes > idle_pushes + 10, (idle_pushes, active_pushes)
+    for _ in range(10):
+        writers["Boat31"]["detail"].write(detail31)
+        time.sleep(0.05)
+    assert not any(info.valid and data["source"] == "Boat31" for data, info in detail_reader.take())
+    select("PlatformMissionStatus", "Mission", False, False)
+    select("PlatformDetailStatus", "Mission", False, True)
+    detail_reader.take()
+    writers["Boat30"]["detail"].write(detail30)
+    absent(detail_reader, int(detail30["audit_sequence"]))
+
+    complete = sample(boat, "platform_init_status", "Boat30", 3,
+                      mission_id="m30", mission_phase="COMPLETE")
+    assert write_until_seen(lambda: writers["Boat30"]["status"].write(complete), status_reader,
+                            lambda data: data["audit_sequence"], 3).get(3)
+    final = sample(boat, "platform_mission_status", "Boat30", 4,
+                   mission_id="m30", mission_phase="COMPLETE")
+    assert write_until_seen(lambda: writers["Boat30"]["mission"].write(final), mission_reader,
+                            lambda data: data["audit_sequence"], 4).get(4)
+    time.sleep(2)
+    detail_reader.take()
+    detail30["audit_sequence"] = 20
+    for _ in range(10):
+        writers["Boat30"]["detail"].write(detail30)
+        time.sleep(0.05)
+    absent(detail_reader, 20)
+    active["sent_at_ns"] = time.time_ns()
+    active["audit_sequence"] = 4
+    active["mission_id"] = "m30-next"
+    assert write_until_seen(lambda: writers["Boat30"]["status"].write(active), status_reader,
+                            lambda data: data["mission_id"], "m30-next").get("m30-next")
+    assert write_until_seen(lambda: writers["Boat30"]["detail"].write(detail30), detail_reader,
+                            lambda data: data["source"], "Boat30").get("Boat30")
+    idle30["sent_at_ns"] = time.time_ns()
+    idle30["audit_sequence"] = 5
+    assert write_until_seen(lambda: writers["Boat30"]["status"].write(idle30), status_reader,
+                            lambda data: data["audit_sequence"], 5).get(5)
+
+    active31 = sample(peer, "platform_init_status", "Boat31", 2,
+                      mission_id="m31", mission_phase="TRANSIT")
+    assert write_until_seen(lambda: writers["Boat31"]["status"].write(active31), status_reader,
+                            lambda data: (data["source"], data["audit_sequence"]),
+                            ("Boat31", 2)).get(("Boat31", 2))
+    assert write_until_seen(lambda: writers["Boat31"]["detail"].write(detail31), detail_reader,
+                            lambda data: data["source"], "Boat31").get("Boat31")
+    for _ in range(10):
+        writers["Boat30"]["detail"].write(detail30)
+        time.sleep(0.05)
+    absent(detail_reader, 20)
+    assert all(process.is_alive() for process, _ in nodes.values())
 
 
 def test_internal_diagnostics_forward_without_an_external_lan_producer(rs_mesh):
@@ -578,7 +728,19 @@ def test_receive_policy_audit_records_only_successful_commits_and_restart(audite
 
     assert local_records()[0]["receive_profile"] == "Init"
     assert local_records()[0]["teams"] == ["TEAM_A"]
-    assert all(row["node"] != "Control_20" for row in records())
+    assert [row["detail_sources"] for row in records() if row["node"] == "Control_20"] == [[]]
+    assert not next(row for row in records() if row["node"] == "Control_20")["observed_sources"]
+    status_writer = boat.writer("PlatformStatus", "platform_init_status", writer_qos("lan_event"))
+    idle = boat.sample("platform_init_status", source="Boat30", source_node="Boat30",
+                       run_id="policy-audit-test", sent_at_ns=time.time_ns(), mission_phase="IDLE")
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        status_writer.write(idle)
+        if any(row.get("observed_sources") == ["Boat30"] for row in records()):
+            break
+        time.sleep(0.1)
+    else:
+        pytest.fail("C2 did not publish first-status readiness for the idle platform")
     policy_writer, policy_sample = mission_writer(boat, "Boat30", "ORBIT")
     applied(mesh, "Boat30", "ORBIT", send=lambda: policy_writer.write(policy_sample))
     assert [row["receive_profile"] for row in local_records()] == ["Init", "ActiveMission"]
@@ -644,10 +806,9 @@ def test_receive_policy_audit_append_failure_is_explicit(request, monkeypatch, e
     monkeypatch.setenv("NODE_DEBUG_DIR", str(e2e_tmp_dir / "missing"))
     monkeypatch.setenv("ACT_RUN_ID", "failed-audit-test")
     nodes, _ = request.getfixturevalue("rs_mesh")
-    for node in ("Boat30", "Boat31"):
+    for node in ("Boat30", "Boat31", "Control_20"):
         assert "rs.receive_policy.audit_failed" in nodes[node][0].log_path.read_text()
         assert nodes[node][0].is_alive()
-    assert "rs.receive_policy.audit_failed" not in nodes["Control_20"][0].log_path.read_text()
 
 
 def test_service_owned_health_protocol_stats_and_team_updates(rs_mesh):
@@ -743,7 +904,11 @@ def test_mission_profiles_native_transitions_local_authority_and_filter_evidence
     team_reader = boat.reader("Team", "TeamAssignment", reader_qos("lan_event"))
     navigation_writer = peer.writer("PlatformStatus", "platform_init_status", writer_qos("lan_event"))
     navigation_reader = boat.reader("PlatformStatus", "platform_init_status", reader_qos("lan_status"))
-    navigation = peer.sample("platform_init_status", source="Boat31", audit_sequence=900)
+    c2_navigation = control.reader("PlatformStatus", "platform_init_status", reader_qos("lan_status"))
+    local_navigation_writer = boat.writer("PlatformStatus", "platform_init_status", writer_qos("lan_event"))
+    navigation = peer.sample("platform_init_status", source="Boat31", source_node="Boat31",
+                             run_id="mission-policy", sent_at_ns=time.time_ns(),
+                             mission_phase="ORBIT", audit_sequence=900)
     forbidden = [
         (peer.writer("PlatformData", "platform_data", writer_qos("lan_event")),
          boat.reader("PlatformData", "platform_data", reader_qos("lan_status")),
@@ -755,6 +920,8 @@ def test_mission_profiles_native_transitions_local_authority_and_filter_evidence
     ]
     contact = peer.sample("contact_report", source="Boat31", source_node="Boat31",
                           contact_id="mission-peer", audit_sequence=100)
+    assert write_until_seen(lambda: navigation_writer.write(navigation), c2_navigation,
+                            lambda data: data["source"], "Boat31").get("Boat31")
     remote["audit_sequence"] = 100
     for _ in range(10):
         remote_writer.write(remote)
@@ -771,6 +938,12 @@ def test_mission_profiles_native_transitions_local_authority_and_filter_evidence
         local["mission_phase"] = phase
         local["sent_at_ns"] = time.time_ns()
         local["audit_sequence"] = sequence
+        local_navigation = boat.sample("platform_init_status", source="Boat30", source_node="Boat30",
+                                       run_id="mission-policy", sent_at_ns=time.time_ns(),
+                                       mission_phase=phase, audit_sequence=sequence)
+        assert write_until_seen(lambda: local_navigation_writer.write(local_navigation), c2_navigation,
+                                lambda data: (data["source"], data["audit_sequence"]),
+                                ("Boat30", sequence)).get(("Boat30", sequence))
         writer.write(local)
         health = applied(mesh, "Boat30", phase, send=lambda: writer.write(local),
                          after_revision=previous_revision)
@@ -778,8 +951,9 @@ def test_mission_profiles_native_transitions_local_authority_and_filter_evidence
         active = phase in ("TRANSIT", "ORBIT", "RTB", "HOLDING")
         assert health["receive_profile"] == ("ActiveMission" if active else "Init")
         assert health["reporting_policy"] == "always_on"
-        assert write_until_seen(lambda: writer.write(local), c2_report,
-                                lambda data: data["audit_sequence"], sequence).get(sequence)
+        if phase != "IDLE":
+            assert write_until_seen(lambda: writer.write(local), c2_report,
+                                    lambda data: data["audit_sequence"], sequence).get(sequence)
         command = control.sample("control_command", source="Control_20", destination="Boat30",
                                  audit_sequence=sequence, command_id=f"phase-{sequence}")
         assert write_until_seen(lambda: command_writer.write(command), command_reader,
@@ -1132,8 +1306,8 @@ def test_whole_platform_restart_starts_init_without_mission_replay(rs_platform_s
 
 
 @pytest.mark.parametrize("rs_mesh,filtered", [
-    ({}, False),
-    ({"periodic_input_profiles": {"PlatformStatus": "periodic_1s"}}, True),
+    ({"receive_policy": "static"}, False),
+    ({"receive_policy": "static", "periodic_input_profiles": {"PlatformStatus": "periodic_1s"}}, True),
 ], indirect=["rs_mesh"])
 def test_periodic_input_filter_is_explicit_and_per_instance(rs_mesh, filtered):
     nodes, _ = rs_mesh

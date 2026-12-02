@@ -144,7 +144,7 @@ def prepare(node, role, domain, directory, algorithm, bandwidth_bps=4000000):
         assert qos.durability.kind == incoming_qos.durability.kind == durability, family
         assert qos.publish_mode.kind == dds.PublishModeKind.ASYNCHRONOUS
         assert qos.publish_mode.flow_controller_name == "dds.flow_controller.token_bucket.act_rs"
-        assert len(qos.multi_channel.channels) == 2
+        assert len(qos.multi_channel.channels) == 0
         if algorithm == "production":
             assert qos.data_representation.compression_settings.compression_ids == dds.CompressionIdMask.ZLIB
         effective[family] = {

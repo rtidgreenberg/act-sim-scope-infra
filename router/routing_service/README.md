@@ -46,6 +46,14 @@ development settings remain supported.
 
 ### Six-topic common type and retained State (2026-11-25, source only)
 
+The six-topic EMANE participant allows only private `fd42:88::*` addresses,
+rather than every IPv6 address on `emane0`. This excludes the automatic
+link-local address and avoids sending the same sample over both address pairs.
+Regenerate bundles and use the coordinated mesh lifecycle to apply this change.
+Infrastructure statistics capture both IPv4 and IPv6, including IP fragments,
+and count actual frame bytes in both directions. Six-topic mesh generation also
+supplies private IPv6 node addresses for passive wire-delivery attribution.
+
 The canonical six-topic source configuration now uses **one DDS type,
 `WanFrame`, on all six names**:
 
@@ -416,10 +424,9 @@ remain separate.
   the independent LAN endpoints. Normal operation does not require
   Routing Service remote administration or compatibility with the old router's
   route-management commands.
-- Platforms publish all available telemetry locally by default. The latest
-  mission-dependent selection direction is platform-side receive CFTs driven by
-  local state, not C2-driven route or producer-mode commands. Existing C2 receive
-  behavior is unchanged; the new policy is not implemented yet.
+- Platforms publish all available telemetry locally by default. Mission-dependent
+  receive CFTs select platform peer traffic from local state and C2 reports per
+  platform from its PlatformStatus. They do not issue producer-mode commands.
 - Keep Periodic reports always on, independent of old primary/detail/debug
   gates. Input filtering is a separate **optional, off-by-default** per-topic
   LAN-reader choice. `ACT_QOS_LIB::lan_status_1s` is an available one-second
@@ -783,8 +790,8 @@ is retained locally in `debug/test_reports/rs_autoqos_summary.json`.
 
 ### Platform mission receive policy
 
-`act.receive_policy` defaults to `mission` on platforms; control reception is
-unchanged. The development YAML equivalent is `routing_service.receive_policy`.
+`act.receive_policy` defaults to `mission`; the development YAML equivalent is
+`routing_service.receive_policy`.
 The approved fixed profiles are:
 
 | Profile | Local authority | Application WAN interests |
@@ -796,8 +803,36 @@ Required RouterHealth/RouterConfig interests remain enabled. PlatformData and
 ActPlatformStatusMode are not selected. PlatformStatus positions are selected
 from all platform peers only while active, including across teams and when
 unassigned. An unassigned platform has no peer mission/contact interests; its
-protected node identity is not a team. Platform reporting to C2 remains always on. Peer report sources add
-the team audience without duplicating their logical sends.
+protected node identity is not a team. Platform report inputs remain always on.
+Peer report sources add the team audience without duplicating their logical sends.
+
+With the mission policy, C2 continuously selects PlatformStatus and command
+acknowledgments. It selects detailed application reports separately for each
+platform whose PlatformStatus says its mission is active. On completion or
+cancellation it keeps that platform selected until a matching final
+PlatformMissionStatus has been forwarded, including when a short mission is
+first observed in its terminal phase. Other platforms remain independently
+selected. IDLE defaults to PlatformStatus only among platform reports. Detailed
+router diagnostics follow the platform's selection; router health and
+configuration remain enabled.
+
+The local C2 admin command `SET_REPORT_SELECTION` overrides one enabled report
+for one platform that C2 already knows from PlatformStatus. It requires an
+exact target node/router, a command ID, platform (`participant_name`), original
+topic (`route_name`), expected `Idle` or `Mission` (`partition_name`), and a
+JSON boolean (`payload_json`). The processor rejects stale states, peer-only
+or unavailable routes and attempts to change a required report. PlatformStatus
+is always required; PlatformMissionStatus is also required throughout a
+mission, including the final-report wait. Changing an override updates the
+native C2 reader filters before acknowledgment. A platform's overrides clear
+when its automatic selection switches Idle/Mission, or its run changes; C2
+restart clears all overrides. Overrides do not create routes, alter platform
+producers, or affect another platform. Rebuild consumers of the admin enum
+and regenerate prepared XML together when adopting this command.
+The C2 policy audit records `observed_sources` after the first validated
+PlatformStatus from each source, even if its idle filter did not change.
+Run membership alone does not establish that C2 can accept an edit.
+The `static` policy retains the prior fixed C2 interests.
 
 Preparation emits Init CFTs directly into the native XML, before readers start.
 The YAML helper adds the static peer LAN outputs; explicit XML must provide
@@ -855,6 +890,16 @@ Filtering does not turn always-on reports into old primary/detail/debug modes.
 Event/State input filtering is unsupported; WAN readers are not time-throttled.
 
 ### Asynchronous priority configuration
+
+**Six-topic limitation: do not split a WAN writer into application priority
+channels.** In the [isolated IPv6 wire test](../../spikes/full_union_compression/README.md#sender-side-filtering-six-topic-p2_periodic-2026-12-02),
+C2 delivered zero excluded idle reports with or without the split. With the
+split, all 12 still crossed the WAN; without it, none did. Reader delivery
+alone is therefore not a bandwidth test. This was measured on P2_Periodic.
+All six writers deliberately use a single lane as a precaution. Within a
+physical topic, reports get the same publication priority. The six topics,
+their P1/P2/P3 network markings, optional low-periodic topic selection and
+the shared asynchronous rate limit remain. Older WAN modes retain their bands.
 
 The three WAN writers use opt-in `rs_three_topic_event`,
 `rs_three_topic_state` and `rs_three_topic_periodic` XML profiles.

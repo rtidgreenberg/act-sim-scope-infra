@@ -153,6 +153,59 @@ public:
     void on_stop(Route&) override { stop_hub(); }
 
 private:
+    struct ControlObservation {
+        std::string topic;
+        Data frame;
+        Data data;
+    };
+
+    void observe_control(Route& route, const ControlObservation& observation) {
+        try {
+            const auto source = observation.frame.value<std::string>("source_id");
+            const auto source_node = observation.data.value<std::string>("source_node");
+            const auto run = observation.data.value<std::string>("run_id");
+            const auto sent = observation.data.value<int64_t>("sent_at_ns");
+            const auto micros = observation.data.value<int64_t>("timestamp");
+            if (sent <= 0 && (micros <= 0 || micros > std::numeric_limits<int64_t>::max() / 1000)) {
+                throw std::runtime_error("control mission observation has invalid source timestamp");
+            }
+            const auto timestamp = sent > 0 ? sent : micros * 1000;
+            const auto sequence = observation.data.value<uint64_t>("audit_sequence");
+            if (observation.frame.value<std::string>("source_role") != "platform" ||
+                observation.data.value<std::string>("source") != source ||
+                (!source_node.empty() && source_node != source) ||
+                observation.frame.value<std::string>("run_id") != run ||
+                observation.frame.value<int64_t>("sent_at_ns") != sent ||
+                observation.frame.value<uint64_t>("audit_sequence") != sequence) {
+                throw std::runtime_error("control mission observation identity or audit mismatch");
+            }
+            auto next = model_;
+            next.observe_control_report(observation.topic, source, run,
+                    observation.data.value<std::string>("mission_id"),
+                    observation.data.value<std::string>("mission_phase"), timestamp, sequence);
+            if (next.control_detail_sources() != model_.control_detail_sources() ||
+                next.report_overrides() != model_.report_overrides() ||
+                !model_.receive_filter_error.empty()) {
+                GatewayMonitor::apply_model(route, model_, std::move(next));
+                if (monitor_) {
+                    monitor_->policy_changed();
+                    monitor_->policy_applied();
+                }
+            } else {
+                const bool first_status = !model_.has_control_status(source) && next.has_control_status(source);
+                model_ = std::move(next);
+                if (monitor_ && first_status) monitor_->policy_applied();
+            }
+        } catch (const std::exception& error) {
+            const auto message = diagnostic_message(error.what());
+            if (message != model_.receive_filter_error) {
+                model_.receive_filter_error = message;
+                if (monitor_) monitor_->policy_changed();
+                router::Log::warn("rs.control_receive_policy.rejected", {{"error", error.what()}});
+            }
+        }
+    }
+
     void observe_mission(Route& route, const Data& data) {
         if (!model_.mission_policy()) return;
         try {
@@ -321,6 +374,7 @@ private:
     }
 
     void pump(Route& route) {
+        std::vector<ControlObservation> control_observations;
         if (monitor_) {
             try {
                 monitor_->tick();
@@ -377,13 +431,20 @@ private:
                     }
                     return lifecycle(writer, decoded.data, info);
                 });
+                if (valid && model_.control_mission_policy() &&
+                    (decoded.topic == "PlatformMissionStatus" ||
+                     (!independent_ && decoded.topic == "PlatformStatus"))) {
+                    control_observations.push_back({decoded.topic, frame, decoded.data});
+                }
             };
             if (!independent_) consume(route, "wan_in_" + family, forward);
             else {
                 auto reader = route.input<Data>("wan_in_" + family).dds_data_reader();
                 observe_admission(reader, family);
                 const bool observe_status = monitor_ && family == model_.health_family();
-                if (observe_status) {
+                const bool observe_control = model_.control_mission_policy() &&
+                        family == model_.transport_mapping("PlatformStatus").family;
+                if (observe_status || observe_control) {
                     // Observe any received status for presence even if its LAN
                     // destination is pending. Only this pass marks Status READ;
                     // forwarding selects READ samples, including lifecycle data.
@@ -393,8 +454,11 @@ private:
                         try {
                             if (sample.info().valid() &&
                                 sample.data().value<std::string>("source_id") != model_.config.node_name) {
-                                decode(family, sample.data(), true);
-                                monitor_->received(family, sample.data(), sample.info());
+                                const auto decoded = decode(family, sample.data(), true);
+                                if (observe_status) monitor_->received(family, sample.data(), sample.info());
+                                if (observe_control && decoded.topic == "PlatformStatus") {
+                                    control_observations.push_back({decoded.topic, sample.data(), decoded.data});
+                                }
                             }
                         } catch (const std::exception& error) {
                             router::Log::error("rs.sample.error", {{"input", "wan_in_" + family},
@@ -407,12 +471,13 @@ private:
                     if (output != ports.outputs.end() &&
                         output->second.publication_matched_status().current_count() > 0 &&
                         family == model_.transport_mapping(destination.first).family)
-                        consume_native(reader, destination.first, forward, observe_status);
+                        consume_native(reader, destination.first, forward, observe_status || observe_control);
                 }
                 if (family == model_.config_family()) consume_native(reader, "RouterConfig", forward);
                 if (family == model_.health_family())
                     consume_native(reader, "RouterHealth", forward, observe_status);
             }
+            for (const auto& observation : control_observations) observe_control(route, observation);
         }
     }
 

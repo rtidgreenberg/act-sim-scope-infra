@@ -93,7 +93,8 @@ def expected_receivers(event, expectation, policies=None):
         return []
     rule = expectation["recipient_rule"]
     if rule["kind"] == "fixed_nodes":
-        return rule["nodes"]
+        return [node for node in rule["nodes"] if node != "Control_20" or
+                policies is None or policies.control_expects(event, node)]
     if rule["kind"] == "fixed_nodes_except_source":
         return [node for node in rule["nodes"] if node != event["source_node"]]
     if rule["kind"] == "mission_navigation":

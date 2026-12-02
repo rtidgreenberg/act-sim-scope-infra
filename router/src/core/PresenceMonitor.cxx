@@ -859,7 +859,10 @@ void PresenceMonitor::on_health_samples(const dds::core::xtypes::DynamicData* fr
 }
 
 void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
-                                              const std::vector<std::string>& teams) {
+                                              const std::vector<std::string>& members,
+                                              const std::vector<std::string>& report_topics,
+                                              const std::map<std::string, std::map<std::string, bool>>& overrides,
+                                              const std::vector<std::string>& observed_sources) {
     if (audit_path_.empty() || audit_run_id_.empty()) return;
     const auto now = now_unix_ns();
     std::lock_guard<std::mutex> lock(audit_mutex_);
@@ -869,12 +872,37 @@ void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
            << "\",\"topic\":\"PlatformStatus\",\"source_node\":\"" << json_escape(node_name_)
            << "\",\"sequence\":" << ++policy_audit_sequence_
            << ",\"sent_at_ns\":" << now << ",\"recorded_at_ns\":" << now
-           << ",\"receive_profile\":\"" << json_escape(profile) << "\",\"teams\":[";
-    for (size_t i = 0; i < teams.size(); ++i) {
+           << ",\"receive_profile\":\"" << json_escape(profile) << "\",\""
+           << (profile == "PerPlatformMission" ? "detail_sources" : "teams") << "\":[";
+    for (size_t i = 0; i < members.size(); ++i) {
         if (i) output << ',';
-        output << '"' << json_escape(teams[i]) << '"';
+        output << '"' << json_escape(members[i]) << '"';
     }
-    output << "]}\n";
+    output << "]";
+    if (profile == "PerPlatformMission") {
+        output << ",\"observed_sources\":[";
+        for (size_t i = 0; i < observed_sources.size(); ++i) {
+            if (i) output << ',';
+            output << '"' << json_escape(observed_sources[i]) << '"';
+        }
+        output << "],\"report_topics\":[";
+        for (size_t i = 0; i < report_topics.size(); ++i) {
+            if (i) output << ',';
+            output << '"' << json_escape(report_topics[i]) << '"';
+        }
+        output << "],\"report_overrides\":{";
+        for (auto peer = overrides.begin(); peer != overrides.end(); ++peer) {
+            if (peer != overrides.begin()) output << ',';
+            output << '"' << json_escape(peer->first) << "\":{";
+            for (auto it = peer->second.begin(); it != peer->second.end(); ++it) {
+                if (it != peer->second.begin()) output << ',';
+                output << '"' << json_escape(it->first) << "\":" << (it->second ? "true" : "false");
+            }
+            output << '}';
+        }
+        output << '}';
+    }
+    output << "}\n";
     output.flush();
     if (!output) Log::error("rs.receive_policy.audit_failed", {{"path", audit_path_}});
 }

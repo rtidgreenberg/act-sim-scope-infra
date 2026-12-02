@@ -214,7 +214,7 @@ TOPIC_STATE = {0: "TOPIC_IDLE", 1: "TOPIC_CREATING", 2: "TOPIC_FORWARDING",
 # (one copy had SET_ROUTE_PARTITION, three didn't) before this consolidation.
 COMMAND_KIND = {"ENABLE_ROUTE": 0, "DISABLE_ROUTE": 1, "UPDATE_ROUTE": 2,
                 "ADD_PARTICIPANT_PARTITION": 3, "REMOVE_PARTICIPANT_PARTITION": 4,
-                "SET_ROUTE_PARTITION": 5}
+                "SET_ROUTE_PARTITION": 5, "SET_REPORT_SELECTION": 6}
 
 
 def read_route_facts(status_reader, route_name):

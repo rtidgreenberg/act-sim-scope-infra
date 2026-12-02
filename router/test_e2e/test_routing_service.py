@@ -34,14 +34,15 @@ def rs_build():
 
 @pytest.fixture
 def rs_contract(request):
-    return getattr(request.module, "RS_WAN_CONTRACT", "two_topic_union")
+    return getattr(request, "param", getattr(request.module, "RS_WAN_CONTRACT", "two_topic_union"))
 
 
 def configure_contract(config, contract):
     config["router"]["wan_contract"] = contract
-    three_topic = contract == "three_topic_union"
+    three_topic = contract in ("three_topic_union", "six_topic_union")
     config["qos_profiles"]["wan_participant"] = (
-        "ACT_QOS_LIB::wan_three_topic_participant" if three_topic
+        "ACT_QOS_LIB::rs_six_topic_participant_v6" if contract == "six_topic_union"
+        else "ACT_QOS_LIB::wan_three_topic_participant" if three_topic
         else "ACT_QOS_LIB::wan_two_topic_participant")
     config["qos_profiles"]["wan_event"] = (
         "ACT_QOS_LIB::wan_three_topic_event" if three_topic else "ACT_QOS_LIB::wan_event")
@@ -56,9 +57,11 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
     for index in range(1, 12):
         monkeypatch.setenv("WAN_PEER" + (str(index) if index > 1 else ""),
                            "[0-15]@builtin.udpv4://127.0.0.1")
+        monkeypatch.setenv("WAN_PEER_V6" + ("_" + str(index) if index > 1 else ""), "::1")
     with ExitStack() as cleanup:
         observer = Probe(unique_domains["wan"], participant_profile=(
-            "wan_three_topic_participant" if rs_contract == "three_topic_union"
+            "rs_six_topic_participant_v6" if rs_contract == "six_topic_union"
+            else "wan_three_topic_participant" if rs_contract == "three_topic_union"
             else "wan_two_topic_participant"),
                          participant_partition=["SHARED"])
         cleanup.callback(observer.close)
@@ -84,6 +87,8 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
             config["qos_profiles"].update(getattr(request.module, "RS_QOS_PROFILES", {}))
             enabled_topics = {"Mission", "Team", "ActPlatformStatusMode",
                               "PlatformCommandAck", "ContactReport"}
+            if config["routing_service"]["receive_policy"] == "mission":
+                enabled_topics.update({"PlatformStatus", "PlatformMissionStatus"})
             if getattr(request.module, "RS_MONITORING", False):
                 enabled_topics.add("ActRouterDiagnostics")
             for route in config["routes"]:

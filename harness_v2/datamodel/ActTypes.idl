@@ -242,7 +242,10 @@ enum RouterCommandKind {
     // route.input.subscriber_partition / route.output.publisher_partition to the named
     // route — desired spec updated, live builds adjusted in place via set_qos (D15:
     // pub/sub partition is runtime-mutable with automatic rematching; no rebuild).
-    SET_ROUTE_PARTITION
+    SET_ROUTE_PARTITION,
+    // C2-local report selection: participant_name=source platform, route_name=report,
+    // partition_name=expected Idle/Mission policy, payload_json=true/false.
+    SET_REPORT_SELECTION
 };
 
 enum ControllerJournalEventKind {

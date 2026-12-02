@@ -1,5 +1,56 @@
 # Compression on the current full union processor
 
+## Sender-side filtering: six-topic P2_Periodic (2026-12-02)
+
+[sender_filter.py](sender_filter.py) reuses the full-union renderer and runs two
+real gateways on private IPv6 loopback. The platform offers 12 uniquely tagged
+PlatformStatus and 12 PlatformDetailStatus originals in each phase. We verify
+each original on the control LAN and independently count its marker in captured
+WAN DATA, decompressing zlib where present. There is only one remote WAN
+destination. Captures had zero drops, and every selected status crossed once.
+
+| Platform P2_Periodic writer | Detail on wire: IDLE | Active | Back to IDLE |
+|---|---:|---:|---:|
+| Former production: two MultiChannel priority bands | 12 | 12 | 12 |
+| Current production: no bands | 0 | 12 | 0 |
+| Keep bands; remove only zlib | 12 | 12 | 12 |
+
+Control LAN detail counts were **0 / 12 / 0 in all three cases**. The first
+row deliberately characterizes the unwanted traffic; a passing run is not an
+acceptance of that behavior. Removing bands retains async publishing, the
+shared flow controller, DSCP, zlib, and the same C2 filter. This isolates the
+trigger for this writer, not a Connext-internal explanation or a qualification
+of other families. The [binary compression spike](../binary_wan_compression/README.md)
+proved sender suppression with zlib on a different writer configuration.
+The [priority spike](../instance_churn_reconnect/README.md) shows why removing
+channels can change scheduling under backlog; do not remove them fleet-wide
+on this result alone.
+
+Repeat with the built Routing Service release targets and a readable license:
+
+```sh
+docker run --rm --hostname localhost --network none --ipc private --cap-add NET_ADMIN \
+  -v "$PWD":/workspace:ro -v "$PWD/router/build":/work/build:ro \
+  -v "$CONNEXT_SHARED_DIR":/shared:ro -w /workspace \
+  -e NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0 -e RTI_LICENSE_FILE=/shared/rti_license.dat \
+  -e PYTHONDONTWRITEBYTECODE=1 connext:7.7.0 sh -ec '
+    probe=spikes/full_union_compression/sender_filter.py
+    python3 "$probe"
+    python3 "$probe" --bands
+    python3 "$probe" --bands --uncompressed'
+```
+
+Only disposable rendered XML changes. No radio, loss, load or fleet bandwidth
+estimate is part of this test.
+
+Separate live EMANE deployment, six IDLE platforms, two 29-second windows:
+fleet DDS/RTPS TX changed from 2,026.2 to 124.1 kb/s after removing the bands
+on all six WAN writers. Platform_30 changed from 334.8 to 20.1 kb/s.
+The post-change platform capture had zero drops, and its 73,026 aligned TX
+bytes matched the monitor exactly. The decoded originals sent to C2 included
+29 PlatformStatus reports and no detail or contact reports. This is measured
+idle traffic, not a loaded-mission latency or bandwidth guarantee.
+
 ## Scope and setup
 
 This is the actual ACT Routing Service processor, freshly compiled from current

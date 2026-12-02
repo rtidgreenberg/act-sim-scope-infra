@@ -92,7 +92,8 @@ class NativeWanPolicyTests(unittest.TestCase):
                 self.assertEqual(writer.publish_mode.kind, dds.PublishModeKind.ASYNCHRONOUS)
                 self.assertEqual(writer.publish_mode.flow_controller_name,
                                  "dds.flow_controller.token_bucket.act_rs")
-                self.assertEqual(len(writer.multi_channel.channels), 2)
+                self.assertEqual(len(writer.multi_channel.channels),
+                                 0 if profile.startswith("rs_six_topic_") else 2)
         for profile in ("lan_event", "lan_status", "wan_event", "wan_periodic",
                         "wan_three_topic_event", "wan_union_contacts", "wan_union_periodic",
                         "rs_wan_event", "rs_wan_periodic"):

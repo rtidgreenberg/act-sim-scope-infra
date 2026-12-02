@@ -427,6 +427,11 @@ static void test_rejected_command_ack_replay() {
     CHECK(!f.status.last_ack().accepted);
     CHECK(f.status.last_ack().message == reject_msg);
 
+    f.post(ControllerEvent::command_received(
+            command(RouterCommandKind::SET_REPORT_SELECTION, "report-selection", "r")));
+    CHECK(!f.status.last_ack().accepted);
+    CHECK(f.status.last_ack().message == "SET_REPORT_SELECTION unsupported in this build");
+
     // Unknown route_name: cached reject, never implicit creation (D24).
     f.post(ControllerEvent::command_received(
             command(RouterCommandKind::ENABLE_ROUTE, "x1", "no_such_route")));
@@ -436,7 +441,7 @@ static void test_rejected_command_ack_replay() {
     f.post(ControllerEvent::command_received(
             command(RouterCommandKind::ENABLE_ROUTE, "x1", "no_such_route")));
     CHECK(f.status.last_ack().message == "unknown route");
-    CHECK(f.status.acks.size() == 4);
+    CHECK(f.status.acks.size() == 5);
 }
 
 // The create-and-observe walk (D64/D66): build immediately, matched counts from the

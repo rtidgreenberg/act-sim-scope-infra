@@ -20,6 +20,7 @@ std::string kind_name(RouterCommandKind kind) {
     case RouterCommandKind::REMOVE_PARTICIPANT_PARTITION:
         return "REMOVE_PARTICIPANT_PARTITION";
     case RouterCommandKind::SET_ROUTE_PARTITION:         return "SET_ROUTE_PARTITION";
+    case RouterCommandKind::SET_REPORT_SELECTION:        return "SET_REPORT_SELECTION";
     }
     return "?";
 }
@@ -332,6 +333,7 @@ void RouterController::handle_command(const RouterCommand &cmd) {
     ack.accepted = false;
 
     switch (cmd.kind) {
+    case RouterCommandKind::SET_REPORT_SELECTION:
     case RouterCommandKind::UPDATE_ROUTE:
         // Unsupported kind is parsed-and-rejected (D4/D7), reject cached like any
         // other ack.

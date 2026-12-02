@@ -190,7 +190,10 @@ public:
     // IPresencePublisher — called from the controller strand on each PresenceTick.
     void publish_heartbeat(const RouterHealth &hb) override;
     void log_receive_policy_audit(const std::string& profile,
-                                  const std::vector<std::string>& teams);
+                                  const std::vector<std::string>& members,
+                                  const std::vector<std::string>& report_topics,
+                                  const std::map<std::string, std::map<std::string, bool>>& overrides,
+                                  const std::vector<std::string>& observed_sources);
     void publish_diagnostics(const RouterDiagnostics &snapshot) override;
 
     // IPresencePublisher (D98) — called from the controller strand on each MeshTick, its

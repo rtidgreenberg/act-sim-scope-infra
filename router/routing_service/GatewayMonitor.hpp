@@ -44,6 +44,7 @@ private:
     };
     RouterStatus snapshot() const;
     void command(const RouterCommand& command);
+    void team_command(const RouterCommand& command);
     void update_teams(const std::vector<std::string>& teams);
     void check_deadline();
     void publish_diagnostics(const RouterDiagnostics& diagnostics);
@@ -59,6 +60,8 @@ private:
     bool policy_audited_ = false;
     std::string audited_profile_;
     std::vector<std::string> audited_teams_;
+    std::vector<std::string> audited_sources_;
+    GatewayModel::ReportOverrides audited_overrides_;
     std::unique_ptr<router::PresenceMonitor> presence_;
     std::unique_ptr<router::LinkStatsCollector> links_;
     std::map<std::string, Counters> counters_;

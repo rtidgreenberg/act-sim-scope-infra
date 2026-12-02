@@ -240,9 +240,11 @@ void GatewayMonitor::publish_diagnostics(const RouterDiagnostics& diagnostics) {
 void GatewayMonitor::update_teams(const std::vector<std::string>& teams) {
     auto next = model_;
     next.update_teams(teams);
-    apply_model(route_, model_, std::move(next));
-    policy_changed();
-    policy_applied();
+    if (next.wan.team_partition != model_.wan.team_partition || !model_.receive_filter_error.empty()) {
+        apply_model(route_, model_, std::move(next));
+        policy_changed();
+        policy_applied();
+    }
 }
 
 void GatewayMonitor::apply_model(Route& route, GatewayModel& current, GatewayModel next) {
@@ -262,14 +264,24 @@ void GatewayMonitor::policy_changed() {
 }
 
 void GatewayMonitor::policy_applied() {
-    if (!model_.mission_policy()) return;
+    if (!model_.mission_policy() && !model_.control_mission_policy()) return;
     auto teams = model_.wan.team_partition;
     teams.erase(std::remove(teams.begin(), teams.end(), model_.config.node_name), teams.end());
-    if (policy_audited_ && audited_profile_ == model_.receive_profile() && audited_teams_ == teams) return;
-    presence_->log_receive_policy_audit(model_.receive_profile(), teams);
+    if (model_.control_mission_policy()) {
+        const auto& sources = model_.control_detail_sources();
+        teams.assign(sources.begin(), sources.end());
+    }
+    auto observed_sources = model_.observed_control_sources();
+    if (policy_audited_ && audited_profile_ == model_.receive_profile() && audited_teams_ == teams &&
+        audited_sources_ == observed_sources &&
+        audited_overrides_ == model_.report_overrides()) return;
+    presence_->log_receive_policy_audit(model_.receive_profile(), teams,
+                                        model_.control_report_topics(), model_.report_overrides(), observed_sources);
     policy_audited_ = true;
     audited_profile_ = model_.receive_profile();
     audited_teams_ = std::move(teams);
+    audited_sources_ = std::move(observed_sources);
+    audited_overrides_ = model_.report_overrides();
 }
 
 void GatewayMonitor::command(const RouterCommand& command) {
@@ -281,27 +293,26 @@ void GatewayMonitor::command(const RouterCommand& command) {
     ack.command_id = command.command_id;
     ack.route_name = command.route_name;
     try {
-        if (command.participant_name != model_.wan.name || !model_.wan.team_scoped) {
-            throw std::runtime_error("only local WAN team membership commands are supported");
-        }
-        auto teams = model_.wan.team_partition;
-        auto found = std::find(teams.begin(), teams.end(), command.partition_name);
-        if (command.kind == RouterCommandKind::ADD_PARTICIPANT_PARTITION) {
-            if (found == teams.end()) teams.push_back(command.partition_name);
-        } else if (command.kind == RouterCommandKind::REMOVE_PARTICIPANT_PARTITION) {
-            if (command.partition_name == model_.config.node_name || found == teams.end()) {
-                throw std::runtime_error("cannot remove protected or absent membership");
+        if (command.kind == RouterCommandKind::SET_REPORT_SELECTION) {
+            if (command.target_node.empty() || command.target_router.empty() || command.command_id.empty() ||
+                (command.payload_json != "true" && command.payload_json != "false")) {
+                throw std::runtime_error("selection requires exact target, command id and boolean payload");
             }
-            teams.erase(found);
+            auto next = model_;
+            next.set_report_selection(command.participant_name, command.route_name,
+                                      command.partition_name, command.payload_json == "true");
+            apply_model(route_, model_, std::move(next));
+            policy_changed();
+            policy_applied();
+            ack.message = "C2 report selection applied";
         } else {
-            throw std::runtime_error("static processor routes do not support route-management commands");
+            team_command(command);
+            ack.message = "team membership updated";
         }
-        update_teams(teams);
         command_id_ = command.command_id;
         last_status_ = {};
         last_heartbeat_ = {};
         ack.accepted = true;
-        ack.message = "team membership updated";
     } catch (const std::exception& error) {
         ack.message = diagnostic_message(error.what());
         model_.receive_filter_error = ack.message;
@@ -310,6 +321,25 @@ void GatewayMonitor::command(const RouterCommand& command) {
                          {{"command_id", command.command_id}, {"error", error.what()}});
     }
     route_.output<Data>("monitor_ack").dds_data_writer().write(rti::core::xtypes::convert(ack));
+}
+
+void GatewayMonitor::team_command(const RouterCommand& command) {
+    if (command.participant_name != model_.wan.name || !model_.wan.team_scoped) {
+        throw std::runtime_error("only local WAN team membership commands are supported");
+    }
+    auto teams = model_.wan.team_partition;
+    auto found = std::find(teams.begin(), teams.end(), command.partition_name);
+    if (command.kind == RouterCommandKind::ADD_PARTICIPANT_PARTITION) {
+        if (found == teams.end()) teams.push_back(command.partition_name);
+    } else if (command.kind == RouterCommandKind::REMOVE_PARTICIPANT_PARTITION) {
+        if (command.partition_name == model_.config.node_name || found == teams.end()) {
+            throw std::runtime_error("cannot remove protected or absent membership");
+        }
+        teams.erase(found);
+    } else {
+        throw std::runtime_error("static processor routes do not support route-management commands");
+    }
+    update_teams(teams);
 }
 
 void GatewayMonitor::received(const std::string& family, const Data& frame,

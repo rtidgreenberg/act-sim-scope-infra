@@ -1129,7 +1129,7 @@
           <udpv6>
             <ignore_loopback_interface>1</ignore_loopback_interface>
             <allow_interfaces_list>
-              <element>emane0</element>
+              <element>fd42:88::*</element>
             </allow_interfaces_list>
           </udpv6>
         </transport_builtin>
@@ -1139,39 +1139,21 @@
     <qos_profile name="rs_six_topic_p1_event" base_name="ACT_QOS_LIB::rs_three_topic_event">
       <datawriter_qos>
         <transport_priority><value>192</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 600</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 600</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
     </qos_profile>
 
     <qos_profile name="rs_six_topic_p1_periodic" base_name="ACT_QOS_LIB::rs_three_topic_periodic">
       <datawriter_qos>
         <transport_priority><value>192</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 600</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 600</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
     </qos_profile>
 
     <qos_profile name="rs_six_topic_p2_event" base_name="ACT_QOS_LIB::rs_three_topic_event">
       <datawriter_qos>
         <transport_priority><value>136</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 350</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 350</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
     </qos_profile>
 
@@ -1179,13 +1161,7 @@
       <datawriter_qos>
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
         <transport_priority><value>136</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 300</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 300</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
       <datareader_qos>
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
@@ -1195,26 +1171,14 @@
     <qos_profile name="rs_six_topic_p2_periodic" base_name="ACT_QOS_LIB::rs_three_topic_periodic">
       <datawriter_qos>
         <transport_priority><value>136</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 250</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 250</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
     </qos_profile>
 
     <qos_profile name="rs_six_topic_p3_periodic" base_name="ACT_QOS_LIB::rs_three_topic_periodic">
       <datawriter_qos>
         <transport_priority><value>104</value></transport_priority>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 150</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 150</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
+        <multi_channel><channels/></multi_channel>
       </datawriter_qos>
     </qos_profile>
 

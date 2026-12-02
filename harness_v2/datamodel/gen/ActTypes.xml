@@ -183,6 +183,7 @@
   <enumerator name="ADD_PARTICIPANT_PARTITION"/>
   <enumerator name="REMOVE_PARTICIPANT_PARTITION"/>
   <enumerator name="SET_ROUTE_PARTITION"/>
+  <enumerator name="SET_REPORT_SELECTION"/>
 </enum> 
 <enum name="ControllerJournalEventKind">
   <enumerator name="JOURNAL_COMMAND_RECEIVED"/>

@@ -13,6 +13,11 @@ namespace {
 
 using Properties = std::map<std::string, std::string>;
 
+const std::set<std::string> detailed_reports{
+    "PlatformDetailStatus", "PlatformMissionStatus", "PlatformWaypointStatus",
+    "PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus",
+    "PlatformData", "ContactReport", "ActRouterDiagnostics"};
+
 const std::string& required(const Properties& properties, const std::string& key) {
     const auto found = properties.find(key);
     if (found == properties.end() || found->second.empty()) {
@@ -483,13 +488,128 @@ bool GatewayModel::mission_policy() const {
     return config.node_role == "platform" && receive_policy_ == "mission";
 }
 
+bool GatewayModel::control_mission_policy() const {
+    return config.node_role == "control" && receive_policy_ == "mission";
+}
+
+const std::set<std::string>& GatewayModel::control_detail_sources() const {
+    return control_detail_sources_;
+}
+
+std::vector<std::string> GatewayModel::observed_control_sources() const {
+    std::vector<std::string> result;
+    for (const auto& peer : control_missions_) result.push_back(peer.first);
+    return result;
+}
+
+std::vector<std::string> GatewayModel::control_report_topics() const {
+    std::vector<std::string> result;
+    for (const auto& entry : destinations) {
+        if ((entry.first == "PlatformStatus" || detailed_reports.count(entry.first)) &&
+            std::any_of(entry.second.begin(), entry.second.end(), [](const Binding& b) { return b.enabled; })) {
+            result.push_back(entry.first);
+        }
+    }
+    return result;
+}
+
+void GatewayModel::set_report_selection(const std::string& source, const std::string& topic,
+                                        const std::string& expected_state, bool enabled) {
+    const auto peer = control_missions_.find(source);
+    if (!control_mission_policy() || peer == control_missions_.end())
+        throw std::runtime_error("C2 has no current status for this platform");
+    const bool active = peer->second.selected;
+    if (expected_state != (active ? "Mission" : "Idle"))
+        throw std::runtime_error("Platform mission state changed; refresh the selection");
+    const auto topics = control_report_topics();
+    if (!detailed_reports.count(topic) || std::find(topics.begin(), topics.end(), topic) == topics.end() ||
+        (active && topic == "PlatformMissionStatus"))
+        throw std::runtime_error("Report is required or has no selectable route to C2");
+    if (enabled != active) {
+        report_overrides_[source][topic] = enabled;
+    } else {
+        auto found = report_overrides_.find(source);
+        if (found != report_overrides_.end()) {
+            found->second.erase(topic);
+            if (found->second.empty()) report_overrides_.erase(found);
+        }
+    }
+}
+
+void GatewayModel::observe_control_report(
+        const std::string& topic, const std::string& source, const std::string& run,
+        const std::string& mission, const std::string& phase, int64_t timestamp, uint64_t sequence) {
+    if (!control_mission_policy() || (topic != "PlatformStatus" && topic != "PlatformMissionStatus")) {
+        throw std::runtime_error("invalid control mission observation");
+    }
+    const std::set<std::string> active{"TRANSIT", "ORBIT", "RTB", "HOLDING"};
+    const std::set<std::string> terminal{"IDLE", "COMPLETE", "CANCELLED"};
+    if ((!active.count(phase) && !terminal.count(phase)) || timestamp <= 0 ||
+        source.empty() || source.size() > 255 || source.find('\'') != std::string::npos ||
+        source.find('\0') != std::string::npos) {
+        throw std::runtime_error("invalid control mission status");
+    }
+    auto found = control_missions_.find(source);
+    if (found == control_missions_.end()) {
+        if (topic != "PlatformStatus") return;
+        if (control_missions_.size() >= 256) throw std::runtime_error("control mission peer limit exceeded");
+        found = control_missions_.emplace(source, ControlMission{}).first;
+    }
+    auto& peer = found->second;
+    if (topic == "PlatformStatus") {
+        if (timestamp < peer.status_timestamp ||
+            (timestamp == peer.status_timestamp && sequence <= peer.status_sequence)) return;
+        if (peer.run != run) {
+            report_overrides_.erase(source);
+            peer = ControlMission{};
+            peer.run = run;
+        }
+        peer.status_timestamp = timestamp;
+        peer.status_sequence = sequence;
+        if (active.count(phase)) {
+            if (peer.mission != mission || !active.count(peer.phase)) {
+                peer.final_mission.clear();
+                peer.final_phase.clear();
+                peer.active_timestamp = timestamp;
+            }
+            peer.selected = true;
+        } else if (phase != "IDLE" && (peer.selected || !mission.empty()) &&
+                   (peer.final_mission != mission || peer.final_phase != phase)) {
+            peer.selected = true;
+        } else {
+            peer.selected = false;
+        }
+        peer.mission = mission;
+        peer.phase = phase;
+    } else {
+        if (peer.run != run || timestamp < peer.active_timestamp || !terminal.count(phase)) return;
+        peer.final_mission = mission;
+        peer.final_phase = phase;
+        if (peer.mission == mission && peer.phase == phase) peer.selected = false;
+    }
+    if (peer.selected != (control_detail_sources_.count(source) != 0)) report_overrides_.erase(source);
+    if (peer.selected) control_detail_sources_.insert(source);
+    else control_detail_sources_.erase(source);
+}
+
 std::string GatewayModel::receive_profile() const {
+    if (control_mission_policy()) return "PerPlatformMission";
     if (!mission_policy()) return "static";
     return receive_state == "TRANSIT" || receive_state == "ORBIT" ||
            receive_state == "RTB" || receive_state == "HOLDING" ? "ActiveMission" : "Init";
 }
 
 void GatewayModel::validate_receive_policy() const {
+    if (control_mission_policy()) {
+        for (const auto& topic : {"PlatformStatus", "PlatformMissionStatus"}) {
+            const auto found = destinations.find(topic);
+            if (found == destinations.end() || !std::any_of(found->second.begin(), found->second.end(),
+                    [](const Binding& binding) { return binding.enabled; })) {
+                throw std::runtime_error("control mission policy requires enabled LAN output: " +
+                                         std::string(topic));
+            }
+        }
+    }
     if (!mission_policy()) return;
     for (const auto& topic : {"Mission", "Team", "PlatformMissionStatus", "ContactReport",
                               "PlatformStatus"}) {
@@ -588,9 +708,9 @@ int GatewayModel::publication_priority(const std::string& topic) const {
     if (six_topic()) {
         const std::string family = transport_mapping(topic).family;
         if (family == "P1_Event" || family == "P1_Periodic") return 600;
-        if (family == "P2_Event") return high ? 400 : 300;
-        if (family == "P2_State") return high ? 350 : 250;
-        if (family == "P2_Periodic") return high ? 300 : 200;
+        if (family == "P2_Event") return 300;
+        if (family == "P2_State") return 250;
+        if (family == "P2_Periodic") return 200;
         return 100;
     }
     if (three_topic()) {
@@ -843,12 +963,24 @@ std::string GatewayModel::profile(const std::string& alias, bool reader) const {
 
 router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family) const {
     std::vector<router::WanInterest> interests;
+    std::map<std::string, std::set<std::string>> selected;
     for (const auto& topic : destinations) {
         if (family != transport_mapping(topic.first).family) continue;
         if (mission_policy() && topic.first != "Mission" && topic.first != "Team" &&
             !(receive_profile() == "ActiveMission" &&
               (topic.first == "PlatformMissionStatus" || topic.first == "ContactReport" ||
                topic.first == "PlatformStatus"))) continue;
+        if (control_mission_policy() && detailed_reports.count(topic.first)) {
+            auto& sources = selected[topic.first];
+            sources = control_detail_sources_;
+            for (const auto& peer : report_overrides_) {
+                const auto setting = peer.second.find(topic.first);
+                if (setting == peer.second.end()) continue;
+                if (setting->second) sources.insert(peer.first);
+                else sources.erase(peer.first);
+            }
+            if (sources.empty()) continue;
+        }
         for (const auto& binding : topic.second) {
             if (binding.enabled) interests.push_back(binding.interest);
         }
@@ -865,6 +997,24 @@ router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family)
     auto filter = router::wan_receive_filter(
         (!six_topic() && family == "Periodic") ? "Telemetry" : family,
         config.node_name, interests, three_topic() || six_topic(), mappings);
+    std::map<std::string, size_t> source_parameters;
+    for (const auto& entry : selected) {
+        const auto discriminator = "original_topic = '" + entry.first + "'";
+        if (entry.second.empty() || filter.expression.find(discriminator) == std::string::npos) continue;
+        std::string source_filter;
+        for (const auto& source : entry.second) {
+            auto index = source_parameters.emplace(source, filter.parameters.size());
+            if (index.second) filter.parameters.push_back("'" + source + "'");
+            if (!source_filter.empty()) source_filter += " OR ";
+            source_filter += "source_id = %" + std::to_string(index.first->second);
+        }
+        const auto guarded = "(" + discriminator + " AND (" + source_filter + "))";
+        size_t position = 0;
+        while ((position = filter.expression.find(discriminator, position)) != std::string::npos) {
+            filter.expression.replace(position, discriminator.size(), guarded);
+            position += guarded.size();
+        }
+    }
     if (mission_policy()) {
         // Preserve the qualified discriminator-first audience clauses. An outer
         // role/topic disjunction changes Connext's sequence-filter evaluation.
@@ -882,8 +1032,8 @@ router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family)
         }
     }
     if (!config.presence_participant.empty()) {
-        const auto internal = family == "Event" ? "RouterConfig" :
-            (family == "Periodic" || family == "Status") ? "RouterHealth" : "";
+        const auto internal = family == config_family() ? "RouterConfig" :
+            family == health_family() ? "RouterHealth" : "";
         if (std::string(internal).size()) {
             filter.expression = "(" + filter.expression + ") OR (source_id <> %0 AND original_topic = '" +
                                 internal + "')";
