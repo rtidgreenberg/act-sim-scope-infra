@@ -120,6 +120,10 @@ class MeshLauncherTests(unittest.TestCase):
             self.assertEqual(compose["control-20"]["environment"]["EMANE_IPV6"], "fd42:88::1")
             self.assertEqual(compose["control-20"]["environment"]["WAN_PEER_V6"], "fd42:88::1")
             self.assertEqual(compose["control-20"]["environment"]["WAN_PEER_V6_2"], "fd42:88::2")
+            self.assertIn("Control_20=fd42:88::1",
+                          compose["control-20"]["environment"]["WAN_DELIVERY_NODES"])
+            self.assertIn("Platform_30=fd42:88::2",
+                          compose["control-20"]["environment"]["WAN_DELIVERY_NODES"])
             self.assertTrue((work / "control-platform-20.xml").is_file())
             self.assertTrue((work / "control-platform-30.xml").is_file())
             rendered_xml = (work / "control-platform-20.xml").read_text()

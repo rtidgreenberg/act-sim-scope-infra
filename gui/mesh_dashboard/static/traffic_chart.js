@@ -9,11 +9,10 @@
 
   const MAX_POINTS = 300;  // rolling visual history
   const SERIES = [
-    {key: "data_tx", label: "WAN data TX (includes health)", color: "#3a7bd9"},
-    {key: "discovery_tx", label: "Discovery TX", color: "#3aa655"},
-    {key: "reliability_tx", label: "Reliability/control TX", color: "#e0944c"},
-    {key: "mixed_tx", label: "Mixed TX", color: "#e0ce64"},
-    {key: "unknown_tx", label: "Unknown TX", color: "#e6553a"},
+    {key: "tx", label: "Total DDS/RTPS TX", color: "#e0ce64"},
+    {key: "discovery_payload_tx", label: "Discovery TX", color: "#3aa655"},
+    {key: "overhead_tx", label: "Mesh overhead TX", color: "#e0944c"},
+    {key: "application_payload_tx", label: "Application data TX", color: "#3a7bd9"},
   ];
   const GRID_COLOR = "#232a34";
   const TEXT_COLOR = "#8a94a6";
@@ -234,26 +233,29 @@
   const WS_URL = `${WS_ORIGIN}/ws`;
   const REST_URL = `${location.protocol}//${location.host}/api/traffic_stats`;
   function redraw(entry) {
-    const visible = SERIES.filter(s => showInfrastructure || s.key === "data_tx");
+    const visible = SERIES.filter(s => showInfrastructure || s.key === "tx");
     for (const spec of SERIES) {
       entry.series[spec.key].label.style.display =
-        showInfrastructure || spec.key === "data_tx" ? "" : "none";
+        showInfrastructure || spec.key === "tx" ? "" : "none";
     }
     drawCombinedSparkline(entry.chartCanvas, visible.map(spec => ({
       label: spec.label, color: spec.color, points: entry.series[spec.key].points,
       peakRate: Math.max(0, ...entry.series[spec.key].points.filter(Number.isFinite)),
-    })), getVisibleEvents(entry.series.data_tx.points.length));
+    })), getVisibleEvents(entry.series.tx.points.length));
     const s = entry.lastSample;
     if (!s) return;
     const warnings = [];
     const problem = window.ACTTrafficRates.issue(s, true) || entry.rates.problem;
     if (problem) warnings.push(problem);
-    if (!s.classification_complete) warnings.push("Data rate is classified traffic only; mixed/unknown excluded");
+    if (s.schema_version < 4) warnings.push("Updated traffic monitor required for TX breakdown");
+    else if (!s.classification_complete) {
+      warnings.push(`Unclassified TX: ${formatRate(s.unclassified_tx_bytes_per_second)}; excluded from categories`);
+    }
     entry.accountingEl.textContent = warnings.join(" | ") +
       (showInfrastructure ? `${warnings.length ? " | " : ""}` +
-        "DDS/RTPS Ethernet frame bytes, not RF airtime. Data includes application and router health " +
-        "(shared Event/Status or Event/State/Telemetry on union WAN); no separate health bandwidth measurement. " +
-        "Discovery may be zero between updates; zero mixed/unknown means none observed." : "");
+        "IPv4/IPv6 DDS/RTPS Ethernet bytes, not RF airtime. Mesh overhead includes headers, " +
+        "reliability and router health; application data includes the compressed router envelope. " +
+        "Discovery excludes shared packet headers." : "");
     entry.accountingEl.style.display = entry.accountingEl.textContent ? "" : "none";
     for (const spec of SERIES) {
       entry.series[spec.key].label.querySelector(".tp-subplot-average").textContent = problem

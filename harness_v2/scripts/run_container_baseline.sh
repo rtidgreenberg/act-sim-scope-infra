@@ -252,6 +252,12 @@ traffic_monitor_environment_yaml() {
     for id in $(platform_ids); do
         nodes+=",Platform_${id}=${EMANE_IP[platform_${id}]}"
     done
+    if [[ "$WAN_CONTRACT" == six_topic_union ]]; then
+        nodes+=",Control_20=fd42:88::${EMANE_NEM_ID[control_20]}"
+        for id in $(platform_ids); do
+            nodes+=",Platform_${id}=fd42:88::${EMANE_NEM_ID[platform_${id}]}"
+        done
+    fi
     printf '%s\n' '      EMANE_TRAFFIC_MONITOR: "1"' \
         "      WAN_DELIVERY_NODES: \"$nodes\"" \
         "      MESH_DASHBOARD_URL: http://${EMANE_CONTROL_IP[control_20]}:8080"

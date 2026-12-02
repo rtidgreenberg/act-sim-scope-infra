@@ -1,6 +1,7 @@
 """Pure accounting regressions; no DDS entities or live network required."""
 
 import json
+import ipaddress
 import shutil
 import struct
 import sys
@@ -8,6 +9,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -17,7 +19,7 @@ sys.path.insert(0, str(ROOT / "gui/mesh_dashboard/server"))
 
 from traffic_accounting import FIELDS, TX_CLASSES, FrameAccounting, classify_packet
 from domain_traffic_monitor import (TrafficAccumulator, EmaneSampler, build_port_filter,
-                                   _start_tshark_live, CaptureBatches)
+                                   _start_tshark_live, CaptureBatches, interface_ip_addresses)
 from traffic_metrics import aggregate, coherent_samples, counter_fields, validate_sample
 
 
@@ -43,6 +45,183 @@ class AccountingTests(unittest.TestCase):
     def setUp(self):
         self.accumulator = TrafficAccumulator()
         self.parser = FrameAccounting([200], {"10.0.0.1"}, self.accumulator)
+
+    def test_submessage_payloads_and_headers_are_accounted_separately(self):
+        prefix = bytes.fromhex(PREFIX)
+        application = bytes.fromhex("80006402")
+        health = bytes.fromhex("80002102")
+        topics = {
+            "80000002": "P1_Event", "80002102": "P1_Periodic",
+            "80004202": "P2_Event", "80006302": "P2_State",
+            "80008402": "P2_Periodic", "8000a502": "P3_Periodic",
+        }
+        self.parser.topics = {
+            f"200:{PREFIX}{entity}": {"topic": topic, "seen_at": 100}
+            for entity, topic in topics.items()
+        }
+
+        def data(writer, payload):
+            body = struct.pack("<HH", 0, 16) + b"\0" * 4 + writer + b"\0" * 8 + payload
+            return bytes((0x15, 5)) + struct.pack("<H", len(body)) + body
+
+        payload = (b"RTPS" + b"\0" * 4 + prefix + data(application, b"app!")
+                   + data(health, b"health!!") + data(bytes.fromhex("000003c2"), b"disc")
+                   + bytes((7, 1, 4, 0)) + b"ctrl")
+        ranges = self.parser._payload_ranges(200, payload)
+        full = self.parser._frame_breakdown(len(payload) + 62, (0, len(payload) + 8),
+                                            ranges, len(payload))
+        self.assertEqual(full["application_payload_tx_bytes"], 4)
+        self.assertEqual(full["discovery_payload_tx_bytes"], 4)
+        self.assertEqual(full["unclassified_tx_bytes"], 0)
+        self.assertEqual(full["overhead_tx_bytes"], len(payload) + 54)
+
+        first = self.parser._frame_breakdown(90, (0, 70), ranges, len(payload))
+        second = self.parser._frame_breakdown(len(payload) + 8 - 70 + 62,
+                                              (70, len(payload) + 8 - 70),
+                                              ranges, len(payload))
+        for field in ("application_payload_tx_bytes", "discovery_payload_tx_bytes",
+                      "unclassified_tx_bytes"):
+            self.assertEqual(first[field] + second[field], full[field])
+
+    def test_unknown_and_malformed_payloads_do_not_become_application_data(self):
+        payload = (b"RTPS" + b"\0" * 4 + bytes.fromhex(PREFIX)
+                   + b"\x15\x05\x18\x00" + struct.pack("<HH", 0, 16)
+                   + b"\0" * 4 + bytes.fromhex(WRITER) + b"\0" * 8 + b"data")
+        ranges = self.parser._payload_ranges(200, payload)
+        result = self.parser._frame_breakdown(len(payload) + 62, (0, len(payload) + 8),
+                                               ranges, len(payload))
+        self.assertEqual(result["unclassified_tx_bytes"], 4)
+        self.assertEqual(result["application_payload_tx_bytes"], 0)
+        with self.assertRaises(ValueError):
+            self.parser._payload_ranges(200, payload[:-1])
+
+    def test_shared_legacy_topics_are_not_assumed_to_be_application_payload(self):
+        key = f"200:{PREFIX}{WRITER}"
+        for topic in ("Event", "Status", "Periodic"):
+            self.parser.topics[key] = {"topic": topic, "seen_at": 100}
+            self.assertEqual(self.parser._payload_role(200, PREFIX + WRITER), "unclassified")
+
+    @staticmethod
+    def periodic_sample(topic, compressed):
+        # Native PL_CDR1 string members use PID_EXTENDED and padded values.
+        def member(number, text):
+            name = text.encode("ascii") + b"\0"
+            value = struct.pack("<I", len(name)) + name + b"\0" * (-len(name) % 4)
+            return struct.pack("<HHII", 0x7f01, 8, number, len(value)) + value
+        body = member(0, "ActRouterDiagnostics") + member(1, topic) + b"\x02\x7f\0\0"
+        if compressed:
+            return b"\0\3\0\4" + struct.pack(">I", len(body)) + zlib.compress(body)
+        return b"\0\3\0\0" + body
+
+    def test_shared_periodic_uses_original_and_counts_compressed_wire_size(self):
+        from test_wire_delivery import message
+        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "P2_Periodic", "seen_at": 100}
+        for compressed in (True, False):
+            app = self.periodic_sample("PlatformStatus", compressed)
+            diag = self.periodic_sample("ActRouterDiagnostics", compressed)
+            unknown = self.periodic_sample("FutureReport", compressed)
+            unsupported = app[:3] + b"\x0c" + app[4:]
+            for samples, frame_role, app_bytes, unknown_bytes in (
+                ([diag], "infrastructure", 0, 0), ([app], "application", len(app), 0),
+                ([diag, app], "mixed", len(app), 0),
+                ([app[:-6]], "unknown", 0, len(app) - 6),
+                ([unknown], "unknown", 0, len(unknown)),
+                ([unsupported], "unknown", 0, len(unsupported)),
+            ):
+                with self.subTest(compressed=compressed, frame_role=frame_role):
+                    packet = message(payload=samples[0])
+                    for sample in samples[1:]:
+                        packet += message(payload=sample, virtual_sequence=2)[20:]
+                    self.parser.process(frame(**{
+                        "udp.payload": packet.hex(), "frame.len": str(len(packet) + 42),
+                        "ip.hdr_len": "20", "ip.len": str(len(packet) + 28),
+                    }))
+                    counts = self.accumulator.drain()[200]
+                    self.assertEqual(counts[f"{frame_role}_tx_bytes"], counts["tx_bytes"])
+                    self.assertEqual(counts["application_payload_tx_bytes"], app_bytes)
+                    self.assertEqual(counts["unclassified_tx_bytes"], unknown_bytes)
+                    self.assertEqual(counts["overhead_tx_bytes"],
+                                     counts["tx_bytes"] - app_bytes - unknown_bytes)
+
+    def test_incomplete_rtps_fragments_do_not_inherit_periodic_writer_role(self):
+        from test_wire_delivery import message
+        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "P2_Periodic", "seen_at": 100}
+        payload = self.periodic_sample("PlatformStatus", True)
+        for virtual in (None, 42):
+            for first in (1, 2):
+                packet = message(payload=payload, virtual_sequence=virtual,
+                                 fragment=(first, 1, len(payload), len(payload) * 2))
+                self.assertEqual(self.parser._payload_ranges(200, packet)[0][2], "unclassified")
+            packet = message(payload=payload, virtual_sequence=virtual,
+                             fragment=(1, 2, (len(payload) + 1) // 2, len(payload)))
+            self.assertEqual(self.parser._payload_ranges(200, packet)[0][2], "application")
+
+    def test_key_only_lifecycle_data_retains_its_topic_role(self):
+        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "ContactReport", "seen_at": 100}
+        body = struct.pack("<HH", 0, 16) + b"\0" * 4 + bytes.fromhex(WRITER) + b"\0" * 8 + b"key!"
+        payload = b"RTPS" + b"\0" * 4 + bytes.fromhex(PREFIX) + b"\x15\x09" + struct.pack("<H", len(body)) + body
+        ranges = self.parser._payload_ranges(200, payload)
+        result = self.parser._frame_breakdown(len(payload) + 62, (0, len(payload) + 8),
+                                               ranges, len(payload))
+        self.assertEqual(result["application_payload_tx_bytes"], 4)
+
+    def test_ipv6_fragments_conserve_physical_bytes_across_windows(self):
+        accumulator = TrafficAccumulator(start_ms=100000)
+        parser = FrameAccounting([200], {"fd42:88::2"}, accumulator)
+        parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "PlatformStatus", "seen_at": 100}
+        payload = (b"RTPS" + b"\0" * 4 + bytes.fromhex(PREFIX)
+                   + b"\x15\x05\x18\x00" + struct.pack("<HH", 0, 16)
+                   + b"\0" * 4 + bytes.fromhex(WRITER) + b"\0" * 8 + b"data")
+        udp = b"\0\0" + (57400).to_bytes(2, "big") + b"\0" * 4 + payload
+        common = {"ip.src": "", "ip.dst": "", "ip.proto": "",
+                  "frame.protocols": "eth:ipv6:ipv6.fraghdr",
+                  "ipv6.src": "fd42:88::2", "ipv6.dst": "fd42:88::1",
+                  "ipv6.nxt": "44", "ipv6.fraghdr.nxt": "17", "ipv6.fraghdr.ident": "1"}
+        parser.process(frame(**dict(common, **{
+            "frame.time_epoch": "100.9", "frame.len": "102", "ipv6.plen": "48",
+            "ipv6.fraghdr.offset": "0", "ipv6.fraghdr.more": "1",
+            "rtps.guidPrefix.src": "", "udp.dstport": "", "data.data": udp[:40].hex(),
+        })))
+        parser.process(frame(**dict(common, **{
+            "frame.time_epoch": "101.1", "frame.len": str(62 + len(udp) - 40),
+            "ipv6.plen": str(8 + len(udp) - 40), "ipv6.fraghdr.offset": "5",
+            "ipv6.fraghdr.more": "0", "udp.payload": payload.hex(),
+        })))
+        first = accumulator.drain_ready(103000)[0][0][200]
+        second = accumulator.drain_ready(104000)[0][0][200]
+        self.assertEqual(first["application_payload_tx_bytes"], 0)
+        self.assertEqual(second["application_payload_tx_bytes"], 4)
+        for sample in (first, second):
+            self.assertEqual(sample["tx_bytes"], sum(sample[field] for field in (
+                "application_payload_tx_bytes", "discovery_payload_tx_bytes",
+                "overhead_tx_bytes", "unclassified_tx_bytes")))
+
+    def test_ipv6_tx_rx_and_icmp_error_quotation(self):
+        parser = FrameAccounting([200], {"fd42:88::1"}, self.accumulator)
+        base = {"ip.src": "", "ip.dst": "", "ip.proto": "",
+                "frame.protocols": "eth:ethertype:ipv6:udp:rtps",
+                "ipv6.src": "fd42:88:0:0:0:0:0:1", "ipv6.dst": "fd42:88::2",
+                "ipv6.nxt": "17"}
+        parser.process(frame(**base))
+        parser.process(frame(**dict(base, **{
+            "ipv6.src": "fd42:88::2", "ipv6.dst": "fd42:88::1"})))
+        parser.process(frame(**dict(base, **{
+            "ipv6.nxt": "58,17", "frame.protocols": "eth:ipv6:icmpv6:ip:udp:rtps",
+            "ip.src": "10.0.0.1", "ip.dst": "10.0.0.2", "ip.proto": "17"})))
+        counters = self.accumulator.drain()[200]
+        self.assertEqual(counters["tx_packets"], 1)
+        self.assertEqual(counters["rx_packets"], 1)
+        self.assertEqual(counters["total_bytes"], 240)
+
+    def test_interface_addresses_include_both_ip_versions(self):
+        result = Mock(stdout=json.dumps([{"addr_info": [
+            {"family": "inet", "local": "10.88.0.1"},
+            {"family": "inet6", "local": "fd42:88::1"},
+            {"family": "inet6", "local": "fe80::1"},
+        ]}]))
+        with patch("domain_traffic_monitor.subprocess.run", return_value=result):
+            self.assertEqual(interface_ip_addresses("emane0"),
+                             {"10.88.0.1", "fd42:88::1", "fe80::1"})
 
     def test_application_ack_is_control_not_data(self):
         for control in ("0x1c", "0x1d", "0x06", "0x1a", "0x1e"):
@@ -460,6 +639,61 @@ class CaptureBatchTests(unittest.TestCase):
 @unittest.skipUnless(shutil.which("tshark"), "tshark is required for offline decoder verification")
 class NativeCaptureBatchTests(unittest.TestCase):
     @staticmethod
+    def ipv6_packet(payload, timestamp, *, offset=None, more=False):
+        next_header = 17
+        if offset is not None:
+            payload = struct.pack("!BBHI", 17, 0, offset | int(more), 1) + payload
+            next_header = 44
+        ip = struct.pack("!IHBB16s16s", 6 << 28, len(payload), next_header, 64,
+                         ipaddress.ip_address("fd42:88::1").packed,
+                         ipaddress.ip_address("fd42:88::2").packed)
+        packet = b"\0" * 12 + b"\x86\xdd" + ip + payload
+        return struct.pack("<IIII", timestamp, 0, len(packet), len(packet)) + packet
+
+    def test_ipv6_frames_and_fragments_span_decoder_batches(self):
+        from test_wire_delivery import GUID, message
+        for fragmented in (False, True):
+            with self.subTest(fragmented=fragmented):
+                accumulator = TrafficAccumulator()
+                accounting = FrameAccounting([200], {"fd42:88::1"}, accumulator)
+                accounting.topics["200:" + GUID] = {"topic": "PlatformStatus", "seen_at": time.time()}
+                batches = CaptureBatches(LiveCaptureTests.header, accounting)
+                raw = self.udp(message(payload=b"\0\1\0\0" + b"x" * 600))
+                now = int(time.time())
+                packets = ([self.ipv6_packet(raw[400:], now, offset=400),
+                            self.ipv6_packet(raw[:400], now, offset=0, more=True)]
+                           if fragmented else [self.ipv6_packet(raw, now)])
+                for number, packet in enumerate(packets):
+                    batches.decode([(number, packet)])
+                counts = accumulator.drain()[200]
+                self.assertEqual(counts["tx_packets"], len(packets))
+                self.assertEqual(counts["tx_bytes"], sum(len(p) - 16 for p in packets))
+                self.assertEqual(counts["application_payload_tx_bytes"], 604)
+                self.assertEqual(counts["unclassified_tx_bytes"], 0)
+                self.assertEqual(counts["overhead_tx_bytes"] + counts["application_payload_tx_bytes"],
+                                 counts["tx_bytes"])
+                self.assertEqual(counts["incomplete_fragment_packets"], 0)
+                self.assertFalse(batches.replay())
+
+    def test_compressed_diagnostics_on_shared_writer_across_ipv6_fragments(self):
+        from test_wire_delivery import GUID, message
+        accumulator = TrafficAccumulator()
+        accounting = FrameAccounting([200], {"fd42:88::1"}, accumulator)
+        accounting.topics["200:" + GUID] = {"topic": "P2_Periodic", "seen_at": time.time()}
+        batches = CaptureBatches(LiveCaptureTests.header, accounting)
+        sample = AccountingTests.periodic_sample("ActRouterDiagnostics", True)
+        raw = self.udp(message(payload=sample))
+        now = int(time.time())
+        packets = [self.ipv6_packet(raw[72:], now, offset=72),
+                   self.ipv6_packet(raw[:72], now, offset=0, more=True)]
+        for number, packet in enumerate(packets):
+            batches.decode([(number, packet)])
+        counts = accumulator.drain()[200]
+        self.assertEqual(counts["tx_bytes"], sum(len(packet) - 16 for packet in packets))
+        self.assertEqual(counts["overhead_tx_bytes"], counts["tx_bytes"])
+        self.assertEqual(counts["infrastructure_tx_packets"], 2)
+
+    @staticmethod
     def packet(payload, timestamp, *, offset=0, more=False, ident=1):
         ip = struct.pack(
             "!BBHHHBBH4s4s", 0x45, 0, 20 + len(payload), ident,
@@ -473,11 +707,12 @@ class NativeCaptureBatchTests(unittest.TestCase):
         return struct.pack("!HHHH", 57411, 57411, len(payload) + 8, 0) + payload
 
     def test_reordered_duplicate_ip_fragments_span_real_decoder_sessions(self):
-        from test_wire_delivery import message
+        from test_wire_delivery import GUID, message
         for order in ((0, 1), (1, 0), (0, 0, 1)):
             with self.subTest(order=order):
                 accumulator = TrafficAccumulator()
                 accounting = FrameAccounting([200], {"10.0.0.1"}, accumulator)
+                accounting.topics["200:" + GUID] = {"topic": "PlatformStatus", "seen_at": time.time()}
                 batches = CaptureBatches(LiveCaptureTests.header, accounting)
                 raw = self.udp(message(payload=b"\0\1\0\0" + b"x" * 600))
                 now = int(time.time())
@@ -489,6 +724,10 @@ class NativeCaptureBatchTests(unittest.TestCase):
                 counts = accumulator.drain()[200]
                 self.assertEqual(counts["tx_packets"], len(order))
                 self.assertEqual(counts["tx_bytes"], sum(len(fragments[i]) - 16 for i in order))
+                self.assertEqual(counts["application_payload_tx_bytes"], 604 + 348 * (len(order) - 2))
+                self.assertEqual(counts["unclassified_tx_bytes"], 0)
+                self.assertEqual(counts["overhead_tx_bytes"] + counts["application_payload_tx_bytes"],
+                                 counts["tx_bytes"])
                 self.assertEqual(counts["incomplete_fragment_packets"], 0)
                 self.assertFalse(batches.replay())
 
@@ -529,6 +768,23 @@ class AggregateTests(unittest.TestCase):
                              ("late_capture_packets_interval", -1)):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 validate_sample(dict(sample, **{field: value}))
+
+    def test_tx_breakdown_requires_conservation_and_reports_unclassified(self):
+        sample = self.capture_sample("a")
+        sample.update(schema_version=4, tx_bytes=100,
+                      discovery_payload_tx_bytes=10, overhead_tx_bytes=30,
+                      application_payload_tx_bytes=55, unclassified_tx_bytes=5)
+        validate_sample(sample)
+        result = aggregate({"a": sample}, ["a"], now_ms=13000)
+        self.assertEqual(result["overhead_tx_bytes_per_second"], 30)
+        self.assertFalse(result["classification_complete"])
+        with self.assertRaisesRegex(ValueError, "must equal"):
+            validate_sample(dict(sample, tx_bytes=101))
+        for field in ("overhead_tx_bytes", "tx_bytes"):
+            missing = dict(sample)
+            del missing[field]
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
+                validate_sample(missing)
 
     def test_network_rates_use_the_latest_shared_capture_window(self):
         a = self.capture_sample("a")

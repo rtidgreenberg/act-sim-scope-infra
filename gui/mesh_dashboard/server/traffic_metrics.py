@@ -11,6 +11,8 @@ TRAFFIC_PREFIXES = (
 )
 MAC_PREFIXES = tuple(f"mac_{direction}_{kind}" for direction in ("tx", "rx")
                      for kind in ("unicast", "broadcast"))
+BREAKDOWN_FIELDS = ("discovery_payload_tx_bytes", "overhead_tx_bytes",
+                    "application_payload_tx_bytes", "unclassified_tx_bytes")
 
 
 def counter_fields(mac=False):
@@ -36,6 +38,13 @@ def validate_sample(sample, mac=False):
         value = sample.get(field, None if mac else 0)
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{field} must be a nonnegative integer")
+    if not mac and sample.get("schema_version", 1) >= 4:
+        for field in ("tx_bytes", *BREAKDOWN_FIELDS):
+            value = sample.get(field)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{field} must be a nonnegative integer")
+        if sum(sample[field] for field in BREAKDOWN_FIELDS) != sample["tx_bytes"]:
+            raise ValueError("TX breakdown must equal total TX bytes")
     if not mac and sample.get("schema_version", 1) >= 3:
         for field in ("reported_at_ms", "capture_window_start_ms"):
             value = sample.get(field)
@@ -102,6 +111,11 @@ def aggregate(samples, expected, mac=False, now_ms=None):
             sample.get(field, 0) * 1000 / sample["interval_ms"] for sample in selected.values())
         if not mac:
             result[f"mean_{field}"] = result[field] / len(selected) if selected else 0
+    if not mac and selected and all(s.get("schema_version", 1) >= 4 for s in selected.values()):
+        for field in BREAKDOWN_FIELDS:
+            result[field] = sum(s[field] for s in selected.values())
+            result[f"{field}_per_second"] = sum(
+                s[field] * 1000 / s["interval_ms"] for s in selected.values())
     if mac:
         for direction in ("tx", "rx"):
             for unit in ("bytes", "packets", "drops"):
@@ -134,6 +148,8 @@ def aggregate(samples, expected, mac=False, now_ms=None):
         result["classification_complete"] = (result["schema_version"] >= 2
                                               and result["unknown_tx_bytes"] == 0
                                               and result["mixed_tx_bytes"] == 0)
+        if result["schema_version"] >= 4:
+            result["classification_complete"] = result["unclassified_tx_bytes"] == 0
         result["capture_restarts"] = sum(s.get("capture_restarts", 0) for s in selected.values())
         result["wire_delivery_enabled"] = bool(selected) and all(
             sample.get("wire_delivery_enabled", False) for sample in selected.values())

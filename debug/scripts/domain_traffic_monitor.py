@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Continuous DDS domain-traffic monitor using tshark on a selected interface.
 
-Captures UDPv4 RTPS and all constituent IPv4 fragments on the selected interface,
+Captures UDPv4/UDPv6 RTPS and constituent IP fragments on the selected interface,
 classifies physical frame bytes by domain and protocol/data role, then POSTs
 interval summaries to the dashboard. Topic roles use domain + participant GUID +
 writer entity ID learned from SEDP; late unknown writers stay explicitly unknown.
@@ -111,14 +111,13 @@ def has_writer_entity(entity_ids: str, entity_kinds: set[int]) -> bool:
     return False
 
 
-def interface_ipv4_addresses(interface: str) -> set[str]:
-    """Return the IPv4 addresses assigned to the monitored interface."""
-    try:
-        result = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", interface],
-                                text=True, capture_output=True, timeout=3, check=True)
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return set(re.findall(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/", result.stdout))
+def interface_ip_addresses(interface: str) -> set[str]:
+    """Return all local addresses so IPv4 and IPv6 frames have correct direction."""
+    result = subprocess.run(["ip", "-j", "addr", "show", "dev", interface],
+                            text=True, capture_output=True, timeout=3, check=True)
+    return {entry["local"] for device in json.loads(result.stdout)
+            for entry in device.get("addr_info", [])
+            if entry["family"] in ("inet", "inet6")}
 
 
 class TrafficAccumulator:
@@ -186,7 +185,7 @@ class TrafficAccumulator:
 
     def add_packet(self, domain_id: int, frame_len: int, traffic_class: str,
                    is_local_transmit: bool, tx_class: str, packet_count: int = 1,
-                   incomplete: bool = False, *, timestamp_ms):
+                   incomplete: bool = False, *, timestamp_ms, breakdown=None):
         with self.lock:
             window = int(timestamp_ms) // self.interval_ms * self.interval_ms
             if self.next_window is None or (self.closed_before is None and window < self.next_window):
@@ -212,6 +211,11 @@ class TrafficAccumulator:
                 if tx_class in {"application", "infrastructure"}:
                     s["data_tx_packets"] += packet_count
                     s["data_tx_bytes"] += frame_len
+                if breakdown is None:
+                    s["unclassified_tx_bytes"] += frame_len
+                else:
+                    for field, amount in breakdown.items():
+                        s[field] += amount
             if incomplete:
                 s["incomplete_fragment_packets"] += packet_count
                 s["incomplete_fragment_bytes"] += frame_len
@@ -241,7 +245,7 @@ class TrafficAccumulator:
                 gap = start in self.gap_windows or (
                     self.gap_started is not None and end > self.gap_started)
                 result.append((self.windows.pop(start, {}), {
-                    "schema_version": 3, "capture_timestamp": end,
+                    "schema_version": 4, "capture_timestamp": end,
                     "capture_window_start_ms": start, "interval_ms": self.interval_ms,
                     "reported_at_ms": now_ms, "finalization_delay_ms": now_ms - end,
                     "timestamp_basis": "capture", "capture_timing_valid": late == 0,
@@ -272,7 +276,8 @@ def build_port_filter(domain_ids: List[int], max_participants: int = 32) -> str:
     clauses = " or ".join(
         f"portrange {PB + DG * domain}-{min(65535, PB + DG * domain + DG - 1)}"
         for domain in domain_ids)
-    return f"ip proto 17 and ((udp and ({clauses})) or (ip[6:2] & 0x1fff != 0))"
+    return (f"(ip proto 17 and ((udp and ({clauses})) or (ip[6:2] & 0x1fff != 0)))"
+            f" or (ip6 and ((udp and ({clauses})) or ip6[6] == 44))")
 
 
 class CaptureBatches:
@@ -545,7 +550,7 @@ def main():
                         help="Deprecated compatibility option; captures the full domain port range")
     parser.add_argument("--topic-cache", type=Path, help="Local persistent SEDP topic cache")
     parser.add_argument("--wan-nodes", default=os.environ.get("WAN_DELIVERY_NODES", ""),
-                        help="Comma-separated Node=IPv4 mappings for wire delivery")
+                        help="Comma-separated Node=IP mappings (IPv4 or IPv6) for wire delivery")
     parser.add_argument("--ready-file", type=Path, help="Write after tshark confirms capture startup")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT,
                         help=f"JSONL traffic output (default: {DEFAULT_OUTPUT})")
@@ -573,9 +578,9 @@ def main():
         interval_ms=max(1, round(args.interval * 1000)), start_ms=int(time.time() * 1000))
     stop_event = threading.Event()
     bpf_filter = build_port_filter(domain_ids, args.max_participants)
-    local_ips = interface_ipv4_addresses(args.interface)
+    local_ips = interface_ip_addresses(args.interface)
     if not local_ips:
-        raise RuntimeError(f"No IPv4 address found on {args.interface}; cannot identify TX")
+        raise RuntimeError(f"No IP address found on {args.interface}; cannot identify TX")
     print(f"[traffic-monitor] BPF: {bpf_filter[:120]}...")
     wire_capture = None
     if args.wan_nodes:
