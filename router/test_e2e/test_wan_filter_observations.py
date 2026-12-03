@@ -40,7 +40,7 @@ def observations(health):
     }
 
 
-def wait_config(reader, nodes, predicate, timeout=40, latest=None):
+def wait_config(reader, nodes, predicate, timeout=40, latest=None, match_each=False):
     deadline = time.monotonic() + timeout
     latest = {} if latest is None else latest
     while time.monotonic() < deadline:
@@ -57,6 +57,8 @@ def wait_config(reader, nodes, predicate, timeout=40, latest=None):
                     "sent_at_ns": int(health["send_timestamp"]),
                     "filters": observations(data),
                 }
+                if match_each and predicate(latest):
+                    return latest
         if predicate(latest):
             return latest
         time.sleep(0.1)
@@ -457,6 +459,7 @@ def test_router_config_published_during_packet_loss_is_repaired(mesh):
                        capture_output=True, text=True)
     restored = time.time_ns()
     recovered = wait_config(reader, nodes, lambda latest:
-        reporter in latest and started <= latest[reporter]["sent_at_ns"] <= restored, timeout=12)
+        reporter in latest and started <= latest[reporter]["sent_at_ns"] <= restored,
+        timeout=12, match_each=True)
     assert recovered[reporter]["sequence"] > initial[reporter]["sequence"]
     print(f"Recovered RouterConfig {recovered[reporter]['sequence']} published during 100% loss")

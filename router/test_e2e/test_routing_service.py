@@ -82,6 +82,8 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
             configure_contract(config, rs_contract)
             config["router"]["admin_participant"] = participant
             config["routing_service"] = dict(getattr(request, "param", {}))
+            monitoring = config["routing_service"].pop(
+                "monitoring", getattr(request.module, "RS_MONITORING", False))
             config["routing_service"].setdefault(
                 "receive_policy", getattr(request.module, "RS_RECEIVE_POLICY", "static"))
             config["qos_profiles"].update(getattr(request.module, "RS_QOS_PROFILES", {}))
@@ -89,7 +91,7 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
                               "PlatformCommandAck", "ContactReport"}
             if config["routing_service"]["receive_policy"] == "mission":
                 enabled_topics.update({"PlatformStatus", "PlatformMissionStatus"})
-            if getattr(request.module, "RS_MONITORING", False):
+            if monitoring:
                 enabled_topics.add("ActRouterDiagnostics")
             for route in config["routes"]:
                 route["enabled"] = True
@@ -103,8 +105,7 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
                     [sys.executable, str(REPO_ROOT / "router/routing_service/run.py"),
                      "--config", str(path), "--role", role, "--node-name", node,
                      "--name", "rs", "--build-dir", str(rs_build),
-                     *([] if getattr(request.module, "RS_MONITORING", False)
-                       else ["--data-plane-only"]),
+                     *([] if monitoring else ["--data-plane-only"]),
                      *(["--team", "TEAM_A"] if role == "platform" else [])],
                     cwd=REPO_ROOT, stdout=log, stderr=subprocess.STDOUT), log_path)
             cleanup.callback(process.stop)
@@ -276,7 +277,7 @@ def test_rs_priority_defaults_and_overrides(priority_config, rs_contract):
     result = priority_config()
     assert result.returncode == 0, result.stderr
     model = yaml.safe_load(result.stdout)
-    assert model["async_bandwidth_bps"] == 2000000
+    assert model["async_bandwidth_bps"] == 4000000
     three_topic = rs_contract == "three_topic_union"
     assert model["publication_priorities"]["Mission"] == (600 if three_topic else 400)
     assert model["publication_priorities"]["RouterHealth"] == (500 if three_topic else 300)
@@ -295,7 +296,7 @@ def test_rs_priority_defaults_and_overrides(priority_config, rs_contract):
 
 
 @pytest.mark.parametrize("settings,error", [
-    ({"topic_priorities": {"ContactReport": "urgent"}}, "must be high or normal"),
+    ({"topic_priorities": {"ContactReport": "urgent"}}, "invalid priority for ContactReport: urgent"),
     ({"topic_priorities": {"UnknownTopic": "high"}}, "UnknownTopic"),
     ({"topic_priorities": ["ContactReport"]}, "must be a mapping"),
     ({"async_bandwidth_bps": 0}, "async_bandwidth_bps"),
@@ -391,8 +392,10 @@ def test_rs_four_classes_overtake_pending_lower_classes(priority_config, unique_
 
 
 @pytest.mark.parametrize("rs_mesh,high", [
-    ({"topic_priorities": {"PlatformCommandAck": "high"}}, True),
-    ({"topic_priorities": {"PlatformCommandAck": "normal"}}, False),
+    ({"topic_priorities": {"PlatformCommandAck": "high"},
+      "async_bandwidth_bps": 2000000, "monitoring": True}, True),
+    ({"topic_priorities": {"PlatformCommandAck": "normal"},
+      "async_bandwidth_bps": 2000000, "monitoring": True}, False),
 ], indirect=["rs_mesh"], ids=["high-overtakes", "normal-fifo"])
 def test_rs_actual_processor_ack_priority_under_contact_backlog(rs_mesh, high):
     nodes, observer = rs_mesh
@@ -400,6 +403,7 @@ def test_rs_actual_processor_ack_priority_under_contact_backlog(rs_mesh, high):
     reader = observer.reader("Event", "WanEvent", reader_qos("wan_event"))
     contacts = source.writer("ContactReport", "contact_report", writer_qos("lan_event"))
     acks = source.writer("PlatformCommandAck", "control_command_ack", writer_qos("lan_event"))
+    status = source.reader("ActRouterStatus", "RouterStatus", reader_qos("router_admin_status"))
     deadline = time.monotonic() + 10
     while reader.subscription_matched_status.current_count < 3 and time.monotonic() < deadline:
         time.sleep(0.01)
@@ -409,8 +413,12 @@ def test_rs_actual_processor_ack_priority_under_contact_backlog(rs_mesh, high):
             writer.publication_matched_status.current_count > 0 for writer in (contacts, acks)):
         time.sleep(0.01)
     assert all(w.publication_matched_status.current_count > 0 for w in (contacts, acks))
+    warm = source.sample("control_command_ack", source="Boat30", run_id="priority-warmup",
+                         command_id="warmup")
+    assert write_until_seen(lambda: acks.write(warm), reader, lambda data: data["run_id"],
+                            "priority-warmup").get("priority-warmup")
     sample = source.sample("contact_report", source="Boat30", run_id="rs-priority-backlog")
-    total = 200
+    total = 1200
     for sequence in range(total):
         sample["contact_id"] = f"contact-{sequence}"
         sample["audit_sequence"] = sequence
@@ -422,11 +430,21 @@ def test_rs_actual_processor_ack_priority_under_contact_backlog(rs_mesh, high):
                         for data, info in reader.take()
                         if info.valid and data["run_id"] == "rs-priority-backlog")
 
-    deadline = time.monotonic() + 10
-    while len(received) < 20 and time.monotonic() < deadline:
+    # Independent LAN inputs can reach the shared WAN writer in either order.
+    # Its source-side forwarded count advances only after a successful write.
+    admitted = 0
+    deadline = time.monotonic() + 20
+    while (admitted < total or len(received) < 20) and time.monotonic() < deadline:
+        for data, info in status.take():
+            if info.valid:
+                for route in data["routes"]:
+                    if route["route_name"] == "ContactReport.tx":
+                        admitted = route["samples_forwarded"]
         collect()
-        time.sleep(0.005)
-    assert 20 <= len(received) < total, "The test needs an actual pending contact backlog"
+        if admitted < total or len(received) < 20:
+            time.sleep(0.005)
+    assert admitted == total, (admitted, total)
+    assert 20 <= len(received) < total - 20, ("Need a partially sent backlog", len(received))
     ack = source.sample("control_command_ack", source="Boat30", run_id="rs-priority-backlog",
                         audit_sequence=999, command_id="urgent")
     acks.write(ack)
@@ -459,6 +477,9 @@ def test_rs_periodic_lan_input_is_one_hz_per_instance(rs_mesh, rs_contract):
     while writer.publication_matched_status.current_count == 0 and time.monotonic() < deadline:
         time.sleep(0.02)
     assert writer.publication_matched_status.current_count > 0
+    warm = source.sample("platform_init_status", source="warmup", run_id="warmup")
+    assert write_until_seen(lambda: writer.write(warm), reader, lambda data: data["run_id"],
+                            "warmup").get("warmup")
     sent = 0
     received = []
     start = time.monotonic()

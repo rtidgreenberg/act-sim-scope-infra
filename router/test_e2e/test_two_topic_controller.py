@@ -211,10 +211,14 @@ def test_all_application_cases_and_only_two_wan_topic_names(mesh, wan_contract):
 
 
 def test_multiple_contacts_preserve_system_origin_and_instance_identity(mesh, wan_contract):
+    from test_wan_filter_observations import wait_config
+
     nodes, wan, provider = mesh
     contacts = nodes["Control_20"][1].reader("ContactReport", "contact_report")
-    events = wan.reader("State" if wan_contract == "three_topic_union" else "Event",
-                        "WanEvent", qos=reader_qos("wan_event"))
+    family = "State" if wan_contract == "three_topic_union" else "Event"
+    events = wan.reader(family, "WanEvent", qos=reader_qos("wan_event"))
+    configs = (events if family == "Event" else
+               wan.reader("Event", "WanEvent", qos=reader_qos("wan_event")))
     expected = {}
     handles = []
     endpoints = []
@@ -231,16 +235,21 @@ def test_multiple_contacts_preserve_system_origin_and_instance_identity(mesh, wa
             time.sleep(0.1)
         pytest.fail(f"missing contact {received['source']}/{received['contact_id']}")
 
-    for sequence, (node, contact_id) in enumerate(
-            (("Boat30", "contact-101"), ("Boat30", "contact-102"), ("Boat31", "contact-101")), 1):
+    instances = (("Boat30", "contact-101"), ("Boat30", "contact-102"), ("Boat31", "contact-101"))
+    writers = [nodes[node][1].writer("ContactReport", "contact_report") for node, _ in instances]
+    sources = {node for node, _ in instances}
+    for node in sources:
+        ready(nodes, node, "platform_events", minimum_output_matched=2)
+    # A count of two can mean both remote routers, not this unfiltered probe.
+    wait_config(configs, nodes, lambda latest: all(
+        False in latest.get(node + "/phase4", {}).get("filters", {}).get(family, {}).get("unnamed_readers", [])
+        for node in sources))
+    for sequence, ((node, contact_id), writer) in enumerate(zip(instances, writers), 1):
         source = nodes[node][1]
         fields = dict(source_node=node, contact_id=contact_id,
             run_id="contact-instances", audit_sequence=sequence, sent_at_ns=123456789 + sequence)
         sample = source.sample("contact_report", source="", **fields)
         received = source.sample("contact_report", source=node, **fields)
-        writer = source.writer("ContactReport", "contact_report")
-        # Both the control receiver and WAN observer must match the volatile Event writer.
-        ready(nodes, node, "platform_events", minimum_output_matched=2)
         handle = receive_contact(writer, sample, received)
         assert all(handle != previous for previous in handles)
         handles.append(handle)

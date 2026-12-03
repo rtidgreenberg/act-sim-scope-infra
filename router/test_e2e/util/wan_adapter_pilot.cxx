@@ -126,6 +126,8 @@ int main(int argc, char** argv) {
         const router::WanReceiveFilter nav_filter{"original_topic <> 'RouterHealth'", {}};
         const router::WanReceiveFilter command_filter{
             "original_topic = 'Mission' AND audience.destination_ids[0] = %0", {"'Boat30'"}};
+        const router::WanReceiveFilter contact_filter{
+            "source_id <> %0 AND original_topic = 'ContactReport'", {"'Control20'"}};
         auto bind = [&](const std::string& name, uint64_t generation) {
             if (name == "command_source") {
                 control.bind_source(name, "Mission", generation, "control_lan",
@@ -162,9 +164,7 @@ int main(int argc, char** argv) {
                 bindings.emplace(name, Binding{&platform, "ContactReport", generation});
             } else if (name == "contact_destination") {
                 control.bind_destination(name, "ContactReport", generation, "control_lan",
-                                         "lan_event",
-                                         {"source_id <> %0 AND original_topic = 'ContactReport'",
-                                          {"'Control20'"}});
+                                         "lan_event", contact_filter);
                 bindings.emplace(name, Binding{&control, "ContactReport", generation});
             } else {
                 throw std::runtime_error("unknown pilot binding");
@@ -182,6 +182,33 @@ int main(int argc, char** argv) {
                 std::istringstream input(line);
                 std::string operation, name;
                 input >> operation;
+                if (operation == "command_path" || operation == "contact_path") {
+                    const bool command = operation == "command_path";
+                    const auto& sender = command ? control : platform;
+                    const auto& destination = command ? platform : control;
+                    const auto& filter = command ? command_filter : contact_filter;
+                    bool filtered_peer = false, wire_probe = false;
+                    for (const auto& writer : sender.writer_filter_observations()) {
+                        if (!writer.poll_ok || writer.topic_name != (command ? "Event" : "State"))
+                            continue;
+                        for (const auto& reader : writer.reader_filters) {
+                            wire_probe |= !reader.has_filter;
+                            filtered_peer |= reader.has_filter
+                                    && reader.peer_router == (command ? "Boat30/pilot" : "Control20/pilot")
+                                    && std::string(reader.expression) == filter.expression
+                                    && reader.parameters.size() == 1
+                                    && std::string(reader.parameters.at(0)) == filter.parameters.at(0);
+                        }
+                    }
+                    const auto match = destination.binding_status(
+                            command ? "command_destination" : "contact_destination",
+                            command ? "Mission" : "ContactReport");
+                    std::cout << "{\"wan_filtered_peer\":" << std::boolalpha << filtered_peer
+                              << ",\"lan_destination\":" << (match.output_matched > 0);
+                    if (command) std::cout << ",\"wan_probe\":" << wire_probe;
+                    std::cout << "}" << std::endl;
+                    continue;
+                }
                 if (operation == "stats") {
                     std::cout << "{\"control\":";
                     print_factory(control);

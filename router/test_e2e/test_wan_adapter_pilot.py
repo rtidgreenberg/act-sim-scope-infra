@@ -36,16 +36,28 @@ class Pilot:
         assert line, f"Pilot exited {self.process.poll()}; log: {self.log_path}"
         return json.loads(line)
 
-    def command(self, command, ok=True):
+    def query(self, command):
         self.process.stdin.write(command + "\n")
         self.process.stdin.flush()
-        result = self.response()
+        return self.response()
+
+    def command(self, command, ok=True):
+        result = self.query(command)
         assert result["ok"] is ok, f"{command}: {result}; log: {self.log_path}"
 
     def stats(self):
-        self.process.stdin.write("stats\n")
-        self.process.stdin.flush()
-        return self.response()
+        return self.query("stats")
+
+    def wait_for_path(self, path):
+        latest = {}
+
+        def ready():
+            nonlocal latest
+            latest = self.query(path)
+            assert "wan_filtered_peer" in latest, f"{path}: {latest}; log: {self.log_path}"
+            return all(latest.values())
+
+        wait_until(ready, timeout=16, context=lambda: f"{path}: {latest}; log: {self.log_path}")
 
 
 @pytest.fixture
@@ -182,6 +194,8 @@ def rig(pilot, unique_domains, admin_types_xml):
     ]
     case = Rig(participants, types, qos)
     try:
+        # A match at the probe reader does not establish writer-side discovery.
+        pilot.wait_for_path("command_path")
         yield case
     finally:
         pilot.command("shutdown")
@@ -268,6 +282,7 @@ def test_retained_state_filter_survives_failed_binds_and_retry(pilot, unique_dom
             pilot.command("bind contact_destination 102")
             wait_until(lambda: writer.publication_matched_status.current_count == 1)
             wait_until(lambda: reader.subscription_matched_status.current_count == 1)
+            pilot.wait_for_path("contact_path")
             sample = source.sample("contact_report", source="", contact_id="bind-retry",
                                    run_id="bind-retry", audit_sequence=7)
             writer.write(sample)
