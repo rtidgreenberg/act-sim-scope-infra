@@ -1059,38 +1059,18 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
                 entry.second.last_filters_received == std::chrono::steady_clock::time_point()
                 ? -1 : std::chrono::duration_cast<std::chrono::milliseconds>(
                         now - entry.second.last_filters_received).count();
-        // D102: bound + refresh the transitive (second-hand) edges re-embedded from this
-        // peer's own cached peers_seen (D97 stopped stripping it). Two problems fixed at
-        // once, both from the same root cause -- these nested refs are frozen at whatever
-        // the peer itself reported at ITS last heartbeat, never touched again until a
-        // fresh one arrives:
-        //   1. O(N*M) growth: peers_seen is independently capped at 100 same as
-        //      mesh.peers, so an uncapped re-embed can put up to 100*100 RouterPeerRef
-        //      entries in one sample. A STALE/DEAD nested edge is stale telemetry about a
-        //      peer WE don't even watch directly -- low value for the mesh-dashboard's
-        //      transitive view -- so keep ALIVE-only, which bounds the realistic case to
-        //      however many peers are actually up, not the worst-case cap.
-        //   2. Frozen freshness: mesh_graph.js recomputes asOfMs = Date.now() -
-        //      last_seen_delta_ms on every ingest; since this nested delta was never
-        //      updated relative to OUR "now", a transitive edge visually "freshened" every
-        //      MeshTick even while the underlying data went stale. Fix: age each kept
-        //      edge's delta forward by the age of its cached RouterHealth, not by
-        //      activity from other Status branches -- the peer stamped its
-        //      delta relative to its own "now" at heartbeat time, so from our perspective
-        //      as of right now that edge is (peer's reported delta + our own staleness on
-        //      this peer) old.
+        // Keep explicit timeouts from a live reporter: an omitted ref is not a timeout.
+        // Preserve the heartbeat's bound and age each retained ref by its report age.
         {
             const auto reported = peer.health.peers_seen;
             const auto health_age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - entry.second.last_health_received).count();
             peer.health.peers_seen.clear();
             for (const auto &sub : reported) {
-                if (sub.presence != RouterPresenceState::PRESENCE_ALIVE) {
+                if (sub.presence != RouterPresenceState::PRESENCE_ALIVE
+                    && !(sub.presence == RouterPresenceState::PRESENCE_DEAD
+                         && peer.presence == RouterPresenceState::PRESENCE_ALIVE)) {
                     continue;
-                }
-                if (peer.health.peers_seen.size() == peer.health.peers_seen.max_size()) {
-                    break; // defensive only -- an ALIVE-only subset of an already-capped
-                            // list can't actually exceed the same cap
                 }
                 RouterPeerRef aged = sub;
                 aged.last_seen_delta_ms += health_age_ms;

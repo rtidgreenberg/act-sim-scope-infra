@@ -1,6 +1,7 @@
 // LinkStatsCollector.cxx — Phase 9 link-metrics capture (D14/D18/D81).
 
 #include "LinkStatsCollector.hpp"
+#include "WanLinkDeltas.hpp"
 #include "Log.hpp"
 
 #include <algorithm>
@@ -44,6 +45,7 @@ public:
             r.rtt_mean_us = static_cast<std::uint32_t>(d.sum_us / d.count);
         }
         r.rtt_valid = d.valid;
+        r.rtt_last_us = d.last_rtt_us;
         r.rtt_last_sample_age_ms = d.last_sample_age_ms;
         r.rtt_last_ack_age_us = d.last_ack_age_us;
     }
@@ -68,6 +70,9 @@ public:
                     bool rematch) override {
         RouterLinkStats &r = record_for(peer);
         r.samples_received = r.samples_received + d.samples_received;
+        r.fragments_received += d.fragments_received;
+        r.fragments_dropped += d.fragments_dropped;
+        r.nack_frags_sent += d.nack_frags_sent;
         r.duplicates_received = r.duplicates_received + d.duplicates_received;
         r.heartbeats_received = r.heartbeats_received + d.heartbeats_received;
         r.nacks_sent = r.nacks_sent + d.nacks_sent;
@@ -86,6 +91,8 @@ public:
         stats.route_name = route_name;
         stats.topic_name = topic_name;
         stats.direction = "writer";
+        stats.writer_protocol.push_back(d.protocol);
+        stats.reliable_match = d.reliable_match;
         stats.rediscovery_in_interval = rematch;
         stats.pushed_samples = d.pushed_samples;
         stats.pushed_fragment_bytes = d.pushed_fragment_bytes;
@@ -105,6 +112,12 @@ public:
         stats.route_name = route_name;
         stats.topic_name = topic_name;
         stats.direction = "reader";
+        stats.reader_protocol.push_back(d.protocol);
+        stats.reliable_match = d.reliable_match;
+        stats.reader_samples_lost_total = d.reader_samples_lost_total;
+        stats.fragments_received = d.fragments_received;
+        stats.fragments_dropped = d.fragments_dropped;
+        stats.nack_frags_sent = d.nack_frags_sent;
         stats.rediscovery_in_interval = rematch;
         stats.samples_received = d.samples_received;
         stats.duplicates_received = d.duplicates_received;

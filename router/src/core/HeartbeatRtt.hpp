@@ -147,15 +147,16 @@ public:
         const auto rtt = static_cast<std::uint64_t>(elapsed) - ack.age_us;
         if (rtt > std::numeric_limits<std::uint32_t>::max()) { reject(); return; }
         p.last_ack_sequence = ack.sequence;
-        p.last_sample_us = received_us;
-        p.last_ack_age_us = ack.age_us;
-        p.have_sample = true;
         if (p.interval.count == std::numeric_limits<std::uint32_t>::max()) {
             reject();
             return;
         }
         ++p.interval.count;
         const auto us = static_cast<std::uint32_t>(rtt);
+        p.last_rtt_us = us;
+        p.last_sample_us = received_us;
+        p.last_ack_age_us = ack.age_us;
+        p.have_sample = true;
         p.interval.min_us = std::min(p.interval.min_us, us);
         p.interval.max_us = std::max(p.interval.max_us, us);
         p.interval.sum_us += us;
@@ -203,6 +204,7 @@ public:
                         std::min<std::int64_t>((now - p.last_sample_us) / 1000,
                                               std::numeric_limits<std::uint32_t>::max()));
                 stats.last_ack_age_us = p.last_ack_age_us;
+                stats.last_rtt_us = p.last_rtt_us;
             }
             sink.add_rtt(entry.first, stats);
             p.interval = RttLinkStats();
@@ -227,6 +229,7 @@ private:
         std::uint64_t session = 0, sequence = 0, last_ack_sequence = 0;
         std::int64_t received_us = 0, last_sample_us = 0;
         std::uint64_t last_ack_age_us = 0;
+        std::uint32_t last_rtt_us = 0;
         bool have_sample = false;
         RttLinkStats interval;
     };

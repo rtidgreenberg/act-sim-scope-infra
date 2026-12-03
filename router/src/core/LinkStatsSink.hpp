@@ -1,6 +1,4 @@
-// LinkStatsSink.hpp — the DDS-free seam between WAN endpoints and the LinkStatsCollector
-// (Phase 9, D14/D81). Kept dependency-light so RouteRuntime.hpp can inherit the source
-// interface without pulling in the collector or the generated admin types.
+// LinkStatsSink.hpp — WAN endpoint deltas and typed per-match snapshots for LinkStatsCollector.
 //
 // Registration model (D81 item 2): the protocol-status getters are typed-only, so polling
 // happens where the payload type is known. A WAN endpoint pair (a route topic runtime's
@@ -22,31 +20,8 @@
 
 namespace router {
 
-// Writer-side interval deltas (this router's WAN writers -> a peer's readers). Cumulative
-// totals are read from the per-matched-subscription DataWriterProtocolStatus; the collector
-// (via the source) self-computes deltas and never trusts the native *_change fields (D14).
-struct WriterLinkDeltas {
-    std::uint64_t pushed_samples = 0;
-    std::uint64_t pushed_fragment_bytes = 0; // DATA_FRAG bytes only (0 for unfragmented)
-    std::uint64_t pulled_samples = 0;
-    std::uint64_t pulled_fragment_bytes = 0; // DATA_FRAG bytes only (0 for unfragmented)
-    std::uint64_t nacks_received = 0;
-    std::uint64_t nack_frags_received = 0;
-    std::uint64_t heartbeats_sent = 0;
-    std::uint64_t samples_rejected_remote = 0;
-};
-
-// Reader-side interval deltas (a peer's writers -> this router's WAN readers), plus one
-// point-in-time gauge. From the per-matched-publication DataReaderProtocolStatus.
-struct ReaderLinkDeltas {
-    std::uint64_t samples_received = 0;
-    std::uint64_t duplicates_received = 0;
-    std::uint64_t heartbeats_received = 0;
-    std::uint64_t nacks_sent = 0;
-    std::uint64_t out_of_range_rejected = 0;
-    std::uint64_t samples_rejected_local = 0;
-    std::uint32_t uncommitted_samples = 0; // gauge: rolled up as the max across endpoints
-};
+struct WriterLinkDeltas;
+struct ReaderLinkDeltas;
 
 // The collector-owned accumulator a source folds its per-peer contributions into. `rematch`
 // marks that a (re)match happened for this peer this interval (new/reappeared matched
@@ -61,6 +36,7 @@ struct RttLinkStats {
     std::uint64_t sum_us = 0;
     bool valid = false;
     std::uint32_t last_sample_age_ms = 0;
+    std::uint32_t last_rtt_us = 0;
     std::uint64_t last_ack_age_us = 0;
 };
 

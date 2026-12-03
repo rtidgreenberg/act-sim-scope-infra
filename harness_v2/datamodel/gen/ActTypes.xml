@@ -656,7 +656,98 @@
   <member name="action" stringMaxLength="255" type="string"/>
   <member name="payload_json" stringMaxLength="255" type="string"/>
 </struct>
+<struct name= "ReaderProtocolSnapshot">
+  <member name="received_sample_count" type="int64"/>
+  <member name="received_sample_count_change" type="int64"/>
+  <member name="received_sample_bytes" type="int64"/>
+  <member name="received_sample_bytes_change" type="int64"/>
+  <member name="duplicate_sample_count" type="int64"/>
+  <member name="duplicate_sample_count_change" type="int64"/>
+  <member name="duplicate_sample_bytes" type="int64"/>
+  <member name="duplicate_sample_bytes_change" type="int64"/>
+  <member name="filtered_sample_count" type="int64"/>
+  <member name="filtered_sample_count_change" type="int64"/>
+  <member name="filtered_sample_bytes" type="int64"/>
+  <member name="filtered_sample_bytes_change" type="int64"/>
+  <member name="received_heartbeat_count" type="int64"/>
+  <member name="received_heartbeat_count_change" type="int64"/>
+  <member name="received_heartbeat_bytes" type="int64"/>
+  <member name="received_heartbeat_bytes_change" type="int64"/>
+  <member name="sent_ack_count" type="int64"/>
+  <member name="sent_ack_count_change" type="int64"/>
+  <member name="sent_ack_bytes" type="int64"/>
+  <member name="sent_ack_bytes_change" type="int64"/>
+  <member name="sent_nack_count" type="int64"/>
+  <member name="sent_nack_count_change" type="int64"/>
+  <member name="sent_nack_bytes" type="int64"/>
+  <member name="sent_nack_bytes_change" type="int64"/>
+  <member name="received_gap_count" type="int64"/>
+  <member name="received_gap_count_change" type="int64"/>
+  <member name="received_gap_bytes" type="int64"/>
+  <member name="received_gap_bytes_change" type="int64"/>
+  <member name="rejected_sample_count" type="int64"/>
+  <member name="rejected_sample_count_change" type="int64"/>
+  <member name="first_available_sample_sequence_number" type="int64"/>
+  <member name="last_available_sample_sequence_number" type="int64"/>
+  <member name="last_committed_sample_sequence_number" type="int64"/>
+  <member name="uncommitted_sample_count" type="int64"/>
+  <member name="received_fragment_count" type="int64"/>
+  <member name="dropped_fragment_count" type="int64"/>
+  <member name="reassembled_sample_count" type="int64"/>
+  <member name="sent_nack_fragment_count" type="int64"/>
+  <member name="sent_nack_fragment_bytes" type="int64"/>
+  <member name="out_of_range_rejected_sample_count" type="int64"/>
+</struct>
+<struct name= "WriterProtocolSnapshot">
+  <member name="pushed_sample_count" type="int64"/>
+  <member name="pushed_sample_count_change" type="int64"/>
+  <member name="pushed_sample_bytes" type="int64"/>
+  <member name="pushed_sample_bytes_change" type="int64"/>
+  <member name="filtered_sample_count" type="int64"/>
+  <member name="filtered_sample_count_change" type="int64"/>
+  <member name="filtered_sample_bytes" type="int64"/>
+  <member name="filtered_sample_bytes_change" type="int64"/>
+  <member name="sent_heartbeat_count" type="int64"/>
+  <member name="sent_heartbeat_count_change" type="int64"/>
+  <member name="sent_heartbeat_bytes" type="int64"/>
+  <member name="sent_heartbeat_bytes_change" type="int64"/>
+  <member name="pulled_sample_count" type="int64"/>
+  <member name="pulled_sample_count_change" type="int64"/>
+  <member name="pulled_sample_bytes" type="int64"/>
+  <member name="pulled_sample_bytes_change" type="int64"/>
+  <member name="received_ack_count" type="int64"/>
+  <member name="received_ack_count_change" type="int64"/>
+  <member name="received_ack_bytes" type="int64"/>
+  <member name="received_ack_bytes_change" type="int64"/>
+  <member name="received_nack_count" type="int64"/>
+  <member name="received_nack_count_change" type="int64"/>
+  <member name="received_nack_bytes" type="int64"/>
+  <member name="received_nack_bytes_change" type="int64"/>
+  <member name="sent_gap_count" type="int64"/>
+  <member name="sent_gap_count_change" type="int64"/>
+  <member name="sent_gap_bytes" type="int64"/>
+  <member name="sent_gap_bytes_change" type="int64"/>
+  <member name="rejected_sample_count" type="int64"/>
+  <member name="rejected_sample_count_change" type="int64"/>
+  <member name="send_window_size" type="int64"/>
+  <member name="first_available_sample_sequence_number" type="int64"/>
+  <member name="last_available_sample_sequence_number" type="int64"/>
+  <member name="first_unacknowledged_sample_sequence_number" type="int64"/>
+  <member name="first_available_sample_virtual_sequence_number" type="int64"/>
+  <member name="last_available_sample_virtual_sequence_number" type="int64"/>
+  <member name="first_unacknowledged_sample_virtual_sequence_number" type="int64"/>
+  <member name="first_unacknowledged_sample_subscription_handle" stringMaxLength="128" type="string"/>
+  <member name="first_unelapsed_keep_duration_sample_sequence_number" type="int64"/>
+  <member name="pushed_fragment_count" type="int64"/>
+  <member name="pushed_fragment_bytes" type="int64"/>
+  <member name="pulled_fragment_count" type="int64"/>
+  <member name="pulled_fragment_bytes" type="int64"/>
+  <member name="received_nack_fragment_count" type="int64"/>
+  <member name="received_nack_fragment_bytes" type="int64"/>
+</struct>
 <struct name= "RouterLinkTopicStats">
+  <member name="writer_protocol" sequenceMaxLength="1" type="nonBasic"  nonBasicTypeName= "WriterProtocolSnapshot"/>
+  <member name="reader_protocol" sequenceMaxLength="1" type="nonBasic"  nonBasicTypeName= "ReaderProtocolSnapshot"/>
   <member name="route_name" stringMaxLength="255" type="string"/>
   <member name="topic_name" stringMaxLength="255" type="string"/>
   <member name="direction" stringMaxLength="255" type="string"/>
@@ -676,6 +767,11 @@
   <member name="out_of_range_rejected" type="uint64"/>
   <member name="samples_rejected_local" type="uint64"/>
   <member name="uncommitted_samples" type="uint32"/>
+  <member name="reader_samples_lost_total" type="uint64"/>
+  <member name="fragments_received" type="uint64"/>
+  <member name="fragments_dropped" type="uint64"/>
+  <member name="nack_frags_sent" type="uint64"/>
+  <member name="reliable_match" type="boolean"/>
 </struct>
 <struct name= "RouterLinkStats">
   <member name="observer_router" stringMaxLength="255" type="string" key="true"/>
@@ -708,6 +804,10 @@
   <member name="rtt_last_sample_age_ms" type="uint32"/>
   <member name="rtt_last_ack_age_us" type="uint64"/>
   <member name="topic_stats" sequenceMaxLength="128" type="nonBasic"  nonBasicTypeName= "RouterLinkTopicStats"/>
+  <member name="fragments_received" type="uint64"/>
+  <member name="fragments_dropped" type="uint64"/>
+  <member name="nack_frags_sent" type="uint64"/>
+  <member name="rtt_last_us" type="uint32"/>
 </struct>
 <struct name= "DomainTrafficStats">
   <member name="domain_id" type="int32" key="true"/>

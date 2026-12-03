@@ -181,6 +181,8 @@ def latest_mesh(reader):
                 "last_seen_delta_ms": int(peer["last_seen_delta_ms"]),
                 "n_routes": int(peer["health.n_routes"]),
                 "heartbeat_seq": int(peer["health.heartbeat_seq"]),
+                "relayed": {str(ref["router"]): int(ref["presence"])
+                            for ref in peer["health.peers_seen"]},
             }
         out = peers
     return out
@@ -304,6 +306,11 @@ def test_presence_roster_mesh_dead_and_rejoin(
         assert peers[PLATFORM]["presence"] == ALIVE, peers
         stale_probe.close()  # graceful close -> instance NO_WRITERS; probe goes DEAD, fine
         stale_probe = None
+
+        peers = wait_mesh(control_view,
+                          lambda p: p.get(PLATFORM, {}).get("relayed", {}).get("ProbeNode/probe") == DEAD,
+                          timeout_s=HEALTH_LEASE_S + 7, alive=both_alive)
+        assert peers[PLATFORM]["relayed"]["ProbeNode/probe"] == DEAD, peers
 
         # --- E-R2: SIGKILL the platform router -> DEAD (by name) inside the liveliness
         # window ---

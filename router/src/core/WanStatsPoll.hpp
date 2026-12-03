@@ -12,6 +12,7 @@
 #pragma once
 
 #include "LinkStatsSink.hpp"
+#include "WanLinkDeltas.hpp"
 
 #include <dds/dds.hpp>
 #include <dds/sub/discovery.hpp>
@@ -26,10 +27,12 @@ namespace router {
 
 // Cumulative writer/reader protocol totals per matched-endpoint handle (D14 self-delta).
 struct WriterTotals {
+    bool reliable_match = false;
     std::uint64_t pushed = 0, pushed_bytes = 0, pulled = 0, pulled_bytes = 0;
     std::uint64_t nacks = 0, nack_frags = 0, heartbeats = 0, rejected = 0;
 };
 struct ReaderTotals {
+    std::uint64_t fragments_received = 0, fragments_dropped = 0, nack_frags_sent = 0;
     std::uint64_t received = 0, duplicates = 0, heartbeats = 0, nacks = 0;
     std::uint64_t out_of_range = 0, rejected = 0;
 };
@@ -88,7 +91,63 @@ void poll_writer_wan_stats(dds::pub::DataWriter<T> &writer,
 
         const std::string key = wan_handle_key(*it);
         std::map<std::string, WriterTotals>::iterator p = prev.find(key);
+        if (p == prev.end()) {
+            try {
+                tot.reliable_match = dds::pub::matched_subscription_data(writer, *it)
+                    .reliability().kind() == dds::core::policy::ReliabilityKind::RELIABLE;
+            } catch (const dds::core::Exception &) {
+                continue; // Subscription disappeared during discovery lookup.
+            }
+        } else {
+            tot.reliable_match = p->second.reliable_match;
+        }
         WriterLinkDeltas d;
+        d.protocol.pushed_sample_count = st.pushed_sample_count().total();
+        d.protocol.pushed_sample_count_change = st.pushed_sample_count().change();
+        d.protocol.pushed_sample_bytes = st.pushed_sample_bytes().total();
+        d.protocol.pushed_sample_bytes_change = st.pushed_sample_bytes().change();
+        d.protocol.filtered_sample_count = st.filtered_sample_count().total();
+        d.protocol.filtered_sample_count_change = st.filtered_sample_count().change();
+        d.protocol.filtered_sample_bytes = st.filtered_sample_bytes().total();
+        d.protocol.filtered_sample_bytes_change = st.filtered_sample_bytes().change();
+        d.protocol.sent_heartbeat_count = st.sent_heartbeat_count().total();
+        d.protocol.sent_heartbeat_count_change = st.sent_heartbeat_count().change();
+        d.protocol.sent_heartbeat_bytes = st.sent_heartbeat_bytes().total();
+        d.protocol.sent_heartbeat_bytes_change = st.sent_heartbeat_bytes().change();
+        d.protocol.pulled_sample_count = st.pulled_sample_count().total();
+        d.protocol.pulled_sample_count_change = st.pulled_sample_count().change();
+        d.protocol.pulled_sample_bytes = st.pulled_sample_bytes().total();
+        d.protocol.pulled_sample_bytes_change = st.pulled_sample_bytes().change();
+        d.protocol.received_ack_count = st.received_ack_count().total();
+        d.protocol.received_ack_count_change = st.received_ack_count().change();
+        d.protocol.received_ack_bytes = st.received_ack_bytes().total();
+        d.protocol.received_ack_bytes_change = st.received_ack_bytes().change();
+        d.protocol.received_nack_count = st.received_nack_count().total();
+        d.protocol.received_nack_count_change = st.received_nack_count().change();
+        d.protocol.received_nack_bytes = st.received_nack_bytes().total();
+        d.protocol.received_nack_bytes_change = st.received_nack_bytes().change();
+        d.protocol.sent_gap_count = st.sent_gap_count().total();
+        d.protocol.sent_gap_count_change = st.sent_gap_count().change();
+        d.protocol.sent_gap_bytes = st.sent_gap_bytes().total();
+        d.protocol.sent_gap_bytes_change = st.sent_gap_bytes().change();
+        d.protocol.rejected_sample_count = st.rejected_sample_count().total();
+        d.protocol.rejected_sample_count_change = st.rejected_sample_count().change();
+        d.protocol.send_window_size = st.send_window_size();
+        d.protocol.first_available_sample_sequence_number = st.first_available_sample_sequence_number().value();
+        d.protocol.last_available_sample_sequence_number = st.last_available_sample_sequence_number().value();
+        d.protocol.first_unacknowledged_sample_sequence_number = st.first_unacknowledged_sample_sequence_number().value();
+        d.protocol.first_available_sample_virtual_sequence_number = st.first_available_sample_virtual_sequence_number().value();
+        d.protocol.last_available_sample_virtual_sequence_number = st.last_available_sample_virtual_sequence_number().value();
+        d.protocol.first_unacknowledged_sample_virtual_sequence_number = st.first_unacknowledged_sample_virtual_sequence_number().value();
+        d.protocol.first_unacknowledged_sample_subscription_handle = wan_handle_key(st.first_unacknowledged_sample_subscription_handle());
+        d.protocol.first_unelapsed_keep_duration_sample_sequence_number = st.first_unelapsed_keep_duration_sample_sequence_number().value();
+        d.protocol.pushed_fragment_count = st.pushed_fragment_count();
+        d.protocol.pushed_fragment_bytes = st.pushed_fragment_bytes();
+        d.protocol.pulled_fragment_count = st.pulled_fragment_count();
+        d.protocol.pulled_fragment_bytes = st.pulled_fragment_bytes();
+        d.protocol.received_nack_fragment_count = st.received_nack_fragment_count();
+        d.protocol.received_nack_fragment_bytes = st.received_nack_fragment_bytes();
+        d.reliable_match = tot.reliable_match;
         bool rematch = false;
         if (p == prev.end() || tot.pushed < p->second.pushed) {
             rematch = true; // first sight or counter reset — re-baseline, deltas stay 0
@@ -120,6 +179,9 @@ void poll_reader_wan_stats(dds::sub::DataReader<T> &reader,
                            const std::string &route_name = std::string(),
                            const std::string &topic_name = std::string()) {
     dds::core::InstanceHandleSeq pubs = dds::sub::matched_publications(reader);
+    const auto reader_lost = reader.sample_lost_status().total_count();
+    const bool reliable = !pubs.empty() && reader.qos().template policy<dds::core::policy::Reliability>()
+        .kind() == dds::core::policy::ReliabilityKind::RELIABLE;
     std::map<std::string, ReaderTotals> next;
     for (auto it = pubs.begin(); it != pubs.end(); ++it) {
         std::string peer;
@@ -143,6 +205,9 @@ void poll_reader_wan_stats(dds::sub::DataReader<T> &reader,
             continue;
         }
         ReaderTotals tot;
+        tot.fragments_received = st.received_fragment_count();
+        tot.fragments_dropped = st.dropped_fragment_count();
+        tot.nack_frags_sent = st.sent_nack_fragment_count();
         tot.received = static_cast<std::uint64_t>(st.received_sample_count().total());
         tot.duplicates = static_cast<std::uint64_t>(st.duplicate_sample_count().total());
         tot.heartbeats = static_cast<std::uint64_t>(st.received_heartbeat_count().total());
@@ -154,11 +219,58 @@ void poll_reader_wan_stats(dds::sub::DataReader<T> &reader,
         const std::string key = wan_handle_key(*it);
         std::map<std::string, ReaderTotals>::iterator p = prev.find(key);
         ReaderLinkDeltas d;
+        d.protocol.received_sample_count = st.received_sample_count().total();
+        d.protocol.received_sample_count_change = st.received_sample_count().change();
+        d.protocol.received_sample_bytes = st.received_sample_bytes().total();
+        d.protocol.received_sample_bytes_change = st.received_sample_bytes().change();
+        d.protocol.duplicate_sample_count = st.duplicate_sample_count().total();
+        d.protocol.duplicate_sample_count_change = st.duplicate_sample_count().change();
+        d.protocol.duplicate_sample_bytes = st.duplicate_sample_bytes().total();
+        d.protocol.duplicate_sample_bytes_change = st.duplicate_sample_bytes().change();
+        d.protocol.filtered_sample_count = st.filtered_sample_count().total();
+        d.protocol.filtered_sample_count_change = st.filtered_sample_count().change();
+        d.protocol.filtered_sample_bytes = st.filtered_sample_bytes().total();
+        d.protocol.filtered_sample_bytes_change = st.filtered_sample_bytes().change();
+        d.protocol.received_heartbeat_count = st.received_heartbeat_count().total();
+        d.protocol.received_heartbeat_count_change = st.received_heartbeat_count().change();
+        d.protocol.received_heartbeat_bytes = st.received_heartbeat_bytes().total();
+        d.protocol.received_heartbeat_bytes_change = st.received_heartbeat_bytes().change();
+        d.protocol.sent_ack_count = st.sent_ack_count().total();
+        d.protocol.sent_ack_count_change = st.sent_ack_count().change();
+        d.protocol.sent_ack_bytes = st.sent_ack_bytes().total();
+        d.protocol.sent_ack_bytes_change = st.sent_ack_bytes().change();
+        d.protocol.sent_nack_count = st.sent_nack_count().total();
+        d.protocol.sent_nack_count_change = st.sent_nack_count().change();
+        d.protocol.sent_nack_bytes = st.sent_nack_bytes().total();
+        d.protocol.sent_nack_bytes_change = st.sent_nack_bytes().change();
+        d.protocol.received_gap_count = st.received_gap_count().total();
+        d.protocol.received_gap_count_change = st.received_gap_count().change();
+        d.protocol.received_gap_bytes = st.received_gap_bytes().total();
+        d.protocol.received_gap_bytes_change = st.received_gap_bytes().change();
+        d.protocol.rejected_sample_count = st.rejected_sample_count().total();
+        d.protocol.rejected_sample_count_change = st.rejected_sample_count().change();
+        d.protocol.first_available_sample_sequence_number = st.first_available_sample_sequence_number().value();
+        d.protocol.last_available_sample_sequence_number = st.last_available_sample_sequence_number().value();
+        d.protocol.last_committed_sample_sequence_number = st.last_committed_sample_sequence_number().value();
+        d.protocol.uncommitted_sample_count = st.uncommitted_sample_count();
+        d.protocol.received_fragment_count = st.received_fragment_count();
+        d.protocol.dropped_fragment_count = st.dropped_fragment_count();
+        d.protocol.reassembled_sample_count = st.reassembled_sample_count();
+        d.protocol.sent_nack_fragment_count = st.sent_nack_fragment_count();
+        d.protocol.sent_nack_fragment_bytes = st.sent_nack_fragment_bytes();
+        d.protocol.out_of_range_rejected_sample_count = st.out_of_range_rejected_sample_count();
+        d.reader_samples_lost_total = reader_lost;
         bool rematch = false;
-        if (p == prev.end() || tot.received < p->second.received) {
+        if (p == prev.end() || tot.received < p->second.received ||
+                tot.fragments_received < p->second.fragments_received ||
+                tot.fragments_dropped < p->second.fragments_dropped ||
+                tot.nack_frags_sent < p->second.nack_frags_sent) {
             rematch = true;
         } else {
             const ReaderTotals &b = p->second;
+            d.fragments_received = tot.fragments_received - b.fragments_received;
+            d.fragments_dropped = tot.fragments_dropped - b.fragments_dropped;
+            d.nack_frags_sent = tot.nack_frags_sent - b.nack_frags_sent;
             d.samples_received = tot.received - b.received;
             d.duplicates_received = tot.duplicates - b.duplicates;
             d.heartbeats_received = tot.heartbeats - b.heartbeats;
@@ -168,6 +280,7 @@ void poll_reader_wan_stats(dds::sub::DataReader<T> &reader,
         }
         d.uncommitted_samples =
                 static_cast<std::uint32_t>(st.uncommitted_sample_count()); // gauge
+        d.reliable_match = reliable;
         next[key] = tot;
         sink.add_reader(peer, d, rematch);
         if (!route_name.empty() || !topic_name.empty()) {

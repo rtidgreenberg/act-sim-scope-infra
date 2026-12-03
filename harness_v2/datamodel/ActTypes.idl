@@ -733,7 +733,100 @@ struct ControllerJournalRecord {
 // Link-Metrics Capture (Phase 9, D14/D18/D81)
 // ============================================================================
 
+struct ReaderProtocolSnapshot {
+    int64 received_sample_count;
+    int64 received_sample_count_change;
+    int64 received_sample_bytes;
+    int64 received_sample_bytes_change;
+    int64 duplicate_sample_count;
+    int64 duplicate_sample_count_change;
+    int64 duplicate_sample_bytes;
+    int64 duplicate_sample_bytes_change;
+    int64 filtered_sample_count;
+    int64 filtered_sample_count_change;
+    int64 filtered_sample_bytes;
+    int64 filtered_sample_bytes_change;
+    int64 received_heartbeat_count;
+    int64 received_heartbeat_count_change;
+    int64 received_heartbeat_bytes;
+    int64 received_heartbeat_bytes_change;
+    int64 sent_ack_count;
+    int64 sent_ack_count_change;
+    int64 sent_ack_bytes;
+    int64 sent_ack_bytes_change;
+    int64 sent_nack_count;
+    int64 sent_nack_count_change;
+    int64 sent_nack_bytes;
+    int64 sent_nack_bytes_change;
+    int64 received_gap_count;
+    int64 received_gap_count_change;
+    int64 received_gap_bytes;
+    int64 received_gap_bytes_change;
+    int64 rejected_sample_count;
+    int64 rejected_sample_count_change;
+    int64 first_available_sample_sequence_number;
+    int64 last_available_sample_sequence_number;
+    int64 last_committed_sample_sequence_number;
+    int64 uncommitted_sample_count;
+    int64 received_fragment_count;
+    int64 dropped_fragment_count;
+    int64 reassembled_sample_count;
+    int64 sent_nack_fragment_count;
+    int64 sent_nack_fragment_bytes;
+    int64 out_of_range_rejected_sample_count;
+};
+
+struct WriterProtocolSnapshot {
+    int64 pushed_sample_count;
+    int64 pushed_sample_count_change;
+    int64 pushed_sample_bytes;
+    int64 pushed_sample_bytes_change;
+    int64 filtered_sample_count;
+    int64 filtered_sample_count_change;
+    int64 filtered_sample_bytes;
+    int64 filtered_sample_bytes_change;
+    int64 sent_heartbeat_count;
+    int64 sent_heartbeat_count_change;
+    int64 sent_heartbeat_bytes;
+    int64 sent_heartbeat_bytes_change;
+    int64 pulled_sample_count;
+    int64 pulled_sample_count_change;
+    int64 pulled_sample_bytes;
+    int64 pulled_sample_bytes_change;
+    int64 received_ack_count;
+    int64 received_ack_count_change;
+    int64 received_ack_bytes;
+    int64 received_ack_bytes_change;
+    int64 received_nack_count;
+    int64 received_nack_count_change;
+    int64 received_nack_bytes;
+    int64 received_nack_bytes_change;
+    int64 sent_gap_count;
+    int64 sent_gap_count_change;
+    int64 sent_gap_bytes;
+    int64 sent_gap_bytes_change;
+    int64 rejected_sample_count;
+    int64 rejected_sample_count_change;
+    int64 send_window_size;
+    int64 first_available_sample_sequence_number;
+    int64 last_available_sample_sequence_number;
+    int64 first_unacknowledged_sample_sequence_number;
+    int64 first_available_sample_virtual_sequence_number;
+    int64 last_available_sample_virtual_sequence_number;
+    int64 first_unacknowledged_sample_virtual_sequence_number;
+    string<128> first_unacknowledged_sample_subscription_handle;
+    int64 first_unelapsed_keep_duration_sample_sequence_number;
+    int64 pushed_fragment_count;
+    int64 pushed_fragment_bytes;
+    int64 pulled_fragment_count;
+    int64 pulled_fragment_bytes;
+    int64 received_nack_fragment_count;
+    int64 received_nack_fragment_bytes;
+};
+
 struct RouterLinkTopicStats {
+    sequence<WriterProtocolSnapshot, 1> writer_protocol;
+    sequence<ReaderProtocolSnapshot, 1> reader_protocol;
     string route_name;
     string topic_name;
     string direction;
@@ -751,6 +844,9 @@ struct RouterLinkTopicStats {
     uint64 out_of_range_rejected;
     uint64 samples_rejected_local;
     uint32 uncommitted_samples;
+    uint64 reader_samples_lost_total; // Reader lifetime, across all matched writers; reader rows only.
+    uint64 fragments_received; uint64 fragments_dropped; uint64 nack_frags_sent;
+    boolean reliable_match; // Requested reader reliability for this matched endpoint pair.
 };
 
 struct RouterLinkStats {
@@ -784,6 +880,8 @@ struct RouterLinkStats {
     uint64 rtt_last_ack_age_us;
 
     sequence<RouterLinkTopicStats, 128> topic_stats;
+    uint64 fragments_received; uint64 fragments_dropped; uint64 nack_frags_sent;
+    uint32 rtt_last_us; // Last accepted heartbeat RTT; independent of this interval's count.
 };
 
 // ============================================================================

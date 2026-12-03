@@ -51,8 +51,8 @@
 //
 // D102: build_mesh_locked() bounds and refreshes the transitive (second-hand) peers_seen
 // it re-embeds from each peer's own cached RouterHealth (D97 stopped stripping this) —
-// ALIVE-only (bounds the O(N*M) growth to the realistic alive-peer count, not the 100x100
-// worst case) and with each kept edge's delta aged forward by how long our own view of
+// bounded heartbeat list, retaining ALIVE and explicitly timed-out edges from live
+// reporters, with each kept edge's delta aged forward by how long our own view of
 // that peer has sat since its last heartbeat (fixes mesh_graph.js's transitive edges
 // visually "freshening" every MeshTick even though the underlying data never changed).
 // See build_mesh_locked() (PresenceMonitor.cxx).

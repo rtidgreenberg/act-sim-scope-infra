@@ -46,6 +46,8 @@ int main() {
     a.measure("B", 22, echo, 900000);
     a.collect(sink, 900000);
     CHECK(sink.records["B"].count == 0 && sink.records["B"].min_us == 0);
+    CHECK(sink.records["B"].last_rtt_us == 45000);
+    CHECK(sink.records["B"].last_sample_age_ms == 175);
     CHECK(sink.records["B"].valid);
     CHECK(b.observe("A", "writer-a", 11, 42, 500000, true));
     CHECK(b.observe("A", "writer-a", 11, 41, 600000, true));
