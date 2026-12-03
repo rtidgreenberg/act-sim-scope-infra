@@ -31,6 +31,10 @@
   const WS_ORIGIN = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`;
   const REST_URL = `${HTTP_ORIGIN}/api/mesh_status`;
   const LINK_STATS_URL = `${HTTP_ORIGIN}/api/link_stats`;
+  const WIRE_DELIVERY_URL = `${HTTP_ORIGIN}/api/delivery_stats`;
+  let wireLossByPair = new Map();
+  let wireLossFreshUntil = 0;
+  const timeoutValidUntil = new Map();
   const WS_URL = `${WS_ORIGIN}/ws`;
   const ASSIGN_URL = `${HTTP_ORIGIN}/api/team_assignment`;
   const PLATFORM_TOPICS_URL = `${HTTP_ORIGIN}/api/platform_topics`;
@@ -47,6 +51,7 @@
   const EDGE_HEALTH_COLOR = {
     healthy: "#75c991",
     degraded: "#e0b84d",
+    reliable: "#ff9138",
     impaired: "#e6553a",
     unknown: "#8a94a6",
   };
@@ -101,7 +106,7 @@
   // is a deterministic hash of the node id (same technique as colorForTeam) so multiple
   // control-role nodes don't land on top of each other.
   const C2_PIN_X = 0;
-  const C2_PIN_Y = -45;
+  const C2_PIN_Y = -91;
   const C2_PIN_X_SLOTS = 5;
   const C2_PIN_X_SPACING = 220;
   const OBSERVER_PIN_FIELDS = { x: C2_PIN_X, y: C2_PIN_Y, fixed: { x: true, y: true } };
@@ -224,13 +229,14 @@
 
   function minOpacityForHealth(state) {
     if (state === "impaired") return 0.75;
+    if (state === "reliable") return 0.70;
     if (state === "degraded") return 0.55;
     return EDGE_MIN_OPACITY;
   }
 
   function widthForHealth(state) {
     if (state === "impaired") return 4;
-    if (state === "degraded") return 3;
+    if (state === "degraded" || state === "reliable") return 3;
     return 2;
   }
 
@@ -315,11 +321,16 @@
     return (source === a && destination === b) || (source === b && destination === a);
   }
 
+  function rejectionCount(row) {
+    return Number(row.samples_rejected_local || 0) + Number(row.samples_rejected_remote || 0) + Number(row.out_of_range_rejected || 0);
+  }
+
   function linkStatsIssueScore(row) {
-    const rejects = Number(row.samples_rejected_local || 0) + Number(row.samples_rejected_remote || 0) + Number(row.out_of_range_rejected || 0);
-    const nacks = Number(row.nacks_sent || 0) + Number(row.nacks_received || 0) + Number(row.nack_frags_received || 0);
-    if (rejects > 0 || row.rediscovery_in_interval) return 2;
-    if (nacks > 0 || Number(row.pulled_samples || 0) > 0 || Number(row.duplicates_received || 0) > 0 || Number(row.uncommitted_samples || 0) > 0) return 1;
+    const rejects = rejectionCount(row);
+    if (row.topic_stats?.some(t => t.reliable_match === true && rejectionCount(t) > 0)) return 2;
+    const nacks = nackCount(row);
+    if (nacks > 0 || Number(row.pulled_samples || 0) > 0 || Number(row.uncommitted_samples || 0) > 0) return 2;
+    if (rejects > 0 || row.fragments_dropped > 0) return 1;
     return 0;
   }
 
@@ -345,14 +356,14 @@
 
   function directionSummaryText(summary) {
     const state = summary.received > 0 ? "receiving" : "no receives this interval";
-    const issueText = summary.issues >= 2 ? ", errors/rediscovery" : summary.issues === 1 ? ", degraded counters" : "";
+    const issueText = summary.issues >= 2 ? ", reliable repair/backlog" : summary.issues === 1 ? ", drops/rejections" : "";
     const ageText = summary.ageMs == null ? "" : `, age ${Math.round(summary.ageMs)} ms`;
     return `${summary.observer} received from ${summary.peer}: ${summary.received} rx, ${summary.sent} tx${issueText}${ageText} (${state})`;
   }
 
   function directionSummaryHtml(summary) {
     const state = summary.received > 0 ? "receiving" : "no receives this interval";
-    const issueText = summary.issues >= 2 ? ", errors/rediscovery" : summary.issues === 1 ? ", degraded counters" : "";
+    const issueText = summary.issues >= 2 ? ", reliable repair/backlog" : summary.issues === 1 ? ", drops/rejections" : "";
     const ageText = summary.ageMs == null
       ? ""
       : `, <span class="message-age${summary.ageMs > LINK_MESSAGE_AGE_WARN_MS ? " warn" : ""}">age ${escHtml(Math.round(summary.ageMs))} ms</span>`;
@@ -360,18 +371,23 @@
   }
 
   function healthForPair(a, b) {
+    const key = linkPairKey(a, b);
+    if (performance.now() <= timeoutValidUntil.get(key)) return { state: "impaired", color: EDGE_HEALTH_COLOR.impaired, label: "peer timed out" };
     const directions = directionSummariesForPair(a, b);
-    if (!directions.length) return { state: "unknown", color: EDGE_HEALTH_COLOR.unknown, label: "no link stats yet" };
-    const maxIssue = Math.max(...directions.map((direction) => direction.issues));
-    const staleDirections = directions.filter((direction) => direction.ageMs != null && direction.ageMs > LINK_MESSAGE_AGE_WARN_MS).length;
-    const receivingDirections = directions.filter((direction) => direction.received > 0).length;
-    const directionCount = directions.length;
-    if (receivingDirections === 0) return { state: "impaired", color: EDGE_HEALTH_COLOR.impaired, label: "no observed receives" };
-    if (maxIssue >= 2) return { state: "impaired", color: EDGE_HEALTH_COLOR.impaired, label: `${receivingDirections}/${directionCount} directions receiving, errors/rediscovery` };
-    if (maxIssue === 1 || receivingDirections < directionCount || staleDirections > 0) {
-      return { state: "degraded", color: EDGE_HEALTH_COLOR.degraded, label: `${receivingDirections}/${directionCount} directions receiving, degraded` };
+    const wire = performance.now() < wireLossFreshUntil && wireLossByPair.get(key);
+    const fresh = directions.filter(d => d.ageMs != null && d.ageMs <= LINK_MESSAGE_AGE_WARN_MS);
+    if (wire?.reliableLost || wire?.recovered || fresh.some(d => d.issues === 2)) {
+      const label = wire?.reliableLost ? `${wire.reliableLost} reliable missing on wire (30 s)`
+        : wire?.recovered ? `${wire.recovered} reliable recovered on wire (30 s)` : "reliable rejection, repair or backlog";
+      return { state: "reliable", color: EDGE_HEALTH_COLOR.reliable, label };
     }
-    return { state: "healthy", color: EDGE_HEALTH_COLOR.healthy, label: `${receivingDirections}/${directionCount} directions receiving` };
+    if (wire?.lost || fresh.some(d => d.issues === 1)) return {
+      state: "degraded", color: EDGE_HEALTH_COLOR.degraded,
+      label: wire?.lost ? `${wire.lost} missing on wire (30 s)` : "drops/rejections this interval",
+    };
+    const receiving = fresh.filter(d => d.received > 0).length;
+    if (!receiving) return { state: "unknown", color: EDGE_HEALTH_COLOR.unknown, label: !fresh.length ? "no fresh link stats" : "no receives this interval" };
+    return { state: "healthy", color: EDGE_HEALTH_COLOR.healthy, label: `${receiving}/${directions.length} directions receiving` };
   }
 
   function topologyEvidenceForPair(a, b) {
@@ -388,8 +404,7 @@
     return source || "link";
   }
 
-  function edgeTitle(a, b, source) {
-    const health = healthForPair(a, b);
+  function edgeTitle(a, b, source, health = healthForPair(a, b)) {
     const directions = directionSummariesForPair(a, b);
     const directionText = directions.length ? `\n${directions.map(directionSummaryText).join("\n")}` : "";
     return `${a} <-> ${b}\nobserved health: ${health.label}\ntopology evidence: ${topologySourceLabel(source)}${directionText}`;
@@ -496,19 +511,47 @@
   // page.evaluate() call network.getPositions() / canvasToDOM() to find node coords.
   window.__network = network;
   infrastructureStatsToggle.addEventListener("change", () => network.redraw());
+  window.addEventListener("act-platform-restart", () => network.redraw());
 
-  function updateNodeRate(sample) {
-    if (!sample || !sample.observer || sample.domain_id !== 200) return;
-    const rates = nodeRates.get(sample.observer) || {history: new window.ACTTrafficRates.History()};
-    if (rates.sample && sample.capture_timestamp <= rates.sample.capture_timestamp) return;
-    rates.sample = sample;
-    rates.history.add(sample, {
-      tx: sample.tx_bytes * 1000 / sample.interval_ms,
-      rx: sample.rx_bytes * 1000 / sample.interval_ms,
-    });
-    nodeRates.set(sample.observer, rates);
-    network.redraw();
+  function updateNodeRates(samples) {
+    const changed = new Set();
+    for (const sample of samples) {
+      if (!sample?.observer || sample.domain_id !== 200) continue;
+      const end = sample.capture_timestamp;
+      let rates = nodeRates.get(sample.observer);
+      if (rates && rates.sample.run_id !== sample.run_id) {
+        if (end < rates.sample.capture_timestamp) continue;
+        rates = null;
+      }
+      if (!rates) {
+        rates = {sample, windows: new Map()};
+        nodeRates.set(sample.observer, rates);
+      }
+      if (end <= rates.sample.capture_timestamp - 3000) continue;
+      const old = rates.windows.get(end);
+      // Finalized windows are immutable except for explicit late-frame invalidation.
+      if (old && !(old.capture_timing_valid && sample.capture_timing_valid === false)) continue;
+      rates.windows.set(end, sample);
+      if (end >= rates.sample.capture_timestamp) rates.sample = sample;
+      changed.add(rates);
+    }
+    for (const rates of changed) {
+      rates.history = new window.ACTTrafficRates.History();
+      for (const end of [...rates.windows.keys()].sort((a, b) => a - b)) {
+        if (end <= rates.sample.capture_timestamp - 3000) {
+          rates.windows.delete(end);
+          continue;
+        }
+        const row = rates.windows.get(end);
+        rates.history.add(row, {
+          tx: Number.isFinite(row.tx_bytes) ? row.tx_bytes * 1000 / row.interval_ms : NaN,
+          rx: Number.isFinite(row.rx_bytes) ? row.rx_bytes * 1000 / row.interval_ms : NaN,
+        }, window.ACTTrafficRates.captureIssue(row));
+      }
+    }
+    if (changed.size) network.redraw();
   }
+  window.addEventListener("act-node-rate-windows", ({detail}) => updateNodeRates(detail));
 
   function formatNodeRate(bitsPerSec) {
     return `${(bitsPerSec / 1000).toFixed(0)} kb/s`;
@@ -540,8 +583,6 @@
       const boat = missionFleet.get(node.id);
       const position = network.getPositions([node.id])[node.id];
       if (!boat || !position) return;
-      const teams = { TEAM_A: ["Alpha", "#3aa1e6"], TEAM_B: ["Bravo", "#d2bd65"], TEAM_C: ["Reserve", "#a481d5"] };
-      const team = teams[boat.squad] || ["Unassigned", KNOWN_NODE_COLOR];
       ctx.save();
       ctx.strokeStyle = boat.squad ? colorForTeam(boat.squad) : KNOWN_NODE_COLOR;
       ctx.lineWidth = 2;
@@ -550,15 +591,11 @@
         ctx.strokeStyle = "#d7efff"; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.arc(position.x, position.y, 25, 0, Math.PI * 2); ctx.stroke();
       }
-      ctx.font = "10px sans-serif"; ctx.fillStyle = "#d7efff"; ctx.textAlign = "center";
-      const mission = boat.mission || {};
-      ctx.fillText(`${team[0]} · ${mission.phase || "Unknown"} · ${mission.waypoint_index || 0}/${mission.waypoints_total || 0}`,
-        position.x, position.y + 68);
       ctx.restore();
     });
     nodes.get({ filter: isPlatform }).forEach((node) => {
-      const state = reportedMissionState(node);
-      const label = `Mission state: ${state}`;
+      const state = window.ACTPlatformRestart?.isRestarting(node.id) ? "Restarting" : reportedMissionState(node);
+      const label = state.toUpperCase();
       const position = network.getPositions([node.id])[node.id];
       if (!position) return;
       ctx.save();
@@ -1036,6 +1073,12 @@
     return linkRowsForPair(String(edge.from), String(edge.to));
   }
 
+  function endpointLabel(side, observer, peer) {
+    if (side === "writer") return `Writer: ${observer} → ${peer}`;
+    if (side === "reader") return `Reader: ${observer} ← ${peer}`;
+    return "Endpoint not reported";
+  }
+
   function renderStatsSection(row) {
     const observer = nodeNameOf(row.observer_router || "?");
     const peer = nodeNameOf(row.peer_router || "?");
@@ -1048,13 +1091,14 @@
     const rttState = row.rtt_valid !== true ? "-"
       : sampleAgeMs == null ? "unavailable (freshness unknown)"
       : !fresh || !telemetryFresh ? "unavailable (stale)"
-      : Number(row.rtt_count) > 0 ? "available" : "-";
-    const intervalAvailable = rttState === "available";
-    const title = `${observer} -> ${peer}`;
-    const nacks = Number(row.nacks_received || 0) + Number(row.nacks_sent || 0) + Number(row.nack_frags_received || 0);
-    const rejects = Number(row.samples_rejected_local || 0) + Number(row.samples_rejected_remote || 0) + Number(row.out_of_range_rejected || 0);
+      : "available";
+    const intervalAvailable = rttState === "available" && Number(row.rtt_count) > 0;
+    const lastRtt = rttState === "available" ? formatRtt(row.rtt_last_us) : rttState;
+    const nacks = nackCount(row);
+    const rejects = Number(row.samples_rejected_local || 0) + Number(row.out_of_range_rejected || 0);
     return `<section class="edge-detail-section">` +
-      `<div class="edge-detail-title">${escHtml(title)} <span class="edge-detail-subtitle">${escHtml(row.network || "wan")}</span></div>` +
+      `<div class="edge-detail-title">Measured by ${escHtml(observer)} <span class="edge-detail-subtitle">${escHtml(row.network || "wan")}</span></div>` +
+      `<div class="edge-detail-side">${escHtml(endpointLabel("writer", observer, peer))}</div>` +
       `<div class="edge-detail-grid">` +
         edgeDetailRow("pushed", formatCount(row.pushed_samples)) +
         edgeDetailRow("pulled/repair", formatCount(row.pulled_samples), statsClass(row.pulled_samples)) +
@@ -1062,14 +1106,21 @@
         edgeDetailRow("NACK frags", formatCount(row.nack_frags_received), statsClass(row.nack_frags_received)) +
         edgeDetailRow("heartbeats sent", formatCount(row.heartbeats_sent)) +
         edgeDetailRow("remote rejects", formatCount(row.samples_rejected_remote), statsClass(row.samples_rejected_remote)) +
+      `</div><div class="edge-detail-side">${escHtml(endpointLabel("reader", observer, peer))}</div><div class="edge-detail-grid">` +
         edgeDetailRow("received", formatCount(row.samples_received)) +
-        edgeDetailRow("duplicates", formatCount(row.duplicates_received), statsClass(row.duplicates_received)) +
+        edgeDetailRow("fragments received", optionalCount(row.fragments_received)) +
+        edgeDetailRow("fragments dropped", optionalCount(row.fragments_dropped), statsClass(row.fragments_dropped)) +
+        edgeDetailRow("fragment NACKs sent", optionalCount(row.nack_frags_sent), statsClass(row.nack_frags_sent)) +
+        edgeDetailRow("duplicates", formatCount(row.duplicates_received)) +
         edgeDetailRow("NACKs sent", formatCount(row.nacks_sent), statsClass(row.nacks_sent)) +
         edgeDetailRow("uncommitted", formatCount(row.uncommitted_samples), statsClass(row.uncommitted_samples)) +
         edgeDetailRow("heartbeats received", formatCount(row.heartbeats_received)) +
         edgeDetailRow("local rejects", formatCount(rejects), statsClass(rejects)) +
-        edgeDetailRow("Heartbeat RTT", rttState, intervalAvailable || rttState === "-" ? "" : "warn") +
-        edgeDetailRow("Heartbeat RTT samples", formatCount(row.rtt_count)) +
+      `</div><div class="edge-detail-side">Round trip and link status</div><div class="edge-detail-grid">` +
+        edgeDetailRow("Last heartbeat RTT", rttState === "available" && lastRtt !== "-"
+          ? `${lastRtt} · ${(sampleAgeMs / 1000).toFixed(1)} s ago` : lastRtt,
+          rttState.startsWith("unavailable") ? "warn" : "") +
+        edgeDetailRow("Samples this interval", formatCount(row.rtt_count)) +
         edgeDetailRow("Heartbeat RTT mean", intervalAvailable ? formatRtt(row.rtt_mean_us) : "-") +
         edgeDetailRow("Heartbeat RTT min/max", intervalAvailable
           ? `${formatRtt(row.rtt_min_us)} / ${formatRtt(row.rtt_max_us)}` : "-") +
@@ -1094,32 +1145,73 @@
     return fields.reduce((sum, field) => sum + Number(row[field] || 0), 0);
   }
 
+  function nackCount(row) {
+    return topicStatTotal(row, ["nacks_received", "nack_frags_received", "nacks_sent", "nack_frags_sent"]);
+  }
+
+  function optionalCount(value) {
+    return value == null ? "—" : formatCount(value);
+  }
+
   function renderTopicStatsTable(linkRows) {
     const topicRows = [];
     linkRows.forEach((linkRow) => {
       (linkRow.topic_stats || []).forEach((topicRow) => {
         const direction = topicRow.direction || "";
-        const suffix = direction === "writer" ? " (w)" : direction === "reader" ? " (r)" : "";
         topicRows.push({
-          topic: `${topicRow.topic_name || "-"}${suffix}`,
-          nacks: topicStatTotal(topicRow, ["nacks_received", "nack_frags_received", "nacks_sent"]),
-          repair: topicStatTotal(topicRow, ["pulled_samples", "duplicates_received"]),
+          topic: topicRow.topic_name || "-",
+          endpoint: endpointLabel(direction, nodeNameOf(linkRow.observer_router || "?"),
+            nodeNameOf(linkRow.peer_router || "?")),
+          nacks: nackCount(topicRow),
+          fragments: direction === "reader"
+            ? [topicRow.fragments_received, topicRow.fragments_dropped, topicRow.nack_frags_sent].map(optionalCount).join(" / ")
+            : "—",
+          repair: Number(topicRow.pulled_samples || 0),
+          duplicates: Number(topicRow.duplicates_received || 0),
           heartbeats: topicStatTotal(topicRow, ["heartbeats_sent", "heartbeats_received"]),
           samples: topicStatTotal(topicRow, ["pushed_samples", "samples_received"]),
           uncommitted: Number(topicRow.uncommitted_samples || 0),
+          readerLost: direction === "reader" && topicRow.reader_samples_lost_total != null
+            ? `${nodeNameOf(linkRow.observer_router)}: ${formatCount(topicRow.reader_samples_lost_total)}` : "—",
         });
       });
     });
     if (!topicRows.length) {
       return `<div class="edge-detail-empty">Per-topic link counters have not arrived on ActRouterLinkStats yet.</div>`;
     }
+
     const body = topicRows.map((row) => {
-      const cells = [row.topic, ...[row.samples, row.nacks, row.repair, row.heartbeats, row.uncommitted].map(formatCount)];
-      return `<tr>${cells.map((value) => `<td title="${escHtml(value)}">${escHtml(value)}</td>`).join("")}</tr>`;
+      const cells = [...[row.samples, row.nacks, row.repair, row.duplicates, row.heartbeats, row.uncommitted].map(formatCount), row.fragments, row.readerLost];
+      return `<tr><td title="${escHtml(row.topic)} · ${escHtml(row.endpoint)}">${escHtml(row.topic)}<br>${escHtml(row.endpoint)}</td>` +
+        cells.map((value) => `<td title="${escHtml(value)}">${escHtml(value)}</td>`).join("") + `</tr>`;
     }).join("");
-    return `<div class="edge-detail-table-scroll" tabindex="0" role="region" aria-label="Per-topic counters; scroll horizontally for all columns">` +
-      `<table class="edge-detail-table"><thead><tr><th>Topic</th><th>Samples</th><th>NACK</th><th>Repair</th><th>HB</th>` +
-      `<th>Uncommitted</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="edge-table-controls">Columns: <button type="button" data-pan="-1" aria-label="Scroll columns left">← Left</button> <button type="button" data-pan="1" aria-label="Scroll columns right">Right →</button></div>` +
+      `<div class="edge-detail-table-scroll" tabindex="0" role="region" aria-label="Per-topic counters; scroll horizontally for all columns">` +
+      `<table class="edge-detail-table"><thead><tr><th>Topic</th><th>Samples</th><th>NACK</th><th>Repair</th><th>Duplicates</th><th>HB</th>` +
+      `<th>Uncommitted</th><th title="RTPS fragments received / dropped / fragment NACKs sent">Fragments<br>RX / drop / NACK</th><th title="Cumulative for this reader since creation, not loss from the selected peer">Reader lost (all senders)</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  }
+
+  edgeDetailEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-pan]");
+    if (!button) return;
+    const table = edgeDetailEl.querySelector(".edge-detail-table-scroll");
+    table.scrollLeft += Number(button.dataset.pan) * table.clientWidth;
+  });
+
+  function renderProtocolDetails(rows, openKeys) {
+    const details = [];
+    for (const link of rows) {
+      for (const row of link.topic_stats || []) {
+        const snapshot = row[`${row.direction}_protocol`]?.[0];
+        if (!snapshot) continue;
+        const endpoint = endpointLabel(row.direction, nodeNameOf(link.observer_router), nodeNameOf(link.peer_router));
+        const key = JSON.stringify([link.observer_router, link.peer_router, row.route_name, row.topic_name, row.direction]);
+        const fields = Object.entries(snapshot).map(([field, value]) => edgeDetailRow(field, value)).join("");
+        details.push(`<details data-protocol="${escHtml(key)}"${openKeys.has(key) ? " open" : ""}>` +
+          `<summary>${escHtml(row.topic_name)} · ${escHtml(endpoint)}</summary>${fields}</details>`);
+      }
+    }
+    return details.length ? `<section class="edge-detail-section"><div class="edge-detail-title">Full protocol statistics</div>${details.join("")}</section>` : "";
   }
 
   function loadPersistedActivity() {
@@ -1173,14 +1265,15 @@
   }
 
   function topicActivityBuckets(topicRow) {
-    const nacks = topicStatTotal(topicRow, ["nacks_received", "nack_frags_received", "nacks_sent"]);
-    const repair = topicStatTotal(topicRow, ["pulled_samples", "duplicates_received"]);
+    const nacks = nackCount(topicRow);
+    const repair = Number(topicRow.pulled_samples || 0);
     const rejected = topicStatTotal(topicRow, ["samples_rejected_remote", "out_of_range_rejected", "samples_rejected_local"]);
     const buckets = [
       { label: "sample", value: topicStatTotal(topicRow, ["pushed_samples", "samples_received"]) },
       { label: "hb", value: topicStatTotal(topicRow, ["heartbeats_sent", "heartbeats_received"]) },
       { label: "nack", value: nacks, state: "bad" },
       { label: "repair", value: repair, state: repair > 0 ? "warn" : "" },
+      { label: "duplicate", value: Number(topicRow.duplicates_received || 0) },
       { label: "reject", value: rejected, state: "bad" },
       { label: "uncommitted", value: Number(topicRow.uncommitted_samples || 0), state: "warn" },
     ];
@@ -1307,6 +1400,8 @@
       ? (edgeDetailEl.querySelector(".edge-detail-table-scroll")?.scrollLeft ?? 0) : 0;
     const tableWasFocused = selectedLinkKey === pair.key &&
       edgeDetailEl.querySelector(".edge-detail-table-scroll") === document.activeElement;
+    const focusedPan = selectedLinkKey === pair.key && edgeDetailEl.contains(document.activeElement)
+      ? document.activeElement.dataset.pan : null;
     selectedLinkKey = pair.key;
     selectedEdgeId = null;
     const a = String(pair.a);
@@ -1319,11 +1414,12 @@
     const statsHtml = rows.length
       ? rows.map(renderStatsSection).join("")
       : `<div class="edge-detail-empty">No ActRouterLinkStats sample has arrived yet for ${escHtml(a)} <-> ${escHtml(b)}.</div>`;
+    const openProtocols = new Set(Array.from(edgeDetailEl.querySelectorAll("details[data-protocol][open]"), el => el.dataset.protocol));
     edgeDetailEl.innerHTML =
       `<section class="edge-detail-section">` +
         `<div class="edge-detail-title">${escHtml(a)} <span class="edge-detail-subtitle"><-></span> ${escHtml(b)}</div>` +
         `<div class="edge-detail-grid">` +
-          edgeDetailRow("health", health.label, health.state === "healthy" ? "" : health.state === "impaired" ? "bad" : "warn") +
+          edgeDetailRow("health", health.label, ({ impaired: "bad", reliable: "repair", degraded: "warn" })[health.state]) +
           edgeDetailRow("topology evidence", evidenceText) +
         `</div>` +
         (directions.length
@@ -1335,7 +1431,7 @@
       `<section class="edge-detail-section">` +
         `<div class="edge-detail-title">Per-topic link counters</div>` +
         renderTopicStatsTable(rows) +
-      `</section>`;
+      `</section>` + renderProtocolDetails(rows, openProtocols);
     edgeDetailPanelEl.style.display = "block";
     syncLinkInspectorOptions();
     syncEdgeDetailHeight();
@@ -1344,6 +1440,7 @@
     if (tableScroll) {
       tableScroll.scrollLeft = scrollLeft;
       if (tableWasFocused) tableScroll.focus({ preventScroll: true });
+      if (focusedPan) edgeDetailEl.querySelector(`button[data-pan="${focusedPan}"]`)?.focus({ preventScroll: true });
     }
   }
 
@@ -1385,6 +1482,35 @@
     syncLinkInspectorOptions();
     if (selectedLinkKey) renderLinkDetail(knownLinkPairs.get(selectedLinkKey));
     restyleEdgesForHealth();
+  }
+
+  function ingestWireLoss(snapshot) {
+    const next = new Map();
+    if (snapshot?.scope === "wan_wire" && snapshot.window_ms === 30000) {
+      for (const row of snapshot.rows) {
+        if (row.coverage_complete !== true || !Number.isSafeInteger(row.lost) || row.lost < 0) continue;
+        const reliable = row.reliability === "reliable";
+        const recovered = reliable && Number.isSafeInteger(row.recovered_samples) ? row.recovered_samples : 0;
+        if (!row.lost && !recovered) continue;
+        const key = linkPairKey(row.source, row.recipient);
+        const totals = next.get(key) || { lost: 0, reliableLost: 0, recovered: 0 };
+        totals.lost += row.lost;
+        totals.reliableLost += reliable ? row.lost : 0;
+        totals.recovered += recovered;
+        next.set(key, totals);
+      }
+    }
+    const changed = next.size !== wireLossByPair.size ||
+      [...next].some(([key, v]) => {
+        const old = wireLossByPair.get(key);
+        return !old || v.lost !== old.lost || v.reliableLost !== old.reliableLost || v.recovered !== old.recovered;
+      });
+    wireLossByPair = next;
+    wireLossFreshUntil = performance.now() + LINK_MESSAGE_AGE_WARN_MS;
+    if (changed) {
+      restyleEdgesForHealth();
+      if (selectedLinkKey) renderLinkDetail(knownLinkPairs.get(selectedLinkKey));
+    }
   }
 
   window.addEventListener("resize", syncEdgeDetailHeight);
@@ -1566,17 +1692,21 @@
   // upsertEdge call) still needs its edges to visibly age between updates, not just jump
   // stale the instant the next sample finally arrives.
   function tickEdgeDecay() {
+    if (wireLossByPair.size && performance.now() >= wireLossFreshUntil) ingestWireLoss(null);
     const now = Date.now();
     const updates = [];
     edges.get().forEach((e) => {
       if (e.asOfMs == null || !e.baseColor) return;
       const frac = Math.max(0, Math.min(1, (now - e.asOfMs) / EDGE_DECAY_WINDOW_MS));
-      const opacity = Math.max(1 - frac * (1 - EDGE_MIN_OPACITY), minOpacityForHealth(e.healthState));
+      const health = healthForPair(e.from, e.to);
+      const opacity = Math.max(1 - frac * (1 - EDGE_MIN_OPACITY), minOpacityForHealth(health.state));
       updates.push({
         id: e.id,
         currentOpacity: opacity,
-        color: { color: e.baseColor, opacity },
-        width: widthForHealth(e.healthState),
+        healthState: health.state, healthLabel: health.label, baseColor: health.color,
+        title: edgeTitle(e.from, e.to, e.source, health),
+        color: { color: health.color, opacity },
+        width: widthForHealth(health.state),
       });
     });
     if (updates.length) edges.update(updates);
@@ -1592,6 +1722,24 @@
     const reportAge = age => Number.isFinite(age) && age >= 0 &&
       Number.isFinite(telemetryAgeMs) && telemetryAgeMs >= 0 ? age + telemetryAgeMs : null;
     const observerId = data.observer_node; // already just the node name (RouterMeshStatus)
+    timeoutValidUntil.clear();
+    const now = performance.now();
+    function recordTimeout(a, b, age) {
+      if (age == null) return;
+      const key = linkPairKey(a, b);
+      timeoutValidUntil.set(key, Math.max(timeoutValidUntil.get(key) ?? -Infinity,
+        now + LINK_MESSAGE_AGE_WARN_MS - age));
+    }
+    for (const peer of data.peers || []) {
+      if (!peer.health?.router) continue;
+      const name = nodeNameOf(peer.health.router);
+      if (peer.presence === "PRESENCE_DEAD") recordTimeout(observerId, name, reportAge(0));
+      if (peer.presence !== "PRESENCE_ALIVE") continue;
+      for (const other of peer.health.peers_seen || []) {
+        if (other.presence === "PRESENCE_DEAD" && other.router)
+          recordTimeout(name, nodeNameOf(other.router), reportAge(peer.health_age_ms));
+      }
+    }
     nodes.update({ id: observerId, label: routerLabel(observerId), color: OBSERVER_NODE_COLOR,
              size: 22, font: { color: "transparent" }, kind: "observer",
              health: data.observer_health,
@@ -1696,6 +1844,12 @@
   }
 
   async function refreshFromRest() {
+    fetch(WIRE_DELIVERY_URL).then(resp => {
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      return resp.json();
+    }).then(snapshot => {
+      if (!websocketConnected) ingestWireLoss(snapshot);
+    }).catch(err => console.warn("Wire delivery refresh failed", err));
     const [meshResponse, linkResponse] = await Promise.all([
       fetch(REST_URL),
       fetch(LINK_STATS_URL),
@@ -1728,11 +1882,14 @@
       }
       window.dispatchEvent(new CustomEvent("act-dashboard-message", { detail: msg }));
 
-      if (msg.type === "platform_status") return;
+      if (msg.type === "delivery_stats") {
+        ingestWireLoss(msg.data);
+        return;
+      }
+      if (msg.type === "platform_status" || msg.type === "platform_restarts") return;
 
       if (msg.type === "traffic_node_stats") {
-        if (msg.data.schema_version < 2) return;
-        updateNodeRate(msg.data);
+        if (msg.data.schema_version >= 2) updateNodeRates([...(msg.data.rate_backfill || []), msg.data]);
         return;
       }
 
@@ -1892,7 +2049,8 @@
     const list = ctxMenu.querySelector(".requested-topic-list");
     if (!view || !list) return;
     const mission = missionLabel(view.snapshot?.mission_state);
-    ctxMenu.querySelector(".topic-feedback").textContent = view.message || "";
+    const feedback = ctxMenu.querySelector(".topic-feedback");
+    feedback.textContent = feedback.title = view.message || "";
     const topics = view.snapshot?.topics || [];
     const disabled = pendingWrites.has(id) || mission === "Unknown";
     // Samples change more often than permissions. Keep keyboard focus while polling.
@@ -1913,7 +2071,8 @@
       });
       label.append(input, t.name);
       const evidence = document.createElement("small");
-      evidence.textContent = writerEvidence(t);
+      evidence.className = "topic-evidence";
+      evidence.textContent = evidence.title = writerEvidence(t);
       label.append(evidence);
       if (t.reason && !t.editable) {
         const reason = document.createElement("small");
@@ -1934,6 +2093,7 @@
   });
 
   function hideCtxMenu() {
+    window.ACTPlatformRestart?.close();
     ctxMenu.style.display = "none";
     ctxNodeId = null;
     syncTopicViews();
@@ -2019,6 +2179,7 @@
     if (!nodeId) { hideCtxMenu(); return; }
     const n = nodes.get(nodeId);
     if (!n || n.kind === "observer") { hideCtxMenu(); return; }
+    window.ACTPlatformRestart?.close();
     ctxNodeId = nodeId;
     ctxMenu.innerHTML = "";
     ctxMenu.appendChild(ctxItem("Assign to team…", (nodeId) => {
@@ -2033,6 +2194,7 @@
       ctxMenu.insertAdjacentHTML("beforeend", `<details class="requested-topics"><summary>Requested topics</summary>
         <small>Checked = requested by C2. WAN filter status is reported separately.</small>
         <div class="requested-topic-list"></div></details><div role="status" class="topic-feedback"></div>`);
+      window.ACTPlatformRestart?.open(ctxMenu, nodeId);
     }
     syncTopicViews(true);
     renderRequestedTopics(nodeId);

@@ -1,6 +1,5 @@
 """EMANE runtime configuration contracts without Connext or DDS entities."""
 
-import ast
 import asyncio
 import subprocess
 import tempfile
@@ -11,6 +10,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from gui.mesh_dashboard.server import emane_config
+from gui.mesh_dashboard.tests.http_fixture import http_bridge_module
 
 OUTPUT = """nem 1 transport bitrate = 1000000
 nem 1 transport device = emane0
@@ -156,14 +156,8 @@ class EmaneConfigurationTests(unittest.TestCase):
 
 class ConfigurationApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_api_uses_snapshot_without_blocking_event_loop(self):
-        from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
 
-        path = Path(__file__).resolve().parents[1] / "server/mesh_bridge.py"
-        source = ast.parse(path.read_text())
-        build_app = next(node for node in source.body
-                         if isinstance(node, ast.FunctionDef) and node.name == "build_app")
-        reader = Mock()
         entered = asyncio.Event()
         release = threading.Event()
         loop = asyncio.get_running_loop()
@@ -174,14 +168,11 @@ class ConfigurationApiTests(unittest.IsolatedAsyncioTestCase):
                 raise TimeoutError("Test did not release configuration query")
             return {"available": True, "components": {"mac": {"datarate": "1000000"}}}
 
-        reader.snapshot.side_effect = snapshot
-        namespace = {"DdsBridge": object, "Path": Path, "web": web, "asyncio": asyncio,
-                     "EmaneConfiguration": lambda: reader}
-        exec(compile(ast.Module(body=[build_app], type_ignores=[]), str(path), "exec"),
-             namespace)
         bridge = Mock()
         bridge.snapshot.return_value = []
-        app = namespace["build_app"](bridge, path.parents[1] / "static")
+        module = http_bridge_module()
+        with patch.object(module, "EmaneConfiguration", return_value=Mock(snapshot=snapshot)):
+            app = module.build_app(bridge, module.DEFAULT_STATIC_DIR)
         async with TestClient(TestServer(app)) as client:
             request = asyncio.create_task(client.get("/api/emane_configuration"))
             try:

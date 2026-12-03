@@ -552,6 +552,7 @@ def test_status_burst_observes_every_consumed_instance(rs_mesh, rs_contract):
     ("two_topic_union", "Status"), ("three_topic_union", "Periodic"),
     ("three_topic_union", "State"),
 ])
+@pytest.mark.parametrize("rs_mesh", [{"receive_policy": "static"}], indirect=True)
 def test_replaceable_packet_loss_does_not_poison_router_health(rs_mesh, rs_contract, family):
     nodes, observer = rs_mesh
     process, control = nodes["Control_20"]
@@ -1177,8 +1178,13 @@ def test_policy_model_replacement_keeps_native_source_pump_and_heartbeats_valid(
     navigation_reader = control.reader("PlatformStatus", "platform_init_status", reader_qos("lan_status"))
     navigation_writer = boat.writer("PlatformStatus", "platform_init_status", writer_qos("lan_event"))
     local_writer, local = mission_writer(boat, "Boat30", "IDLE")
-    navigation = boat.sample("platform_init_status", source="Boat30", source_node="Boat30")
+    navigation = boat.sample("platform_init_status", source="Boat30", source_node="Boat30",
+                             run_id="mission-policy", mission_phase="ORBIT",
+                             sent_at_ns=time.time_ns(), audit_sequence=900)
     heartbeat_before = applied(mesh, "Boat30", "Init")["heartbeat_seq"]
+    # C2 subscribes to mission reports only after navigation announces an active mission.
+    assert write_until_seen(lambda: navigation_writer.write(navigation), navigation_reader,
+                            lambda data: data["audit_sequence"], 900).get(900)
     # Each change replaces the complete model during a live LAN input loan.
     # Reports after the mission input in the source map must still be processed.
     phases = ("TRANSIT", "ORBIT", "CANCELLED", "RTB", "COMPLETE", "HOLDING", "IDLE", "CANCELLED") * 3

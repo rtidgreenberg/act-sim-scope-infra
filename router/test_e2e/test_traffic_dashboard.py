@@ -19,6 +19,233 @@ STATIC = Path(__file__).resolve().parents[2] / "gui/mesh_dashboard/static"
 
 @unittest.skipIf(sync_playwright is None, "Playwright is required for browser verification")
 class TrafficDashboardTests(unittest.TestCase):
+    def test_graph_platform_restart_confirmation_tracking_and_capture_time_marker(self):
+        node = "Platform_34"
+        mesh = {"observer_node": "Control_20", "observer_router": "Control_20/router",
+                "peers": [{"health": {"router": f"{node}/router", "role": "platform",
+                                      "routes": [], "peers_seen": [], "team_partition": []},
+                           "presence": "PRESENCE_ALIVE"}]}
+        start = int(time.time() * 1000)
+        record = {"platform_node": node, "requested_at_ms": start + 2500, "started_at_ms": None,
+                  "state": "restarting", "message": "Accepted", "measurement": None}
+        measurement = {"seconds": 10, "before": {"node_bytes": 0, "fleet_bytes": 123},
+                       "after": {"node_bytes": None, "fleet_bytes": None}, "complete": False}
+        revision = 0
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=["--no-sandbox"])
+            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            errors, posts = [], []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            supported, reject = False, False
+
+            def serve(route):
+                nonlocal revision
+                path = route.request.url.split(".test", 1)[1]
+                if path == "/api/platform_restarts":
+                    return route.fulfill(json={"run_id": "mesh", "revision": revision,
+                                               "experiments": [record] if posts else []})
+                if path.startswith("/api/platform_restart"):
+                    if not supported:
+                        return route.fulfill(status=404, body="Not found")
+                    if route.request.method == "POST":
+                        posts.append(route.request.post_data_json)
+                        if reject:
+                            return route.fulfill(status=409, json={"error": "Service busy"})
+                        revision += 1
+                    else:
+                        self.assertEqual(path, f"/api/platform_restart?platform_node={node}")
+                    return route.fulfill(json={"available": True, "experiment": record if posts else None,
+                                               "run_id": "mesh", "revision": revision})
+                if path.startswith("/api/"):
+                    return route.fulfill(json=[{"data": mesh}] if "mesh_status" in path else [])
+                file = STATIC / (path.split("?")[0].strip("/") or "index.html")
+                return route.fulfill(path=file)
+
+            page.route("**/*", serve)
+            page.add_init_script("""window.WebSocket = class {};
+                const text = CanvasRenderingContext2D.prototype.fillText;
+                const clear = CanvasRenderingContext2D.prototype.clearRect;
+                CanvasRenderingContext2D.prototype.clearRect = function(...args) {
+                    if (this.canvas.closest('#traffic-panel')) window.markers = [];
+                    return clear.apply(this, args);
+                };
+                CanvasRenderingContext2D.prototype.fillText = function(label, x, ...rest) {
+                    if (this.canvas.closest('#graph') && ['RESTARTING', 'UNKNOWN', 'IDLE', 'MISSION'].includes(label))
+                        window.badge = label;
+                    if (label === 'Platform_34 restart' && this.canvas.width)
+                        window.markers.push(x / this.canvas.width);
+                    return text.call(this, label, x, ...rest);
+                };""")
+            page.goto("http://restart.test/")
+            page.wait_for_function("window.__network?.body.data.nodes.get('Platform_34')")
+
+            def right_click():
+                page.evaluate("""id => {
+                    const n = window.__network;
+                    n.fit({animation: false});
+                    const p = n.canvasToDOM(n.getPositions([id])[id]);
+                    n.emit('oncontext', {pointer:{DOM:p},
+                        event:{pageX:100, pageY:100, preventDefault(){}}});
+                }""", node)
+
+            menu = page.locator("#ctx-menu")
+            action = menu.get_by_role("button", name="Restart platform…")
+            with page.expect_response("**/api/platform_restart?*"):
+                right_click()
+            self.assertFalse(action.is_visible())
+            self.assertTrue(menu.get_by_text("Assign to team…").is_visible())
+            supported = True
+            right_click()
+            action.click()
+            self.assertIn(f"Restart {node}? This resets its mission state.", menu.inner_text())
+            menu.get_by_role("button", name="Cancel").click()
+            self.assertEqual(posts, [])
+            action.click()
+            menu.get_by_role("button", name="Confirm restart").click()
+            status = menu.locator(".platform-restart [role=status]")
+            page.wait_for_function("document.querySelector('.platform-restart').textContent.includes('Accepted')")
+            self.assertEqual(posts, [{"platform_node": node}])
+            self.assertTrue(action.is_disabled())
+            self.assertEqual(page.evaluate("window.badge"), "RESTARTING")
+            self.assertNotIn("Discovery TX", status.inner_text())
+            page.keyboard.press("Escape")
+            page.locator("#toggle-infrastructure-stats").check()
+            # History arrives after the POST with a large gap. A request is not a stop.
+            page.evaluate("""t => {
+                for (const end of [1000, 10000])
+                    window.dispatchEvent(new CustomEvent('act-dashboard-message', {detail:{
+                        type:'traffic_stats', data:{scope:'network', domain_id:200,
+                        capture_window_start_ms:t+end-1000, capture_timestamp:t+end}}}));
+            }""", start)
+            self.assertEqual(page.evaluate("window.markers"), [])
+            revision += 1
+            record.update(state="recovering", started_at_ms=start+4000, message="Waiting for discovery",
+                          measurement=measurement)
+            with page.expect_response("**/api/platform_restart?*"):
+                pass  # The menu is closed; the accepted experiment is still polled.
+            right_click()
+            page.wait_for_function("document.querySelector('.platform-restart').textContent.includes('recovering')")
+            self.assertEqual(page.evaluate("window.markers"), [0.4])
+            self.assertIn("Before: 0 B / 123 B", status.inner_text())
+            self.assertEqual(page.evaluate("window.badge"), "RESTARTING")
+            record.update(state="recovered", message="Online")
+            revision += 1
+            page.wait_for_function("document.querySelector('.platform-restart').textContent.includes('Online')")
+            self.assertNotEqual(page.evaluate("window.badge"), "RESTARTING")
+            self.assertIn("After: pending / unavailable", status.inner_text())
+            record["measurement"].update(after={"node_bytes": 42, "fleet_bytes": 456}, complete=True)
+            page.wait_for_function("document.querySelector('.platform-restart').textContent.includes('456 B')")
+            self.assertIn("After: 42 B / 456 B", status.inner_text())
+            reject = True
+            action.click()
+            menu.get_by_role("button", name="Confirm restart").click()
+            menu.get_by_text("Service busy", exact=False).last.wait_for()
+            self.assertIn("Restart not confirmed: Service busy", status.inner_text())
+            self.assertEqual(page.evaluate("window.markers"), [0.4])
+            revision += 1
+            record.update(state="failed", message="Owner refused before stop", requested_at_ms=start+5000,
+                          started_at_ms=None, measurement=None)
+            status.get_by_text("Owner refused before stop", exact=False).wait_for()
+            self.assertEqual(page.evaluate("window.markers"), [0.4])
+            revision += 1
+            record.update(state="failed", message="Recovery timed out", requested_at_ms=start+6000,
+                          started_at_ms=start+7000, measurement=measurement)
+            measurement.update(after={"node_bytes": None, "fleet_bytes": 456}, complete=True)
+            page.wait_for_function("document.querySelector('.platform-restart').textContent.includes('timed out')")
+            self.assertIn("After: unavailable / 456 B", status.inner_text())
+            self.assertEqual(page.evaluate("window.markers"), [0.4, 0.7])
+            self.assertTrue(action.is_enabled())
+            page.evaluate("""() => window.dispatchEvent(new CustomEvent('act-dashboard-message',
+                {detail:{type:'platform_restarts', data:{run_id:'next', revision:0, experiments:[]}}}))""")
+            self.assertEqual(page.evaluate("window.markers"), [])
+            self.assertEqual(errors, [])
+            browser.close()
+
+    def test_uninvolved_browser_recovers_restart_badges_after_missed_push_and_reload(self):
+        node = "Platform_34"
+        mesh = {"observer_node": "Control_20", "observer_router": "Control_20/router",
+                "peers": [{"health": {"router": f"{node}/router", "role": "platform",
+                                      "routes": [], "peers_seen": [], "team_partition": []},
+                           "presence": "PRESENCE_ALIVE"}]}
+        record = {"platform_node": node, "state": "restarting", "requested_at_ms": 1000,
+                  "started_at_ms": None, "measurement": None}
+
+        def snapshot(revision, *records, run="run"):
+            return {"revision": revision, "run_id": run, "experiments": list(records)}
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(args=["--no-sandbox"])
+            page = browser.new_page()
+            errors = []
+            page.on("pageerror", lambda error: errors.append(str(error)))
+
+            def serve(route):
+                path = route.request.url.split(".test", 1)[1].split("?")[0]
+                if path.startswith("/api/"):
+                    return route.fulfill(json=[{"data": mesh}] if path == "/api/mesh_status" else [])
+                return route.fulfill(path=STATIC / (path.strip("/") or "index.html"))
+
+            page.route("**/*", serve)
+            page.add_init_script("""window.WebSocket = class { constructor() { window.socket = this; } };
+                const fetchApi = window.fetch;
+                window.pendingSnapshots = [];
+                window.fetch = (url, opts) => url === '/api/platform_restarts'
+                    ? new Promise(resolve => pendingSnapshots.push(data => resolve(Response.json(data))))
+                    : url.startsWith('/api/platform_restart?')
+                    ? new Promise(resolve => window.replyDetail = data => resolve(Response.json(data)))
+                    : fetchApi(url, opts);
+                const text = CanvasRenderingContext2D.prototype.fillText;
+                CanvasRenderingContext2D.prototype.fillText = function(label, ...args) {
+                    if (this.canvas.closest('#graph') && ['UNKNOWN','IDLE','MISSION','RESTARTING'].includes(label))
+                        window.badge = label;
+                    return text.call(this, label, ...args);
+                };""")
+            page.goto("http://observer.test/")
+
+            def ready():
+                page.wait_for_function("window.socket?.onmessage && window.__network.body.data.nodes.get('Platform_34')")
+
+            def reply(data):
+                page.wait_for_function("pendingSnapshots.length > 0")
+                page.evaluate("d => pendingSnapshots.shift()(d)", data)
+
+            def push(data):
+                page.evaluate("""d => socket.onmessage({data:JSON.stringify({type:'platform_restarts', data:d})})""",
+                              data)
+
+            def check(active):
+                page.wait_for_function("""active => window.ACTPlatformRestart.isRestarting('Platform_34') === active
+                    && (window.badge === 'RESTARTING') === active""", arg=active)
+
+            ready()
+            push(snapshot(2, record))  # Another browser initiated the restart.
+            check(True)
+            reply(snapshot(1))  # Initial GET predates that WebSocket update.
+            check(True)
+            reply(snapshot(3, dict(record, state="failed")))  # No push: next periodic GET ends the badge.
+            check(False)
+            push(snapshot(2, record))
+            check(False)
+            page.reload()
+            ready()
+            reply(snapshot(4, dict(record, state="recovering", started_at_ms=1100)))
+            check(True)
+            # Authoritative replacement, not a merge: omitted nodes are no longer active.
+            push(snapshot(5))
+            check(False)
+            push(snapshot(1, record, run="next"))
+            check(True)
+            reply(snapshot(99, run="run"))
+            push(snapshot(100, run="run"))
+            check(True)
+            page.evaluate("ACTPlatformRestart.open(document.querySelector('#ctx-menu'), 'Platform_34')")
+            push(snapshot(2, dict(record, state="failed", message="Not stopped"), run="next"))
+            page.evaluate("r => replyDetail({run_id:'next', revision:1, available:true, experiment:r})", record)
+            check(False)
+            self.assertIn("Not stopped", page.locator(".platform-restart").text_content())
+            self.assertEqual(errors, [])
+            browser.close()
+
     def test_platform_requested_topics_acknowledgement_samples_and_stale_reads(self):
         document = (STATIC / "index.html").read_text()
         html = re.sub(r"<script\b[^>]*>[\s\S]*?</script>", "", document)
@@ -87,7 +314,15 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertTrue(not checks.nth(1).is_checked() and checks.nth(1).is_disabled())
             self.assertIn("not for C2", page.locator("#ctx-menu").inner_text())
             page.evaluate("pollTopics()")  # GET 1 still in flight when the edit is sent.
+            def menu_spacing():
+                return page.locator("#ctx-menu").evaluate("""el => [
+                    el.clientWidth, el.scrollHeight,
+                    ...Array.from(el.querySelectorAll('label'), row => row.offsetHeight),
+                    el.querySelector('.topic-feedback').offsetHeight,
+                ]""")
+            spacing = menu_spacing()
             checks.nth(2).click()
+            self.assertEqual(menu_spacing(), spacing)
             self.assertFalse(checks.nth(2).is_checked())
             self.assertTrue(checks.nth(2).is_disabled())
             self.assertEqual(page.evaluate("requests[2].body"),
@@ -100,6 +335,9 @@ class TrafficDashboardTests(unittest.TestCase):
             reply(1, dict(snapshot, mission_state="Mission", topics=[]))
             self.assertTrue(checks.nth(2).is_checked())
             self.assertIn("WAN filter unknown: Awaiting platform writer", page.locator("#ctx-menu").inner_text())
+            self.assertEqual(menu_spacing(), spacing)
+            self.assertEqual(page.locator("#ctx-menu .topic-evidence").last.get_attribute("title"),
+                             "WAN filter unknown: Awaiting platform writer")
             self.assertFalse(checks.nth(2).is_disabled())
             self.assertFalse(page.locator("#detail").is_visible())
             page.keyboard.press("Escape")
@@ -169,7 +407,7 @@ class TrafficDashboardTests(unittest.TestCase):
         row = {"observer_router": "Control_20/router", "peer_router": "Platform_30/router",
                "network": "wan", "capture_timestamp": now * 1_000_000,
                "telemetry_sample_id": "sample-0", "telemetry_age_ms": 0,
-               "rtt_valid": True, "rtt_count": 1, "rtt_min_us": 45_000,
+               "rtt_valid": True, "rtt_count": 1, "rtt_min_us": 45_000, "rtt_last_us": 45_000,
                "rtt_mean_us": 45_000, "rtt_max_us": 45_000,
                "rtt_last_sample_age_ms": 250, "rtt_last_ack_age_us": 680_000,
                "samples_received": 1, "pushed_samples": 1,
@@ -204,10 +442,11 @@ class TrafficDashboardTests(unittest.TestCase):
             page.add_script_tag(path=str(STATIC / "vendor/vis-network.min.js"))
             page.add_script_tag(path=str(STATIC / "traffic_rates.js"))
             page.add_script_tag(url=f"http://telemetry.test/{graph_src}")
-            self.assertIn("?v=20261202-writer-verified-v1", graph_src)
+            self.assertIn("?v=20261203-last-rtt", graph_src)
             self.assertTrue(page.locator(f'script[src="http://telemetry.test/{graph_src}"]').count())
             page.wait_for_function("window.__network.body.data.edges.length > 0 && window.meshSocket")
             page.evaluate("""() => {
+                window.meshSocket.onopen();
                 const edge = window.__network.body.data.edges.get()[0];
                 window.__network.emit('selectEdge', {edges: [edge.id]});
             }""")
@@ -226,7 +465,86 @@ class TrafficDashboardTests(unittest.TestCase):
                     data: JSON.stringify({type: 'link_stats', data: {rows: [row]}})
                 })""", row)
 
-            self.assertEqual(value("Heartbeat RTT"), "available")
+            self.assertIn("Writer: Control_20 → Platform_30", inspector.locator("tbody").inner_text())
+            def delivery(peer, lost, complete=True, reliability="best_effort", recovered=0):
+                payload = {"scope": "wan_wire", "window_ms": 30000, "rows": [{
+                    "source": peer, "recipient": "Control_20", "lost": lost,
+                    "coverage_complete": complete, "reliability": reliability,
+                    "recovered_samples": recovered}]}
+                page.evaluate("""data => window.meshSocket.onmessage({
+                    data: JSON.stringify({type: 'delivery_stats', data})
+                })""", payload)
+
+            for peer, lost, complete, state in [
+                ("Platform_31", 2, True, "healthy"), ("Platform_30", 2, False, "healthy"),
+                ("Platform_30", 2, True, "degraded"), ("Platform_30", 0, True, "healthy"),
+            ]:
+                delivery(peer, lost, complete)
+                self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), state)
+                if state == "degraded":
+                    self.assertIn("2 missing on wire", value("health"))
+                    for missing, recovered in [(1, 0), (0, 1)]:
+                        delivery(peer, missing, reliability="reliable", recovered=recovered)
+                        self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].baseColor"), "#ff9138")
+                    for presence, expected in [("PRESENCE_DEAD", "impaired"), ("PRESENCE_ALIVE", "reliable")]:
+                        mesh["peers"][0]["presence"] = presence
+                        page.evaluate("""data => window.meshSocket.onmessage({
+                            data: JSON.stringify({type: 'mesh_status', data})
+                        })""", mesh)
+                        self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), expected)
+            send(samples_received=0)
+            self.assertEqual(value("health"), "no receives this interval")
+            send(samples_received=1)
+            send(duplicates_received=2, topic_stats=[{
+                "topic_name": "P1_Periodic", "direction": "reader",
+                "samples_received": 1, "duplicates_received": 2,
+                "reader_samples_lost_total": 17,
+                "reader_protocol": [{"received_sample_count": 91}],
+            }])
+            inspector.locator("details[data-protocol] summary").click()
+            self.assertEqual(value("received_sample_count"), "91")
+            send()
+            self.assertTrue(inspector.locator("details[data-protocol][open]").is_visible())
+            self.assertIn("Reader lost (all senders)", inspector.locator("thead").inner_text())
+            self.assertIn(": 17", inspector.locator("tbody").inner_text())
+            right = inspector.get_by_role("button", name="Scroll columns right")
+            for _ in range(4):
+                right.click()
+            scroll = inspector.locator(".edge-detail-table-scroll")
+            self.assertTrue(scroll.evaluate("el => el.scrollLeft > 0 && el.scrollLeft + el.clientWidth >= el.scrollWidth - 1"))
+            send()
+            self.assertTrue(right.evaluate("el => el === document.activeElement"))
+            inspector.get_by_role("button", name="Scroll columns left").click()
+            self.assertTrue(scroll.evaluate("el => el.scrollLeft + el.clientWidth < el.scrollWidth"))
+            self.assertIn("Reader: Control_20 ← Platform_30", inspector.locator("tbody").inner_text())
+            self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), "healthy")
+            self.assertEqual(value("duplicates"), "2")
+            self.assertNotIn("warn", inspector.locator(".edge-detail-row").filter(
+                has=page.locator(".k", has_text=re.compile("^duplicates$"))
+            ).locator(".v").get_attribute("class") or "")
+            self.assertIn("Duplicates", inspector.locator("thead").inner_text())
+            self.assertEqual(value("fragments received"), "—")
+            for dropped, requests in [(0, 0), (1, 0), (0, 2)]:
+                counters = dict(fragments_received=24, fragments_dropped=dropped, nack_frags_sent=requests)
+                send(**counters, topic_stats=[dict(row["topic_stats"][0], **counters)])
+                self.assertEqual(value("fragment NACKs sent"), str(requests))
+                self.assertIn(f"24 / {dropped} / {requests}", inspector.locator("tbody").inner_text())
+                self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"),
+                                 "reliable" if requests else "degraded" if dropped else "healthy")
+            send(nack_frags_sent=0)
+            for reliable, expected in [(False, "degraded"), (True, "reliable")]:
+                send(samples_rejected_local=1, topic_stats=[dict(row["topic_stats"][0],
+                     reliable_match=reliable, samples_rejected_local=1)])
+                self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), expected)
+            send(samples_rejected_local=0, topic_stats=[])
+            send(nacks_sent=1)
+            self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), "reliable")
+            send(nacks_sent=0, duplicates_received=0, topic_stats=[
+                {"topic_name": f"Status_{index}", "direction": "writer", "pushed_samples": 1}
+                for index in range(24)
+            ])
+
+            self.assertEqual(value("Last heartbeat RTT"), "45.0 ms · 0.3 s ago")
             self.assertEqual(value("Heartbeat RTT mean"), "45.0 ms")
             self.assertEqual(value("Heartbeat RTT min/max"), "45.0 ms / 45.0 ms")
             self.assertEqual(value("RTT last sample age"), "250 ms")
@@ -277,34 +595,34 @@ class TrafficDashboardTests(unittest.TestCase):
                 ).get_attribute("title"), "Heartbeat RTT min/max")
             inspector.evaluate("el => el.scrollTop = 0")
 
-            send(rtt_count=0)
-            self.assertEqual(value("Heartbeat RTT"), "-")
+            send(rtt_count=0, rtt_mean_us=0, rtt_last_sample_age_ms=1300)
+            self.assertEqual(value("Last heartbeat RTT"), "45.0 ms · 1.3 s ago")
             self.assertEqual(value("Heartbeat RTT mean"), "-")
             self.assertEqual(value("Heartbeat RTT min/max"), "-")
-            self.assertEqual(value("Heartbeat RTT samples"), "0")
+            self.assertEqual(value("Samples this interval"), "0")
             send(rtt_last_sample_age_ms=6000)
-            self.assertEqual(value("Heartbeat RTT"), "-")
+            self.assertEqual(value("Last heartbeat RTT"), "45.0 ms · 6.0 s ago")
             self.assertEqual(value("RTT last sample age"), "6000 ms")
             self.assertEqual(value("Last heartbeat ack age"), "680.0 ms")
             send(rtt_count=1, rtt_min_us=0, rtt_mean_us=0, rtt_max_us=0,
-                 rtt_last_ack_age_us=0)
+                 rtt_last_ack_age_us=0, rtt_last_us=0)
             self.assertEqual(value("Heartbeat RTT mean"), "0 us")
             self.assertEqual(value("Last heartbeat ack age"), "0 us")
             send(rtt_valid=False)
-            self.assertEqual(value("Heartbeat RTT"), "-")
+            self.assertEqual(value("Last heartbeat RTT"), "-")
             self.assertEqual(value("RTT last sample age"), "-")
             self.assertEqual(value("Last heartbeat ack age"), "-")
             send(rtt_valid=True, rtt_last_sample_age_ms=None)
-            self.assertEqual(value("Heartbeat RTT"), "unavailable (freshness unknown)")
+            self.assertEqual(value("Last heartbeat RTT"), "unavailable (freshness unknown)")
             send(rtt_last_sample_age_ms=32000)
-            self.assertEqual(value("Heartbeat RTT"), "available")
+            self.assertEqual(value("Last heartbeat RTT"), "0 us · 32.0 s ago")
             send(rtt_last_sample_age_ms=32001)
-            self.assertEqual(value("Heartbeat RTT"), "unavailable (stale)")
+            self.assertEqual(value("Last heartbeat RTT"), "unavailable (stale)")
             send(rtt_last_sample_age_ms=250, rtt_last_ack_age_us=680_000)
             for wall_jump in (86_400_000, -172_800_000):
                 page.evaluate("jump => window.clockNow += jump", wall_jump)
                 send()
-                self.assertEqual(value("Heartbeat RTT"), "available")
+                self.assertEqual(value("Last heartbeat RTT"), "0 us · 0.3 s ago")
                 self.assertEqual(value("RTT last sample age"), "250 ms")
             page.evaluate("window.monotonicNow += 6000")
             page.evaluate("""row => window.meshSocket.onmessage({
@@ -315,20 +633,33 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertEqual(value("Heartbeat RTT min/max"), "-")
             self.assertEqual(value("Last heartbeat ack age"), "680.0 ms")
             send(telemetry_age_ms=6000)
-            self.assertEqual(value("Heartbeat RTT"), "unavailable (stale)")
+            self.assertEqual(value("Last heartbeat RTT"), "unavailable (stale)")
             send(telemetry_age_ms=0)
-            self.assertEqual(value("Heartbeat RTT"), "available")
+            self.assertEqual(value("Last heartbeat RTT"), "0 us · 0.3 s ago")
             send(telemetry_age_ms=5000)
-            self.assertEqual(value("Heartbeat RTT"), "available")
+            self.assertEqual(value("Last heartbeat RTT"), "0 us · 5.3 s ago")
             send(telemetry_age_ms=5001)
-            self.assertEqual(value("Heartbeat RTT"), "unavailable (stale)")
+            self.assertEqual(value("Last heartbeat RTT"), "unavailable (stale)")
             send(telemetry_age_ms=None)
-            self.assertEqual(value("Heartbeat RTT"), "unavailable (freshness unknown)")
+            self.assertEqual(value("Last heartbeat RTT"), "unavailable (freshness unknown)")
             send(telemetry_age_ms=0)
             page.evaluate("window.monotonicNow += 6000")
             page.wait_for_function("document.querySelector('#edge-detail').textContent.includes('unavailable (stale)')")
             self.assertEqual(value("RTT last sample age"), "6250 ms")
             self.assertEqual(errors, [])
+            edge = page.evaluate("window.__network.body.data.edges.get()[0]")
+            self.assertEqual(edge["healthState"], "unknown")
+            self.assertIn(value("health"), edge["title"])
+            reporter = mesh["peers"][0]
+            reporter["health"]["peers_seen"] = [{"router": "Platform_31/router", "presence": "PRESENCE_DEAD",
+                                                "last_seen_delta_ms": 305000}]
+            for age, expected in [(1000, "impaired"), (6000, "unknown")]:
+                reporter["health_age_ms"] = age
+                page.evaluate("""data => window.meshSocket.onmessage({
+                    data: JSON.stringify({type: 'mesh_status', data})
+                })""", mesh)
+                relayed = page.evaluate("window.__network.body.data.edges.get('Platform_30->Platform_31')")
+                self.assertEqual(relayed["healthState"], expected)
             browser.close()
 
     def test_default_view_toggle_history_scale_and_layout(self):
@@ -337,13 +668,15 @@ class TrafficDashboardTests(unittest.TestCase):
         chart_src = re.search(r'<script src="(traffic_chart\.js[^"]+)"', document).group(1)
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(args=["--no-sandbox"])
-            page = browser.new_page(viewport={"width": 1280, "height": 900})
+            page = browser.new_page(viewport={"width": 1280, "height": 900}, device_scale_factor=1.25)
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
 
+            traffic_response = []
+
             def serve(route):
                 if "/api/" in route.request.url:
-                    route.fulfill(content_type="application/json", body="[]"
+                    route.fulfill(content_type="application/json", body=json.dumps(traffic_response)
                                   if "traffic_stats" in route.request.url else "null")
                 elif "/traffic_chart.js" in route.request.url:
                     route.fulfill(content_type="text/javascript", path=str(STATIC / "traffic_chart.js"))
@@ -353,9 +686,6 @@ class TrafficDashboardTests(unittest.TestCase):
             page.route("**/*", serve)
             page.goto("http://telemetry.test/")
             page.evaluate("""() => {
-                window.WebSocket = class {
-                    constructor() { window.trafficSocket = this; }
-                };
                 window.drawn = [];
                 const original = CanvasRenderingContext2D.prototype.fillText;
                 CanvasRenderingContext2D.prototype.fillText = function(text, ...args) {
@@ -380,7 +710,7 @@ class TrafficDashboardTests(unittest.TestCase):
                     };
                 }
                 context.stroke = function(...args) {
-                    if (this.strokeStyle === '#e0ce64' && this.lineWidth === 1.5) {
+                    if (this.strokeStyle === '#e0ce64' && this.lineWidth === 1.5 * devicePixelRatio) {
                         window.applicationPaths.push(this.trafficPath);
                     }
                     return stroke.apply(this, args);
@@ -390,7 +720,7 @@ class TrafficDashboardTests(unittest.TestCase):
             page.add_script_tag(url=f"http://telemetry.test/{chart_src}")
             self.assertEqual(page.locator('nav[aria-label="Operator workspace"] button').all_text_contents(),
                              ["Graph", "Mission", "Delivery", "EMANE", "Config"])
-            self.assertIn("?v=", chart_src)
+            self.assertIn("?v=20261203-tx-validity", chart_src)
             self.assertTrue(page.locator(f'script[src="http://telemetry.test/{chart_src}"]').count())
             toggle = page.locator("#toggle-infrastructure-stats")
             self.assertFalse(toggle.is_checked())
@@ -408,7 +738,7 @@ class TrafficDashboardTests(unittest.TestCase):
             assert_panel_hidden()
             sample = {
                 "scope": "network", "domain_id": 200, "schema_version": 4,
-                "capture_timestamp": int(time.time() * 1000) - 3000,
+                "run_id": "initial-chart-run", "capture_timestamp": int(time.time() * 1000) - 3000,
                 "reported_at_ms": int(time.time() * 1000),
                 "timestamp_basis": "capture", "capture_timing_valid": True, "windows_aligned": True,
                 "capture_restarts": 0,
@@ -429,7 +759,7 @@ class TrafficDashboardTests(unittest.TestCase):
                     payload["capture_window_start_ms"] = payload["capture_timestamp"] - payload["interval_ms"]
                     payload["reported_at_ms"] = max(payload["reported_at_ms"], payload["capture_timestamp"] + 2000)
                     payload["fresh_until_ms"] = payload["reported_at_ms"] + 6000
-                page.evaluate("(data) => window.trafficSocket.onmessage({data: JSON.stringify(data)})",
+                page.evaluate("(detail) => window.dispatchEvent(new CustomEvent('act-dashboard-message', {detail}))",
                               {"type": kind, "data": payload})
 
             def assert_stacked_stats(count):
@@ -458,14 +788,18 @@ class TrafficDashboardTests(unittest.TestCase):
             assert_stacked_stats(0)
             self.assertEqual(page.locator("#rf-summary").count(), 0)
             self.assertEqual(page.locator('[data-series="mac"]').count(), 0)
-            self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
+            self.assertIn("shared scale 825.0 kb/s", page.evaluate("window.drawn"))
             page.evaluate("window.drawn = []")
             toggle.check()
             self.assertTrue(panel.is_visible())
             self.assertTrue(page.locator('[data-series="tx"]').is_visible())
             self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
-            self.assertIn("router health", panel.inner_text())
-            self.assertIn("shared packet headers", panel.inner_text())
+            self.assertFalse(panel.locator(".tp-frame-accounting").is_visible())
+            send(dict(sample, capture_complete=False, tx_capture_complete=True))
+            self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
+            self.assertIn("Receive fragments incomplete", panel.locator(".tp-frame-accounting").inner_text())
+            send(sample)
+            self.assertIn("Capture drops: unknown", page.locator('[data-series="tx"]').get_attribute("title"))
             assert_stacked_stats(4)
             page.set_viewport_size({"width": 1280, "height": 600})
             page.wait_for_timeout(100)
@@ -481,13 +815,13 @@ class TrafficDashboardTests(unittest.TestCase):
                                      page.locator("#traffic-panel").bounding_box()["y"]), 1)
             page.set_viewport_size({"width": 1280, "height": 900})
             page.wait_for_timeout(100)
-            self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
+            self.assertIn("shared scale 825.0 kb/s", page.evaluate("window.drawn"))
             self.assertTrue(any("Total DDS/RTPS TX peak" in text for text in page.evaluate("window.drawn")))
             self.assertFalse(any("heartbeat TX" in text for text in page.evaluate("window.drawn")))
             page.evaluate("window.drawn = []")
             toggle.uncheck()
             assert_panel_hidden()
-            self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
+            self.assertIn("shared scale 825.0 kb/s", page.evaluate("window.drawn"))
             self.assertFalse(any("heartbeat TX peak" in text for text in page.evaluate("window.drawn")))
             self.assertTrue(page.locator("#toggle-direct-links").is_checked())
             self.assertTrue(page.locator("#toggle-relayed-links").is_checked())
@@ -499,7 +833,7 @@ class TrafficDashboardTests(unittest.TestCase):
             data_label = page.locator('[data-series="tx"] .tp-subplot-average')
             self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
             assert_panel_hidden()
-            self.assertIn("shared scale 1600.0 kb/s", page.evaluate("window.drawn"))
+            self.assertIn("shared scale 900.0 kb/s", page.evaluate("window.drawn"))
             send(dict(sample, aggregated_at_ms=sample["aggregated_at_ms"] - 1,
                       tx_bytes_per_second=1))
             self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
@@ -579,6 +913,81 @@ class TrafficDashboardTests(unittest.TestCase):
             sample["aggregated_at_ms"] += 1
             send(sample)
             self.assertIn("Updated traffic monitor required", panel.inner_text())
+            sample.update(schema_version=4, tx_bytes_per_second=20000)
+            end = sample["capture_timestamp"]
+            def window_at(offset):
+                timestamp = end + offset * 1000
+                return dict(sample, capture_timestamp=timestamp, capture_window_start_ms=timestamp-1000,
+                            aggregated_at_ms=timestamp+1, reported_at_ms=timestamp+2000,
+                            fresh_until_ms=timestamp+8000)
+
+            traffic_response = {"windows": [window_at(i) for i in (1, 2, 3)]}
+            page.wait_for_function("""() => document.querySelector('[data-series="tx"]')
+                .textContent.includes('3s avg 160.0 kb/s')""")
+            send(window_at(5))  # Push skipped a window; REST still has both.
+            traffic_response = {"windows": [dict(window_at(i), tx_bytes_per_second=50000)
+                                            for i in (4, 5)]}
+            page.wait_for_function("""() => document.querySelector('[data-series="tx"]')
+                .textContent.includes('3s avg 320.0 kb/s')""")
+            paths = page.evaluate("window.applicationPaths")
+            page.evaluate("now => { window.realNow = Date.now; Date.now = () => now; }", end+40000)
+            send(dict(window_at(4), tx_bytes_per_second=50000))
+            self.assertEqual(page.evaluate("window.applicationPaths"), paths)
+            self.assertIn("DDS capture stale", panel.inner_text())
+            self.assertEqual(data_label.inner_text(), "unavailable")
+            page.evaluate("Date.now = window.realNow")
+            send(dict(window_at(4), aggregated_at_ms=end+9000, capture_timing_valid=False))
+            self.assertEqual(data_label.inner_text(), "unavailable")
+            traffic_response = {"windows": [window_at(7)]}  # Capture 6 really is missing.
+            send(window_at(7))
+            self.assertEqual(data_label.inner_text(), "unavailable")
+            for offset, rate, ceiling in [(8, 1674.2, 1750), (9, 2001, 2250)]:
+                page.evaluate("window.drawn = []")
+                send(dict(window_at(offset), tx_bytes_per_second=round(rate * 125)))
+                self.assertIn(f"shared scale {ceiling}.0 kb/s", page.evaluate("window.drawn"))
+            toggle.check()
+            start = end // 300000 * 300000
+            start += 300000
+            for seconds in (1, 300):
+                send(dict(sample, run_id="ruler", capture_timestamp=start + seconds * 1000))
+            canvas = panel.locator("canvas")
+            # At fractional zoom, stable CSS dimensions must not reset either
+            # bitmap dimension on every repaint. A burst needs only its last cursor.
+            canvas.evaluate("""c => {
+                c.style.width = '701.4px'; c.style.height = '131.75px';
+                c.dispatchEvent(new PointerEvent('pointermove', {clientX: 100}));
+            }""")
+            canvas.evaluate("() => new Promise(requestAnimationFrame)")
+            metrics = canvas.evaluate("""c => {
+                const rect = c.getBoundingClientRect();
+                let resets = 0;
+                const observer = new MutationObserver(changes => resets += changes.length);
+                observer.observe(c, {attributes:true, attributeFilter:['width','height']});
+                const raf = window.requestAnimationFrame.bind(window);
+                let frames = 0;
+                window.requestAnimationFrame = fn => { frames++; return raf(fn); };
+                for (let x = 50; x <= 100; x++)
+                    c.dispatchEvent(new PointerEvent('pointermove', {clientX:x}));
+                window.requestAnimationFrame = raf;
+                return new Promise(resolve => raf(() => {
+                    resolve([frames, c.width, Math.round(rect.width * devicePixelRatio),
+                        c.height, Math.round(rect.height * devicePixelRatio), resets + observer.takeRecords().length]);
+                    observer.disconnect();
+                }));
+            }""")
+            frames, width, expected_width, height, expected_height, resets = metrics
+            self.assertEqual((frames, width, height, resets), (1, expected_width, expected_height, 0))
+            rect = canvas.bounding_box()
+            at = lambda sec: {"x": rect["width"] * sec / 300, "y": 45}
+            page.evaluate("window.drawn = []")
+            canvas.click(position=at(10))
+            canvas.hover(position=at(33))
+            expected_time = time.strftime("%H:%M:%S", time.gmtime(start / 1000 + 30))
+            self.assertIn(expected_time, page.evaluate("window.drawn"))
+            page.wait_for_function("window.drawn.some(text => text.includes('Δt: 23 s'))")
+            page.evaluate("window.drawn = []")
+            canvas.press("Escape")
+            self.assertFalse(any("Δt:" in text for text in page.evaluate("window.drawn")))
             self.assertEqual(errors, [])
             browser.close()
 
@@ -715,6 +1124,28 @@ class TrafficDashboardTests(unittest.TestCase):
                           sample)
             page.wait_for_function("window.nodeDrawn.includes('DDS capture incomplete')")
             self.assertNotIn("8/4 kbps (3s)", page.evaluate("window.nodeDrawn"))
+            windows = [dict(sample, run_id="new", capture_timestamp=now+i*1000,
+                            capture_window_start_ms=now+(i-1)*1000,
+                            reported_at_ms=now+i*1000, tx_bytes=2000, capture_gap=False)
+                       for i in (0, 1, 2)]
+            page.evaluate("""windows => {
+                window.nodeDrawn = [];
+                window.dispatchEvent(new CustomEvent('act-node-rate-windows', {detail: windows}));
+                window.meshSocket.onmessage({data: JSON.stringify({type: 'traffic_node_stats',
+                    data: {...windows[2], capture_gap: true}})});
+                window.__network.redraw();
+            }""", windows)
+            self.assertIn("16/4 kbps (3s)", page.evaluate("window.nodeDrawn"))
+            self.assertNotIn("DDS capture incomplete", page.evaluate("window.nodeDrawn"))
+            page.evaluate("""windows => {
+                window.nodeDrawn = [];
+                const next = {...windows[2], capture_window_start_ms: windows[2].capture_timestamp,
+                    capture_timestamp: windows[2].capture_timestamp + 1000,
+                    reported_at_ms: windows[2].reported_at_ms + 1000, tx_bytes: 5000};
+                window.meshSocket.onmessage({data: JSON.stringify({type: 'traffic_node_stats', data: next})});
+                window.dispatchEvent(new CustomEvent('act-node-rate-windows', {detail: windows}));
+            }""", windows)
+            self.assertIn("24/4 kbps (3s)", page.evaluate("window.nodeDrawn"))
             page.locator("#toggle-infrastructure-stats").uncheck()
             page.evaluate("window.nodeDrawn = []; window.__network.redraw()")
             page.wait_for_timeout(100)

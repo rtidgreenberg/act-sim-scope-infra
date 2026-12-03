@@ -1,6 +1,7 @@
 """Pure accounting regressions; no DDS entities or live network required."""
 
 import json
+import io
 import ipaddress
 import shutil
 import struct
@@ -11,16 +12,16 @@ import time
 import unittest
 import zlib
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "debug/scripts"))
 sys.path.insert(0, str(ROOT / "gui/mesh_dashboard/server"))
 
 from traffic_accounting import FIELDS, TX_CLASSES, FrameAccounting, classify_packet
-from domain_traffic_monitor import (TrafficAccumulator, EmaneSampler, build_port_filter,
+from domain_traffic_monitor import (TrafficAccumulator, EmaneSampler, PendingTraffic, build_port_filter,
                                    _start_tshark_live, CaptureBatches, interface_ip_addresses)
-from traffic_metrics import aggregate, coherent_samples, counter_fields, validate_sample
+from traffic_metrics import aggregate, chart_record, counter_fields, validate_sample
 
 
 PREFIX = "0102030405060708090a0b0c"
@@ -46,6 +47,34 @@ class AccountingTests(unittest.TestCase):
         self.accumulator = TrafficAccumulator()
         self.parser = FrameAccounting([200], {"10.0.0.1"}, self.accumulator)
 
+    def test_receive_frames_keep_discovery_and_delivery_without_tx_decode(self):
+        self.parser.wire_capture = Mock()
+        with patch.object(self.parser, "_payload_ranges", side_effect=AssertionError):
+            self.parser.process(frame(**{"ip.src": "10.0.0.2", "udp.payload": "abcd",
+                                         "rtps.param.endpoint_guid": PREFIX + WRITER,
+                                         "rtps.param.topicName": "RouterHealth"}))
+        self.parser.wire_capture.process.assert_called_once()
+        self.parser.process(frame())
+        counts = self.accumulator.drain()[200]
+        self.assertEqual((counts["rx_packets"], counts["infrastructure_tx_packets"]), (1, 1))
+
+    def test_failed_batch_retries_before_new_windows_and_expires_oldest_explicitly(self):
+        queue = PendingTraffic(1)
+        rows = [dict(capture_timestamp=i, run_id="mesh-a") for i in range(10)]
+        calls = []
+
+        def post(_url, batch):
+            calls.append(batch.copy())
+            return len(calls) == 3
+
+        with patch("domain_traffic_monitor._post_stats", post), patch("sys.stderr") as errors:
+            self.assertFalse(queue.publish("unused", rows[:2]))
+            self.assertFalse(queue.publish("unused", rows[2:9]))
+            self.assertTrue(queue.publish("unused", rows[9:]))
+            self.assertIn("1 unacknowledged windows expired", str(errors.write.call_args_list))
+        self.assertEqual(calls, [rows[:2], rows[:9], rows[1:]])
+        self.assertFalse(queue.rows)
+
     def test_submessage_payloads_and_headers_are_accounted_separately(self):
         prefix = bytes.fromhex(PREFIX)
         application = bytes.fromhex("80006402")
@@ -55,10 +84,8 @@ class AccountingTests(unittest.TestCase):
             "80004202": "P2_Event", "80006302": "P2_State",
             "80008402": "P2_Periodic", "8000a502": "P3_Periodic",
         }
-        self.parser.topics = {
-            f"200:{PREFIX}{entity}": {"topic": topic, "seen_at": 100}
-            for entity, topic in topics.items()
-        }
+        for entity, topic in topics.items():
+            self.parser._learn(200, PREFIX + entity, topic, 100)
 
         def data(writer, payload):
             body = struct.pack("<HH", 0, 16) + b"\0" * 4 + writer + b"\0" * 8 + payload
@@ -187,6 +214,7 @@ class AccountingTests(unittest.TestCase):
             "ipv6.plen": str(8 + len(udp) - 40), "ipv6.fraghdr.offset": "5",
             "ipv6.fraghdr.more": "0", "udp.payload": payload.hex(),
         })))
+        accumulator.processed_through(104000)
         first = accumulator.drain_ready(103000)[0][0][200]
         second = accumulator.drain_ready(104000)[0][0][200]
         self.assertEqual(first["application_payload_tx_bytes"], 0)
@@ -325,6 +353,45 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(counters["unknown_tx_packets"], 1)
         self.assertEqual(self.accumulator.orphan_fragment_packets, 1)
 
+    def test_expired_orphans_only_invalidate_their_original_windows(self):
+        accumulator = TrafficAccumulator(start_ms=100000)
+        parser = FrameAccounting([200], {"10.0.0.1"}, accumulator)
+        parser.process(frame(**{"frame.time_epoch": "101.5", "ip.frag_offset": "1480",
+                                "rtps.guidPrefix.src": "", "udp.dstport": ""}))
+        parser.expire(108)
+        accumulator.processed_through(108000)
+        windows = accumulator.drain_ready(108000)
+        self.assertEqual([meta["capture_window_start_ms"] for _, meta in windows
+                          if meta["orphan_fragment_packets_interval"]], [101000])
+
+    def test_fragment_loss_only_invalidates_sender_rate_at_source(self):
+        for orphan in (False, True):
+            for local in (False, True):
+                with self.subTest(orphan=orphan, local=local):
+                    acc = TrafficAccumulator(start_ms=99000)
+                    acc.set_capture_status("live", 99000)
+                    parser = FrameAccounting([200], {"10.0.0.1"}, acc)
+                    parser.process(frame())
+                    parser.process(frame(**{
+                        "ip.src": "10.0.0.1" if local else "10.0.0.2",
+                        "ip.frag_offset": "1480" if orphan else "0",
+                        "ip.flags.mf": "0" if orphan else "1",
+                        "rtps.guidPrefix.src": "", "udp.dstport": "",
+                        "data.data": "" if orphan else "0000e0380000000052545053",
+                    }))
+                    parser.expire(108)
+                    acc.processed_through(108000)
+                    snapshot, meta = next((s, m) for s, m in acc.drain_ready(108000)
+                                          if m["capture_window_start_ms"] == 100000)
+                    sample = dict(meta, **snapshot[200], observer="a", domain_id=200)
+                    validate_sample(sample)
+                    record = chart_record(aggregate({"a": sample}, ["a"], historical=True))
+                    self.assertFalse(record["capture_complete"])
+                    self.assertEqual(record["tx_bytes_per_second"], None if local else 120)
+                    del sample["tx_fragment_error"]
+                    self.assertIsNone(chart_record(aggregate({"a": sample}, ["a"], historical=True))
+                                      ["tx_bytes_per_second"])
+
     def test_reordered_and_duplicate_fragments_keep_physical_counts(self):
         for fragments in (
             [(1480, 1514), (2960, 398), (0, 1514)],
@@ -389,6 +456,8 @@ class AccountingTests(unittest.TestCase):
         with patch("traffic_accounting.time.time", return_value=102.8):
             for timestamp in ("100.010", "100.990", "101.010"):
                 parser.process(frame(**{"frame.time_epoch": timestamp}))
+        self.assertEqual(accumulator.drain_ready(106000), [])
+        accumulator.processed_through(104000)
         self.assertEqual(accumulator.drain_ready(102999), [])
         first = accumulator.drain_ready(103000)
         self.assertEqual(len(first), 1)
@@ -409,6 +478,7 @@ class AccountingTests(unittest.TestCase):
             "frame.time_epoch": "100.9", "frame.len": "1514", "ip.flags.mf": "1",
             "rtps.guidPrefix.src": "", "udp.dstport": "", "data.data": payload,
         }))
+        accumulator.processed_through(104000)
         self.assertEqual(accumulator.drain_ready(103000), [])
         parser.process(frame(**{
             "frame.time_epoch": "101.1", "frame.len": "398", "ip.frag_offset": "1480",
@@ -422,12 +492,16 @@ class AccountingTests(unittest.TestCase):
     def test_late_frames_invalidate_rates_instead_of_polluting_the_next_window(self):
         accumulator = TrafficAccumulator(start_ms=100000)
         parser = FrameAccounting([200], {"10.0.0.1"}, accumulator)
+        accumulator.processed_through(105000)
         accumulator.drain_ready(103000)
         parser.process(frame(**{"frame.time_epoch": "100.99"}))
-        counters, metadata = accumulator.drain_ready(104000)[0]
+        (counters, metadata), (_, next_metadata) = accumulator.drain_ready(104000)
         self.assertEqual(counters, {})
+        self.assertEqual(metadata["capture_window_start_ms"], 100000)
         self.assertFalse(metadata["capture_timing_valid"])
         self.assertEqual(metadata["late_capture_packets_interval"], 1)
+        self.assertTrue(next_metadata["capture_timing_valid"])
+        self.assertEqual(next_metadata["late_capture_packets_interval"], 0)
         self.assertTrue(accumulator.drain_ready(105000)[0][1]["capture_timing_valid"])
 
     def test_restart_marks_every_intersected_window_and_then_recovers(self):
@@ -435,6 +509,7 @@ class AccountingTests(unittest.TestCase):
         accumulator.set_capture_status("live", 100100)
         accumulator.set_capture_status("restarting", 101500)
         accumulator.set_capture_status("live", 102200)
+        accumulator.processed_through(106000)
         windows = accumulator.drain_ready(106000)
         self.assertEqual([metadata["capture_gap"] for _, metadata in windows],
                          [True, True, True, False])
@@ -442,6 +517,7 @@ class AccountingTests(unittest.TestCase):
     def test_invalid_decoded_row_marks_its_capture_window_not_an_earlier_report(self):
         accumulator = TrafficAccumulator(start_ms=100000)
         accumulator.note_invalid_row(101500)
+        accumulator.processed_through(105000)
         self.assertEqual(accumulator.drain_ready(103000)[0][1]["capture_invalid_rows_interval"], 0)
         self.assertEqual(accumulator.drain_ready(104000)[0][1]["capture_invalid_rows_interval"], 1)
         self.assertEqual(accumulator.drain_ready(105000)[0][1]["capture_invalid_rows_interval"], 0)
@@ -458,6 +534,39 @@ class AccountingTests(unittest.TestCase):
             self.assertAlmostEqual(sample["interval_ms"], 1000)
             self.assertIsNone(sampler.poll())
             self.assertEqual(sampler.poll()["count"], 2)
+
+    def test_native_mac_reader_checks_response_identity_and_keeps_64_bit_counts(self):
+        try:
+            from emane.shell import remotecontrolportapi_pb2 as api
+        except ModuleNotFoundError as error:
+            if error.name != "emane":
+                raise
+            self.skipTest("requires the EMANE control-port protocol")
+        from domain_traffic_monitor import EMANE_MAC_COUNTERS, read_emane_mac_counters
+
+        manifest = api.Response(sequence=10, reference=1, type=api.Response.TYPE_RESPONSE_QUERY)
+        manifest.query.type = api.TYPE_QUERY_MANIFEST
+        manifest.query.manifest.nems.add(id=12).components.add(
+            buildId=19, type=api.Response.Query.Manifest.NEM.Component.TYPE_COMPONENT_MAC, plugin="mac")
+        counters = api.Response(sequence=11, reference=2, type=api.Response.TYPE_RESPONSE_QUERY)
+        counters.query.type = api.TYPE_QUERY_STATISTIC
+        stats = counters.query.statistic
+        stats.buildId = 19
+        for i, name in enumerate(EMANE_MAC_COUNTERS):
+            value = stats.elements.add(name=name).value
+            value.type, value.u64Value = api.Any.TYPE_ANY_UINT64, (1 << 55) + i
+        for build in (19, 20):
+            stats.buildId = build
+            response = b"".join(struct.pack("!I", len(body)) + body for body in
+                                (manifest.SerializeToString(), counters.SerializeToString()))
+            conn = MagicMock()
+            conn.__enter__.return_value.makefile.return_value = io.BytesIO(response)
+            with patch("domain_traffic_monitor.socket.create_connection", return_value=conn):
+                result = read_emane_mac_counters(12)
+            if build == 19:
+                self.assertEqual(result, {v: (1 << 55) + i for i, v in enumerate(EMANE_MAC_COUNTERS.values())})
+            else:
+                self.assertIsNone(result)
 
 
 class LiveCaptureTests(unittest.TestCase):
@@ -478,33 +587,40 @@ class LiveCaptureTests(unittest.TestCase):
             data = data[16 + length:]
         return Mock(returncode=0, stdout=b"".join(rows), stderr=b"")
 
-    def run_capture(self, chunks, stop_on_eof=True, decoder_error=None, exit_code=0):
+    def run_capture(self, segments, stop_on_eof=True, decoder_error=None, exit_code=0,
+                    loss_summary=b"", during_decode=None):
         self.stop = threading.Event()
         self.accumulator = TrafficAccumulator(start_ms=100000)
-        self.capture = Mock(stdout=Mock(), poll=Mock(return_value=None),
-                            wait=Mock(return_value=0))
+        self.capture = Mock(stderr=Mock(), poll=Mock(return_value=None),
+                            communicate=Mock(return_value=(None, loss_summary)))
         self.commands = []
-        self.error_files = []
-        chunks = iter(chunks)
+        chunks = []
 
         def spawn(command, **kwargs):
             self.commands.append(command)
-            self.error_files.append(kwargs["stderr"])
             if len(self.commands) > 1:
                 raise AssertionError("Capture restarted")
-            kwargs["stderr"].write("Capturing on 'test'\n")
-            kwargs["stderr"].flush()
+            self.ringdir = Path(command[-1]).parent
+            for idx, data in enumerate(segments):
+                timestamp = time.strftime("%Y%m%d%H%M%S", time.gmtime(100 + idx))
+                path = self.ringdir / f"capture_{idx+1:05d}_{timestamp}.pcap"
+                path.write_bytes(data)
+                message = f"File: {path}\n".encode()
+                chunks.extend([message[:12], message[12:]])
+            chunks.append(b"")
             return self.capture
 
         def decode(command, **kwargs):
             if decoder_error:
                 raise decoder_error
+            if during_decode:
+                during_decode(self.accumulator)
             result = self.decode(command, **kwargs)
             result.returncode = exit_code
             return result
 
         def read(fd, size):
-            chunk = next(chunks)
+            chunk = chunks.pop(0)
             if not chunk and stop_on_eof:
                 self.stop.set()
             return chunk
@@ -515,22 +631,22 @@ class LiveCaptureTests(unittest.TestCase):
              patch("domain_traffic_monitor.subprocess.run", side_effect=decode) as runner, \
              patch("domain_traffic_monitor.CAPTURE_BATCH_PACKETS", 1), \
              patch("domain_traffic_monitor.select.select",
-                   return_value=([self.capture.stdout], [], [])), \
+                   return_value=([self.capture.stderr], [], [])), \
              patch("domain_traffic_monitor.os.read", side_effect=read):
             _start_tshark_live("test", "udp portrange 57400-57649",
                                self.accumulator, self.stop, {"10.0.0.1"}, [200],
-                               Path(work) / "topics.json", Path(work) / "ready")
+                               Path(work) / "topics.json", Path(work) / "ready",
+                               capture_root=Path(work))
             self.decoder_calls = runner.call_args_list
 
-    def test_continuous_pipe_preserves_rows_past_multiple_former_rotation_periods(self):
+    def test_continuous_capture_across_bounded_decoder_sessions(self):
         rows = [self.record(frame(**{"frame.time_epoch": timestamp}))
                 for timestamp in ("100.1", "401.1", "702.1")]
-        self.run_capture([self.header[:10], self.header[10:] + rows[0][:20],
-                          rows[0][20:] + rows[1], rows[2], b""])
+        self.run_capture([self.header + rows[0] + rows[1], self.header + rows[2], self.header])
         self.assertEqual([command[0] for command in self.commands], ["dumpcap"])
-        self.assertEqual(self.commands[0][-2:], ["-w", "-"])
         self.assertNotIn("-a", self.commands[0])
-        self.assertNotIn("-b", self.commands[0])
+        self.assertIn("interval:1", self.commands[0])
+        self.assertIn("files:32", self.commands[0])
         self.assertIn("-P", self.commands[0])
         self.assertEqual(len(self.decoder_calls), 3)
         for call in self.decoder_calls:
@@ -540,36 +656,56 @@ class LiveCaptureTests(unittest.TestCase):
         self.assertEqual(self.accumulator.capture_status, "live")
         self.assertEqual(self.accumulator.drain()[200]["tx_bytes"], 360)
         self.capture.terminate.assert_called_once()
-        self.capture.wait.assert_called_once()
-        self.capture.stdout.close.assert_called_once()
-        self.assertTrue(all(file.closed for file in self.error_files))
+        self.capture.communicate.assert_called_once()
+        self.assertFalse(self.ringdir.exists())
+
+    def test_quiet_closed_files_and_delayed_decoder_watermark(self):
+        during = []
+        self.run_capture([self.header + self.record(frame()), *([self.header] * 5)],
+                         during_decode=lambda acc: during.append(acc.drain_ready(999000)),
+                         loss_summary=b"Packets received/dropped on interface 'test': "
+                                      b"1/3 (pcap:2/dumpcap:0/flushed:1/ps_ifdrop:0)\n")
+        self.assertEqual(during, [[]])
+        windows = self.accumulator.drain_ready(999000)
+        self.assertEqual([data.get(200, {}).get("tx_packets", 0) for data, _ in windows],
+                         [1, 0, 0])
+        self.assertEqual([meta["capture_timestamp"] for _, meta in windows], [101000, 102000, 103000])
+        self.assertTrue(all(meta["kernel_drop_count"] is None for _, meta in windows))
+        self.assertEqual(self.accumulator.capture_loss_summary["scope"], "capture_session")
+        self.assertEqual(self.accumulator.capture_loss_summary["kernel_drop_count"], 2)
+
+    def test_unavailable_kernel_stats_are_unknown_even_if_dumpcap_prints_zero(self):
+        self.run_capture([self.header], loss_summary=b"Can't get packet-drop statistics: failed\n"
+                         b"Packets received/dropped on interface 'test': "
+                         b"0/0 (pcap:0/dumpcap:0/flushed:0/ps_ifdrop:0)\n")
+        self.assertIsNone(self.accumulator.capture_loss_summary)
 
     def test_unexpected_clean_eof_is_an_explicit_failure_not_a_silent_restart(self):
         with self.assertRaisesRegex(RuntimeError, "dumpcap exited unexpectedly"):
-            self.run_capture([b""], stop_on_eof=False)
+            self.run_capture([], stop_on_eof=False)
         self.capture.terminate.assert_called_once()
-        self.assertTrue(all(file.closed for file in self.error_files))
+        self.assertFalse(self.ringdir.exists())
 
     def test_decoder_failure_surfaces_status_and_cleans_up_capture(self):
         with self.assertRaisesRegex(RuntimeError, "tshark batch failed.*2"):
-            self.run_capture([self.header + self.record(frame())], exit_code=2)
+            self.run_capture([self.header + self.record(frame()), self.header], exit_code=2)
         self.capture.terminate.assert_called_once()
-        self.assertTrue(all(file.closed for file in self.error_files))
+        self.assertIsNone(self.accumulator.processed_through_ms)
+        self.assertFalse(self.ringdir.exists())
 
     def test_decoder_start_failure_still_reaps_capture(self):
         with self.assertRaisesRegex(OSError, "missing decoder"):
-            self.run_capture([self.header + self.record(frame())],
+            self.run_capture([self.header + self.record(frame()), self.header],
                              decoder_error=OSError("missing decoder"))
         self.capture.terminate.assert_called_once()
-        self.capture.wait.assert_called_once()
-        self.capture.stdout.close.assert_called()
-        self.assertTrue(all(file.closed for file in self.error_files))
+        self.capture.communicate.assert_called_once()
+        self.assertFalse(self.ringdir.exists())
 
     def test_invalid_capture_header_and_oversized_records_fail_explicitly(self):
         for data in (b"x" * 24, self.header + struct.pack("<IIII", 100, 0, 262145, 262145)):
             with self.subTest(data=data):
                 with self.assertRaises(ValueError):
-                    self.run_capture([data])
+                    self.run_capture([data, self.header])
                 self.capture.terminate.assert_called_once()
 
 
@@ -625,8 +761,7 @@ class CaptureBatchTests(unittest.TestCase):
         with patch("domain_traffic_monitor.CAPTURE_REPLAY_BYTES", 1):
             with self.assertRaisesRegex(RuntimeError, "replay memory limit"):
                 self.batches.replay()
-        with patch("domain_traffic_monitor.time.time", return_value=161):
-            self.batches.prune()
+        self.batches.prune(161)
         self.assertFalse(self.batches.replay())
 
     def test_missing_decoded_frames_fail_instead_of_reporting_success(self):
@@ -635,9 +770,66 @@ class CaptureBatchTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "every captured frame"):
                 self.batches.decode([(0, LiveCaptureTests.record(frame()))])
 
+    def test_invalid_decoder_row_uses_independent_pcap_timestamp(self):
+        accumulator = TrafficAccumulator(start_ms=99000)
+        batches = CaptureBatches(LiveCaptureTests.header, FrameAccounting([200], set(), accumulator))
+        with patch("domain_traffic_monitor.subprocess.run", side_effect=LiveCaptureTests.decode):
+            batches.decode([(0, LiveCaptureTests.record("not even a timestamp"))])
+        batches.fence(105000)
+        self.assertEqual([meta["capture_window_start_ms"] for _, meta in accumulator.drain_ready(105000)
+                          if meta["capture_invalid_rows_interval"]], [100000])
+
 
 @unittest.skipUnless(shutil.which("tshark"), "tshark is required for offline decoder verification")
 class NativeCaptureBatchTests(unittest.TestCase):
+    def test_native_rotation_fence_waits_for_decoder_and_revises_exact_late_window(self):
+        from domain_traffic_monitor import CaptureRing
+        from test_wire_delivery import message
+        accumulator = TrafficAccumulator(start_ms=100000, settle_ms=0)
+        accounting = FrameAccounting([200], {"10.0.0.1"}, accumulator)
+        packet = self.packet(self.udp(message()), 100)
+        with tempfile.TemporaryDirectory() as work:
+            ring = CaptureRing(Path(work), accounting)
+            paths = [Path(work) / f"capture_{idx:05d}_197001010001{40+idx:02d}.pcap"
+                     for idx in range(4)]
+            for path, data in zip(paths, (packet, b"", packet, b"")):
+                path.write_bytes(LiveCaptureTests.header + data)
+            entered, release = threading.Event(), threading.Event()
+            decode = CaptureBatches.decode
+
+            def slow_decode(decoder, records):
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError("test decoder was not released")
+                decode(decoder, records)
+
+            ring.opened(paths[0])
+            with patch.object(CaptureBatches, "decode", slow_decode):
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(1) as pool:
+                    work = pool.submit(ring.opened, paths[1])
+                    try:
+                        self.assertTrue(entered.wait(2))
+                        self.assertEqual(accumulator.drain_ready(999000), [])
+                    finally:
+                        release.set()
+                    work.result(timeout=10)
+            (snapshot, original), = accumulator.drain_ready(999000)
+            self.assertEqual(snapshot[200]["tx_bytes"], len(packet) - 16)
+            self.assertEqual(original["capture_window_start_ms"], 100000)
+            ring.opened(paths[2])
+            (quiet, quiet_meta), = accumulator.drain_ready(999000)
+            self.assertEqual(quiet, {})
+            self.assertEqual(quiet_meta["capture_window_start_ms"], 101000)
+            ring.opened(paths[3])
+            (corrected, revision), (following, following_meta) = accumulator.drain_ready(999000)
+            self.assertEqual(corrected, snapshot)
+            self.assertEqual(revision["capture_timestamp"], original["capture_timestamp"])
+            self.assertFalse(revision["capture_timing_valid"])
+            self.assertEqual(revision["late_capture_packets_interval"], 1)
+            self.assertTrue(following_meta["capture_timing_valid"])
+            self.assertEqual(following, {})
+
     @staticmethod
     def ipv6_packet(payload, timestamp, *, offset=None, more=False):
         next_header = 17
@@ -786,7 +978,7 @@ class AggregateTests(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(ValueError, field):
                 validate_sample(missing)
 
-    def test_network_rates_use_the_latest_shared_capture_window(self):
+    def test_network_rates_require_aligned_capture_intervals(self):
         a = self.capture_sample("a")
         b = self.capture_sample("b")
         newer = self.capture_sample("a", end=11000)
@@ -794,8 +986,7 @@ class AggregateTests(unittest.TestCase):
         samples = {"a": newer, "b": b}
         unaligned = aggregate(samples, ["a", "b"], now_ms=13000)
         self.assertFalse(unaligned["complete"])
-        aligned = coherent_samples(samples, ["a", "b"], {"a": [a, newer], "b": [b]}, now_ms=13000)
-        result = aggregate(aligned, ["a", "b"], now_ms=13000)
+        result = aggregate({"a": a, "b": b}, ["a", "b"], now_ms=13000)
         self.assertTrue(result["complete"])
         self.assertEqual(result["capture_timestamp"], 10000)
         self.assertEqual(result["application_tx_bytes_per_second"], 2000)
@@ -833,6 +1024,33 @@ class AggregateTests(unittest.TestCase):
         result = aggregate({"a": sample}, ["a", "b"], now_ms=16000)
         self.assertTrue(result["stale"])
         self.assertEqual(result["contributors"], [])
+
+    def test_interval_drop_count_requires_every_observer_to_report(self):
+        samples = {n: dict(self.sample(n, 1000), kernel_drop_count=0) for n in ("a", "b")}
+        def result():
+            return aggregate(samples, ["a", "b"], now_ms=10000)
+        self.assertEqual(result()["kernel_drop_count"], 0)
+        self.assertEqual(result()["capture_loss_status"], "none")
+        samples["a"]["kernel_drop_count"] = 4
+        samples["b"]["kernel_drop_count"] = 2
+        self.assertEqual(result()["kernel_drop_count"], 6)
+        self.assertFalse(result()["capture_complete"])
+        samples["b"]["kernel_drop_count"] = None
+        self.assertIsNone(result()["kernel_drop_count"])
+        self.assertEqual(result()["capture_loss_status"], "detected")
+        samples["a"]["kernel_drop_count"] = 0
+        self.assertEqual(result()["capture_loss_status"], "unknown")
+        samples["b"]["capture_loss_status"] = "detected"
+        self.assertEqual(result()["capture_loss_status"], "detected")
+        self.assertFalse(result()["capture_complete"])
+        del samples["b"]
+        row = result()
+        self.assertIsNone(row["kernel_drop_count"])
+        self.assertEqual(row["capture_loss_status"], "unknown")
+        self.assertEqual((row["observer_count"], row["expected_observer_count"]), (1, 2))
+        for invalid in (-1, False, 2.5):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "kernel_drop_count"):
+                validate_sample(dict(samples["a"], kernel_drop_count=invalid))
 
     def test_delayed_contributor_advances_aggregate_order_not_source_timestamp(self):
         samples = {"a": self.sample("a", 1000), "b": self.sample("b", 1000)}

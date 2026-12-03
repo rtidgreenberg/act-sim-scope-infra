@@ -12,6 +12,7 @@ from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from harness_v2.receive_policy import ReceivePolicyHistory
+from harness_v2.sims.delivery_audit import sample_key
 
 
 def load_events(debug_root, run_id, nodes):
@@ -31,6 +32,8 @@ def load_events(debug_root, run_id, nodes):
                     continue
                 if event.get("run_id") == run_id:
                     required = {"event", "node", "topic", "source_node", "sequence"}
+                    if event.get("topic") == "RouterHealth":
+                        required.add("sent_at_ns")
                     missing = sorted(required - event.keys())
                     if missing:
                         errors.append(f"missing {', '.join(missing)} in {path}:{line_number}")
@@ -125,7 +128,7 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
     receives = [event for event in events if event.get("event") == "received"
                 and event.get("topic") in expectations]
     received_keys = Counter(
-        (event["topic"], event["source_node"], event["sequence"], event["node"])
+        (*sample_key(event), event["node"])
         for event in receives)
     expected = []
     not_expected = []
@@ -148,7 +151,7 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
     missing = []
     duplicates = []
     for sent, receiver in expected:
-        key = (sent["topic"], sent["source_node"], sent["sequence"], receiver)
+        key = (*sample_key(sent), receiver)
         count = received_keys.pop(key, 0)
         if count == 0:
             missing.append({"topic": sent["topic"], "source_node": sent["source_node"],
@@ -160,7 +163,7 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
     unexpected = [
         {"topic": topic, "source_node": source, "sequence": sequence,
          "receiver_node": receiver, "count": count}
-        for (topic, source, sequence, receiver), count in sorted(received_keys.items())
+        for (topic, source, sequence, _, receiver), count in sorted(received_keys.items())
     ]
     topic_names = sorted(requirements)
     topics = {}

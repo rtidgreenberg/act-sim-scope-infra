@@ -1,6 +1,7 @@
 """Wire-only delivery regressions; no DDS entities or live network required."""
 
 import ast
+import asyncio
 import json
 import re
 import shutil
@@ -769,7 +770,7 @@ class ContainerDiscoveryTests(unittest.TestCase):
                         subprocess.run(
                             ["bash", str(script), "render", "--platforms", "2",
                              "--workdir", str(output), *(["--emane"] if emane else []),
-                             *(["--wan-contract", contract] if contract != "legacy" else [])],
+                             "--router-backend", "custom", "--wan-contract", contract],
                             check=True, capture_output=True, text=True, timeout=15)
                     peers = re.findall(r"^\s+WAN_PEER(?:\d+)?: (.+)$",
                                        (output / "compose.yaml").read_text(), re.MULTILINE)
@@ -800,11 +801,47 @@ class ContainerDiscoveryTests(unittest.TestCase):
 
 
 class WireBridgeTests(unittest.TestCase):
+    def test_quiet_delivery_window_is_pushed_after_grace_and_expiry(self):
+        bridge = self.make_bridge()
+        bridge.wire_delivery.ingest(observation(timestamp=NOW, reliability="best_effort"))
+        nodes = ["Control_20", "Platform_30"]
+        bridge.traffic_cache = {(node, 200): {"wire_delivery_enabled": True, "capture_status": "live",
+                                "wire_coverage_since_ms": 0} for node in nodes}
+        bridge._aggregate_traffic_locked = lambda: [{"domain_id": 200, "contributors": nodes}]
+        empty = SimpleNamespace(take=lambda: [])
+        bridge.reader = bridge.admin_ack_reader = bridge.command_ack_reader = empty
+        bridge.diagnostics_reader = bridge.scenario_reader = empty
+        bridge.platform_readers = []
+        bridge.link_stats_reader = None
+        bridge.poll_audit_events = bridge.poll_wire_events = lambda: False
+        bridge.expire_mission_commands = bridge.reconcile_team_missions = lambda: None
+        bridge.poll_interval = 0.25
+        bridge._stop = threading.Event()
+        elapsed = 0
+        def advance(interval):
+            nonlocal elapsed
+            elapsed += interval
+            if elapsed > 31:
+                bridge._stop.set()
+        bridge._stop.wait = advance
+        pushes = {}
+        def capture(payload):
+            self.assertEqual(payload["type"], "delivery_stats")
+            self.assertEqual(payload["data"], bridge.delivery_snapshot())
+            pushes[elapsed] = [(r["pending"], r["lost"]) for r in payload["data"]["rows"]]
+        bridge._broadcast = capture
+        with patch("time.monotonic", side_effect=lambda: elapsed), \
+             patch("time.time_ns", side_effect=lambda: NOW + int(elapsed * 1e9)):
+            bridge._poll_loop()
+        self.assertEqual(list(pushes), list(range(1, 32)))
+        self.assertEqual((pushes[1], pushes[2], pushes[31]), ([(1, 0)], [(0, 1)], []))
+
     def test_package_import_aggregates_capture_windows(self):
         self.make_bridge()
         result = subprocess.run(
             [sys.executable, "-I", "-c", """
 import sys
+import threading
 import time
 sys.path.insert(0, sys.argv[1])
 from gui.mesh_dashboard.server.mesh_bridge import DdsBridge
@@ -815,11 +852,12 @@ sample = dict(dict.fromkeys(counter_fields(), 0), observer="Control_20", domain_
               schema_version=3, capture_timestamp=now - 2000, interval_ms=1000,
               capture_window_start_ms=now - 3000, reported_at_ms=now,
               timestamp_basis="capture", capture_timing_valid=True,
-              capture_status="live", application_tx_bytes=100)
+              capture_status="live", application_tx_bytes=100, capture_invalid_rows_interval=0,
+              late_capture_packets_interval=0, orphan_fragment_packets_interval=0)
 bridge = DdsBridge.__new__(DdsBridge)
-bridge.traffic_cache = {("Control_20", 200): sample}
-bridge.traffic_history = {("Control_20", 200): [sample]}
-bridge.traffic_observers = {"Control_20"}
+bridge.cache_lock = threading.Lock()
+bridge._init_traffic(["Control_20"], None)
+bridge.update_traffic(sample)
 aggregate = bridge._aggregate_traffic_locked()[0]
 assert aggregate["complete"] and aggregate["windows_aligned"], aggregate
 assert aggregate["application_tx_bytes_per_second"] == 100, aggregate
@@ -863,13 +901,152 @@ assert aggregate["application_tx_bytes_per_second"] == 100, aggregate
         bridge = DdsBridge.__new__(DdsBridge)
         bridge.cache_lock = threading.RLock()
         bridge.cache = {}
-        bridge.traffic_cache = {}
-        bridge.traffic_history = {}
-        bridge.traffic_observers = {"Control_20", "Platform_30"}
-        bridge.traffic_published_at = {}
-        bridge.latest_traffic_aggregate = []
+        bridge._init_traffic(["Control_20", "Platform_30"], None)
         bridge.wire_delivery = WireDelivery()
         return bridge
+
+    @staticmethod
+    def replay_sample(name, end, **changes):
+        sample = dict(observer=name, run_id="run", domain_id=200, schema_version=4,
+                      capture_timestamp=end, interval_ms=1000, capture_window_start_ms=end - 1000,
+                      reported_at_ms=end, timestamp_basis="capture", capture_timing_valid=True,
+                      capture_status="live", capture_invalid_rows_interval=0,
+                      late_capture_packets_interval=0, orphan_fragment_packets_interval=0,
+                      tx_bytes=10, application_payload_tx_bytes=7, discovery_payload_tx_bytes=2,
+                      overhead_tx_bytes=1, unclassified_tx_bytes=0, wire_delivery_enabled=True)
+        return dict(sample, **changes)
+
+    def test_batch_dedup_backfill_run_guard_and_compact_rest_and_ws(self):
+        bridge = self.make_bridge()
+        bridge._init_traffic(["a", "b"], "run")
+        from mesh_bridge import build_app, DEFAULT_STATIC_DIR
+        app = build_app(bridge, DEFAULT_STATIC_DIR)
+        routes = {route.method: route.handler for route in app.router.routes()
+                  if route.resource.canonical == "/api/traffic_stats"}
+        messages = []
+        bridge._broadcast = messages.append
+
+        def post(rows):
+            async def body():
+                return rows
+            response = asyncio.run(routes["POST"](SimpleNamespace(json=body)))
+            self.assertEqual(response.status, 204)
+
+        def get(query):
+            return json.loads(asyncio.run(routes["GET"](SimpleNamespace(query=query))).text)
+
+        s = self.replay_sample
+        with patch("time.time", return_value=7):
+            post([s("a", 4000), s("a", 6000), s("b", 6000)])
+            self.assertEqual([msg["data"]["capture_timestamp"] for msg in messages
+                              if msg["type"] == "traffic_node_stats"], [6000, 6000])
+            self.assertEqual([r["capture_timestamp"] for r in messages[0]["data"]["rate_backfill"]],
+                             [4000])
+            messages.clear()
+            post([s("a", 6000), s("b", 4000), s("b", 4000), s("b", 5000, run_id="old"),
+                  s("c", 5000), s("b", 1000, run_id="old"), s("a", 6000, tx_packets=999)])
+            self.assertEqual([msg["type"] for msg in messages], ["traffic_node_stats", "traffic_stats"])
+            self.assertEqual(messages[0]["data"]["capture_timestamp"], 6000)
+            self.assertEqual(messages[1]["data"]["capture_timestamp"], 4000)
+            self.assertNotIn("mean_tx_bytes", messages[1]["data"])
+            self.assertEqual(bridge.traffic_cache["b", 200]["capture_timestamp"], 6000)
+            self.assertEqual(bridge.traffic_cache["b", 200]["wire_coverage_since_ms"], 6000)
+            with patch("mesh_bridge.aggregate_metrics", side_effect=AssertionError("not cached")):
+                history = get({"history": "1"})["windows"]
+                self.assertEqual([row["capture_timestamp"] for row in history], [4000, 6000])
+                self.assertTrue(all(row["application_payload_tx_bytes_per_second"] == 14 for row in history))
+                self.assertEqual(history[0]["expected_observer_count"], 2)
+                self.assertIsNone(history[0]["kernel_drop_count"])
+                self.assertEqual(history[0]["capture_loss_status"], "unknown")
+                self.assertNotIn("source_intervals_ms", history[0])
+                self.assertEqual(get({})[0]["mean_tx_bytes"], 10)
+            post([s("a", 5000), s("b", 5000)])
+            nodes = get({"history": "1", "nodes": "1"})["node_windows"]
+            self.assertEqual([r["capture_timestamp"] for r in nodes if r["observer"] == "a"],
+                             [4000, 5000, 6000])
+            self.assertNotIn("application_payload_tx_bytes", nodes[0])
+            self.assertNotIn("node_windows", get({"history": "1"}))
+            self.assertEqual(bridge.traffic_cache["b", 200]["wire_coverage_since_ms"], 4000)
+        with patch("time.time", return_value=12):
+            rows = get({"history": "1"})["windows"]
+            self.assertEqual([row["capture_timestamp"] for row in rows], [4000, 5000, 6000])
+            self.assertTrue(all(row["stale"] for row in rows))
+            self.assertEqual(rows[0]["tx_bytes_per_second"], 20)
+            self.assertTrue(get({})[0]["stale"])
+            messages.clear()
+            post([s("a", 12000, kernel_drop_count=2), s("b", 12000)])
+            for record in (messages[-1]["data"], get({"history": "1"})["windows"][-1], get({})[0]):
+                self.assertEqual(record["capture_loss_status"], "detected")
+                self.assertIsNone(record["kernel_drop_count"])
+                self.assertFalse(record["capture_complete"])
+
+    def test_only_one_way_late_invalidation_within_retained_horizon(self):
+        bridge = self.make_bridge()
+        bridge._init_traffic(["a"], "run")
+        s = self.replay_sample
+        with patch("time.time", return_value=12):
+            bridge.ingest_traffic([s("a", end) for end in range(1000, 12001, 1000)])
+            self.assertEqual(len(bridge.traffic_history["a", 200]), 8)
+            self.assertEqual(len(bridge.fleet_windows[200]), 8)
+            self.assertEqual(bridge.ingest_traffic([s("a", 2000)]), ([], []))
+            invalid = s("a", 10000, capture_timing_valid=False, late_capture_packets_interval=1)
+            nodes, records = bridge.ingest_traffic([invalid, invalid, s("a", 10000)])
+            self.assertEqual(nodes[0]["capture_timestamp"], 12000)
+            self.assertFalse(nodes[0]["rate_backfill"][0]["capture_timing_valid"])
+            self.assertEqual(len(records), 1)
+            self.assertFalse(records[0]["capture_complete"])
+            self.assertFalse(bridge.traffic_snapshot(history=True)[-3]["capture_timing_valid"])
+            self.assertEqual(bridge.traffic_cache["a", 200]["wire_coverage_since_ms"], 11000)
+            self.assertEqual(bridge.ingest_traffic([invalid]), ([], []))
+            latest = dict(invalid, capture_timestamp=12000, capture_window_start_ms=11000,
+                          reported_at_ms=12000)
+            nodes, _ = bridge.ingest_traffic([latest])
+            self.assertEqual(len(nodes), 1)
+            self.assertFalse(nodes[0]["capture_timing_valid"])
+        with patch("time.time", return_value=20):
+            stale = bridge.traffic_snapshot(history=True)
+            self.assertEqual([r["capture_timestamp"] for r in stale if not r["capture_timing_valid"]],
+                             [10000, 12000])
+            self.assertTrue(all(r["stale"] for r in stale))
+
+    def test_subsecond_backfill_preserves_history_without_refreshing_old_captures(self):
+        bridge = self.make_bridge()
+        bridge._init_traffic(["a"], "host-run")
+        with patch("time.time", return_value=90):
+            bridge.ingest_traffic([
+                self.replay_sample("a", end, run_id="host-run", capture_window_start_ms=end-100,
+                                   interval_ms=100, reported_at_ms=90000)
+                for end in range(60000, 69000, 100)])
+            rows = bridge.traffic_snapshot(history=True)
+            self.assertEqual(len(rows), 80)
+            self.assertTrue(all(r["stale"] and r["tx_bytes_per_second"] == 100 for r in rows))
+            self.assertTrue(bridge.traffic_snapshot()[0]["stale"])
+            self.assertEqual(sum(r["interval_ms"] for r in bridge.node_rate_windows()), 3000)
+
+    def test_evicted_positive_window_accepts_only_negative_evidence(self):
+        bridge = self.make_bridge()
+        bridge._init_traffic(["a", "b"], "run")
+        s = self.replay_sample
+        with patch("time.time", return_value=15):
+            bridge.ingest_traffic([s(n, end) for end in range(1000, 15001, 1000) for n in ("a", "b")])
+            self.assertNotIn(2000, bridge.fleet_windows[200])
+            invalid = s("a", 2000, capture_timing_valid=False, late_capture_packets_interval=1,
+                        reported_at_ms=15000)
+            self.assertEqual(bridge.ingest_traffic([dict(invalid, run_id="old"), dict(invalid, observer="c")]),
+                             ([], []))
+            nodes, rows = bridge.ingest_traffic([invalid, invalid, s("a", 2000)])
+            self.assertEqual(nodes, [])
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual((row["capture_timestamp"], row["observer_count"]), (2000, 0))
+            self.assertIsNone(row["tx_bytes_per_second"])
+            self.assertIsNone(row["kernel_drop_count"])
+            self.assertFalse(row["capture_timing_valid"])
+            self.assertFalse(row["complete"])
+            self.assertEqual(bridge.traffic_snapshot(history=True)[0], row)
+            self.assertEqual(bridge.traffic_snapshot()[0]["capture_timestamp"], 15000)
+            self.assertEqual(bridge.traffic_cache["a", 200]["wire_coverage_since_ms"], 3000)
+            self.assertEqual(bridge.traffic_cache["b", 200]["wire_coverage_since_ms"], 1000)
 
     def test_incomplete_capture_masks_recovery_average_and_sample_count(self):
         bridge = self.make_bridge()

@@ -36,17 +36,21 @@ Traffic samples are also appended to debug/logs/network_monitor/traffic_stats.js
 """
 
 import argparse
+import calendar
+from collections import OrderedDict, deque
 import json
 import os
 import re
 import select
 import signal
+import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
 import tempfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -74,6 +78,8 @@ CAPTURE_BATCH_SECONDS = 1
 CAPTURE_BATCH_PACKETS = 2048
 CAPTURE_BATCH_BYTES = 2 * 1024 * 1024
 CAPTURE_REPLAY_BYTES = 16 * 1024 * 1024
+CAPTURE_RING_FILES = 32
+CORRECTION_WINDOWS = 256
 
 
 def port_to_domain(port: int) -> Optional[int]:
@@ -130,17 +136,19 @@ class TrafficAccumulator:
         self.interval_ms = interval_ms
         self.settle_ms = settle_ms
         self.next_window = start_ms // interval_ms * interval_ms if start_ms is not None else None
+        self.first_window = self.next_window
         self.closed_before = self.next_window
+        self.processed_through_ms = None
+        self.finalized = OrderedDict()
+        self.late_windows = {}
         self.windows = {}
         self.pending_fragments = {}
         self.gap_windows = set()
         self.gap_started = start_ms
         self.late_packets = 0
-        self.previous_late_packets = 0
         self.invalid_windows = {}
-        self.unassigned_invalid_rows = 0
-        self.previous_unassigned_invalid_rows = 0
-        self.previous_orphan_packets = 0
+        self.orphan_windows = {}
+        self.tx_fragment_error_windows = set()
         self.capture_status = "starting"
         self.capture_error = None
         self.capture_restarts = 0
@@ -148,6 +156,22 @@ class TrafficAccumulator:
         self.capture_gap_at_ms = 0
         self.orphan_fragment_packets = 0
         self.orphan_fragment_bytes = 0
+        self.capture_loss_summary = None
+
+    def processed_through(self, timestamp_ms):
+        """Only the capture worker may advance this, after decoding a producer fence."""
+        with self.lock:
+            if self.processed_through_ms is None or timestamp_ms > self.processed_through_ms:
+                self.processed_through_ms = timestamp_ms
+
+    def _late(self, window, count):
+        self.late_packets += count
+        if window not in self.finalized:
+            # A record from before monitor startup has no published window.
+            if self.first_window is not None and window >= self.first_window:
+                raise RuntimeError(f"Late frame predates retained capture windows: {window}")
+            return
+        self.late_windows[window] = self.late_windows.get(window, 0) + count
 
     def set_capture_status(self, status, now_ms):
         with self.lock:
@@ -165,23 +189,34 @@ class TrafficAccumulator:
 
     def hold_fragment(self, key, timestamp_ms):
         with self.lock:
-            self.pending_fragments.setdefault(key, timestamp_ms)
+            self.pending_fragments[key] = min(self.pending_fragments.get(key, timestamp_ms),
+                                              timestamp_ms)
 
     def release_fragment(self, key):
         with self.lock:
             self.pending_fragments.pop(key, None)
 
-    def note_invalid_row(self, timestamp_ms=None):
+    def note_invalid_row(self, timestamp_ms):
         with self.lock:
             self.capture_invalid_rows += 1
-            if timestamp_ms is None:
-                self.unassigned_invalid_rows += 1
-                return
             window = int(timestamp_ms) // self.interval_ms * self.interval_ms
             if self.closed_before is not None and window < self.closed_before:
-                self.late_packets += 1
+                self._late(window, 1)
             else:
                 self.invalid_windows[window] = self.invalid_windows.get(window, 0) + 1
+
+    def note_orphans(self, frames, is_local_transmit):
+        with self.lock:
+            for timestamp, size, _ in frames:
+                self.orphan_fragment_packets += 1
+                self.orphan_fragment_bytes += size
+                window = int(timestamp * 1000) // self.interval_ms * self.interval_ms
+                if self.closed_before is not None and window < self.closed_before:
+                    self._late(window, 1)
+                else:
+                    self.orphan_windows[window] = self.orphan_windows.get(window, 0) + 1
+                    if is_local_transmit:
+                        self.tx_fragment_error_windows.add(window)
 
     def add_packet(self, domain_id: int, frame_len: int, traffic_class: str,
                    is_local_transmit: bool, tx_class: str, packet_count: int = 1,
@@ -190,10 +225,9 @@ class TrafficAccumulator:
             window = int(timestamp_ms) // self.interval_ms * self.interval_ms
             if self.next_window is None or (self.closed_before is None and window < self.next_window):
                 self.next_window = window
+                self.first_window = window
             if self.closed_before is not None and window < self.closed_before:
-                self.late_packets += packet_count
-                print(f"[traffic-monitor] late frame for closed capture window {window}",
-                      file=sys.stderr)
+                self._late(window, packet_count)
                 return
             s = self.windows.setdefault(window, {}).setdefault(domain_id, empty_counters())
             s["total_packets"] += packet_count
@@ -217,6 +251,8 @@ class TrafficAccumulator:
                     for field, amount in breakdown.items():
                         s[field] += amount
             if incomplete:
+                if is_local_transmit:
+                    self.tx_fragment_error_windows.add(window)
                 s["incomplete_fragment_packets"] += packet_count
                 s["incomplete_fragment_bytes"] += frame_len
 
@@ -235,11 +271,21 @@ class TrafficAccumulator:
     def drain_ready(self, now_ms):
         """Close capture-time windows only after decoding and reassembly settle."""
         with self.lock:
-            cutoff = min([now_ms - self.settle_ms, *self.pending_fragments.values()])
-            late = self.late_packets - self.previous_late_packets
-            invalid = self.unassigned_invalid_rows - self.previous_unassigned_invalid_rows
-            orphans = self.orphan_fragment_packets - self.previous_orphan_packets
+            if self.processed_through_ms is None:
+                return []
+            cutoff = min(now_ms - self.settle_ms, self.processed_through_ms - self.settle_ms,
+                         *self.pending_fragments.values())
             result = []
+            for start, count in self.late_windows.items():
+                snapshot, original = self.finalized[start]
+                reported = max(now_ms, original["reported_at_ms"])
+                metadata = dict(
+                    original, capture_timing_valid=False, late_capture_packets=self.late_packets,
+                    late_capture_packets_interval=original["late_capture_packets_interval"] + count,
+                    reported_at_ms=reported, finalization_delay_ms=reported - original["capture_timestamp"])
+                self.finalized[start] = snapshot, metadata
+                result.append((snapshot, metadata))
+            self.late_windows.clear()
             while self.next_window is not None and self.next_window + self.interval_ms <= cutoff:
                 start, end = self.next_window, self.next_window + self.interval_ms
                 gap = start in self.gap_windows or (
@@ -248,24 +294,29 @@ class TrafficAccumulator:
                     "schema_version": 4, "capture_timestamp": end,
                     "capture_window_start_ms": start, "interval_ms": self.interval_ms,
                     "reported_at_ms": now_ms, "finalization_delay_ms": now_ms - end,
-                    "timestamp_basis": "capture", "capture_timing_valid": late == 0,
+                    "timestamp_basis": "capture", "capture_timing_valid": True,
+                    "capture_processed_through_ms": self.processed_through_ms,
+                    # The single dumpcap handle supplies loss statistics only at exit.
+                    # Never assign its lifetime count (including zero) to a live window.
+                    "kernel_drop_count": None, "capture_loss_status": "unknown",
                     "capture_status": self.capture_status, "capture_gap": gap,
                     "capture_restarts": self.capture_restarts,
                     "capture_invalid_rows": self.capture_invalid_rows,
-                    "capture_invalid_rows_interval": invalid + self.invalid_windows.pop(start, 0),
+                    "capture_invalid_rows_interval": self.invalid_windows.pop(start, 0),
                     "late_capture_packets": self.late_packets,
-                    "late_capture_packets_interval": late,
+                    "late_capture_packets_interval": 0,
                     "orphan_fragment_packets": self.orphan_fragment_packets,
-                    "orphan_fragment_packets_interval": orphans,
+                    "orphan_fragment_packets_interval": self.orphan_windows.pop(start, 0),
                     "orphan_fragment_bytes": self.orphan_fragment_bytes,
+                    "tx_fragment_error": start in self.tx_fragment_error_windows,
                 }))
+                self.tx_fragment_error_windows.discard(start)
+                self.finalized[start] = result[-1]
+                if len(self.finalized) > CORRECTION_WINDOWS:
+                    self.finalized.popitem(last=False)
                 self.gap_windows.discard(start)
                 self.next_window = end
                 self.closed_before = end
-            if result:
-                self.previous_late_packets = self.late_packets
-                self.previous_unassigned_invalid_rows = self.unassigned_invalid_rows
-                self.previous_orphan_packets = self.orphan_fragment_packets
             return result
 
 
@@ -280,19 +331,27 @@ def build_port_filter(domain_ids: List[int], max_participants: int = 32) -> str:
             f" or (ip6 and ((udp and ({clauses})) or ip6[6] == 44))")
 
 
+def _pcap_format(header):
+    fmt = {b"\xd4\xc3\xb2\xa1": ("<", 1000), b"\x4d\x3c\xb2\xa1": ("<", 1000000),
+           b"\xa1\xb2\xc3\xd4": (">", 1000), b"\xa1\xb2\x3c\x4d": (">", 1000000)}.get(header[:4])
+    if len(header) != 24 or fmt is None or struct.unpack_from(fmt[0] + "HH", header, 4) != (2, 4):
+        raise ValueError("Unsupported dumpcap PCAP header")
+    return fmt
+
+
 class CaptureBatches:
     """Replay only unfinished reassembly state into finite decoder sessions."""
 
     def __init__(self, header, accounting):
         self.header = header
+        self.endian, self.ticks_per_ms = _pcap_format(header)
         self.accounting = accounting
         self.ip_fragments = {}
         self.discovery_fragments = {}
 
-    def prune(self):
+    def prune(self, now):
         self.ip_fragments = {key: records for key, records in self.ip_fragments.items()
                              if key in self.accounting.fragments}
-        now = time.time()
         self.discovery_fragments = {
             key: group for key, group in self.discovery_fragments.items()
             if now - group["at"] <= 60}
@@ -306,8 +365,6 @@ class CaptureBatches:
         return sorted(records.items())
 
     def decode(self, records):
-        self.accounting.expire(time.time())
-        self.prune()
         prefix = self.replay()
         result = subprocess.run(
             ["tshark", "-r", "-", "-o", "rtps.enable_rtps_reassembly:TRUE"] +
@@ -331,11 +388,8 @@ class CaptureBatches:
             try:
                 row = self.accounting.process(fields.decode("utf-8"))
             except ValueError as exc:
-                try:
-                    timestamp_ms = int(float(fields.split(b"|", 1)[0].strip(b'"')) * 1000)
-                except (ValueError, OverflowError):
-                    timestamp_ms = None
-                self.accounting.accumulator.note_invalid_row(timestamp_ms)
+                sec, ticks = struct.unpack_from(self.endian + "II", record[1])
+                self.accounting.accumulator.note_invalid_row(sec * 1000 + ticks // self.ticks_per_ms)
                 print(f"[traffic-monitor] invalid capture row: {exc}", file=sys.stderr)
                 continue
             if not row:
@@ -364,94 +418,181 @@ class CaptureBatches:
                 total = (group["size"] + group["fragment_size"] - 1) // group["fragment_size"]
                 if len(group["parts"]) == total:
                     del self.discovery_fragments[key]
-        self.prune()
         self.replay()
+
+    def fence(self, timestamp_ms):
+        # Never expire fragments using decoder wall time: an already captured
+        # continuation may still be waiting behind a slow decoder.
+        self.accounting.expire(timestamp_ms / 1000)
+        self.prune(timestamp_ms / 1000)
+        self.accounting.accumulator.processed_through(timestamp_ms)
+
+
+class CaptureRing:
+    """A new dumpcap file is a producer-side fence, even on an idle interface."""
+
+    def __init__(self, directory, accounting):
+        self.directory = directory
+        self.accounting = accounting
+        self.current = None
+        self.decoder = None
+        self.sequence = 0
+
+    def opened(self, path):
+        match = re.fullmatch(r"capture_\d+_(\d{14})\.pcap", path.name)
+        if path.parent != self.directory or not match:
+            raise RuntimeError(f"Unexpected dumpcap rotation path: {path}")
+        opened_ms = calendar.timegm(time.strptime(match[1], "%Y%m%d%H%M%S")) * 1000
+        if self.current is not None:
+            # Missing file (ring overrun), truncated file, and decoder failures
+            # are fatal: none can safely be converted to an empty interval.
+            with self.current.open("rb") as stream:
+                self._decode_closed(stream)
+            self.current.unlink(missing_ok=True)
+            self.decoder.fence(opened_ms)
+        self.current = path
+
+    def _decode_closed(self, stream):
+        header = stream.read(24)
+        endian, _ = _pcap_format(header)
+        if self.decoder is None:
+            self.decoder = CaptureBatches(header, self.accounting)
+        elif self.decoder.header != header:
+            raise ValueError("Changed dumpcap PCAP header")
+        packets, packet_bytes = [], 0
+        while record := stream.read(16):
+            if len(record) != 16:
+                raise ValueError("Truncated PCAP record header")
+            size = struct.unpack_from(endian + "I", record, 8)[0]
+            if size > 262144:
+                raise ValueError("Captured frame exceeds PCAP memory limit")
+            data = stream.read(size)
+            if len(data) != size:
+                raise ValueError("Truncated PCAP frame")
+            packets.append((self.sequence, record + data))
+            self.sequence += 1
+            packet_bytes += 16 + size
+            if len(packets) >= CAPTURE_BATCH_PACKETS or packet_bytes >= CAPTURE_BATCH_BYTES:
+                self.decoder.decode(packets)
+                packets, packet_bytes = [], 0
+        if packets:
+            self.decoder.decode(packets)
+
+
+def _dumpcap_loss_summary(diagnostics):
+    """dumpcap reports these counts for its capture handle, not for individual windows."""
+    if "Can't get packet-drop statistics" in diagnostics:
+        return None
+    match = re.search(
+        r"Packets received/dropped on interface .+?: (\d+)/(\d+) "
+        r"\(pcap:(\d+)/dumpcap:(\d+)/flushed:(\d+)/ps_ifdrop:(\d+)\)", diagnostics)
+    if not match:
+        return None
+    received, total, kernel, internal, flushed, interface = map(int, match.groups())
+    if total != kernel + internal + flushed:
+        return None
+    return {"scope": "capture_session", "source": "dumpcap", "received": received,
+            "kernel_drop_count": kernel, "dumpcap_drops": internal,
+            "flushed": flushed, "interface_drops": interface}
 
 
 def _start_tshark_live(interface: str, bpf_filter: str, accumulator: TrafficAccumulator,
                        stop_event: threading.Event, local_ips: set[str],
                        domain_ids: List[int], topic_cache: Path, ready_file: Optional[Path],
-                       wire_capture=None):
-    """Keep capture continuous while bounding each decoder's packet history."""
-    capture_cmd = ["dumpcap", "-i", interface, "-P", "-q", "-f", bpf_filter, "-w", "-"]
+                       wire_capture=None, capture_root=None):
+    """One capture handle, bounded raw storage and finite decoder sessions."""
     accounting = FrameAccounting(domain_ids, local_ips, accumulator, topic_cache, wire_capture)
-    with tempfile.TemporaryFile(mode="w+t", dir="/tmp") as errors:
-        capture = subprocess.Popen(capture_cmd, stdout=subprocess.PIPE,
-                                   stderr=errors, bufsize=0)
+    owner = tempfile.TemporaryDirectory(prefix="act-capture-", dir=capture_root)
+    directory = Path(owner.name).resolve()
+    ring = CaptureRing(directory, accounting)
+    command = ["dumpcap", "-i", interface, "-P", "-q", "-f", bpf_filter,
+               "-b", f"interval:{CAPTURE_BATCH_SECONDS}", "-b", "filesize:2048",
+               "-b", f"files:{CAPTURE_RING_FILES}", "-w", str(directory / "capture.pcap")]
+    diagnostics = deque(maxlen=32)
+    pending = b""
+    try:
+        capture = subprocess.Popen(command, stderr=subprocess.PIPE, bufsize=0,
+                                   env=dict(os.environ, TZ="UTC", LC_ALL="C"))
         try:
-            pending = bytearray()
-            decoder = None
-            endian = None
-            packets, packet_bytes, sequence = [], 0, 0
-            batch_started = time.monotonic()
             while not stop_event.is_set():
-                diagnostic = os.pread(errors.fileno(), 16384, 0).decode("utf-8", errors="replace")
-                if decoder and "Capturing on" in diagnostic:
-                    accumulator.set_capture_status("live", int(time.time() * 1000))
-                    if ready_file and not ready_file.exists():
-                        ready_file.write_text("ready\n")
-                accounting.expire(time.time())
-                readable, _, _ = select.select([capture.stdout], [], [], 0.1)
-                if readable:
-                    chunk = os.read(capture.stdout.fileno(), 65536)
-                    if not chunk:
-                        if stop_event.is_set():
-                            break
-                        errors.seek(0)
-                        raise RuntimeError(
-                            f"dumpcap exited unexpectedly (status {capture.poll()}): "
-                            f"{errors.read()[-4000:]}")
-                    pending.extend(chunk)
-                elif capture.poll() is not None:
-                    raise RuntimeError(f"dumpcap exited unexpectedly (status {capture.returncode})")
-                if decoder is None and len(pending) >= 24:
-                    header = bytes(pending[:24])
-                    endian = {b"\xd4\xc3\xb2\xa1": "<", b"\x4d\x3c\xb2\xa1": "<",
-                              b"\xa1\xb2\xc3\xd4": ">", b"\xa1\xb2\x3c\x4d": ">"}.get(header[:4])
-                    if endian is None or struct.unpack_from(endian + "HH", header, 4) != (2, 4):
-                        raise ValueError("Unsupported dumpcap PCAP header")
-                    decoder = CaptureBatches(header, accounting)
-                    del pending[:24]
-                while decoder and len(pending) >= 16:
-                    size = struct.unpack_from(endian + "I", pending, 8)[0]
-                    if size > 262144:
-                        raise ValueError("Captured frame exceeds PCAP memory limit")
-                    if len(pending) < 16 + size:
+                readable, _, _ = select.select([capture.stderr], [], [], 0.1)
+                if not readable:
+                    continue
+                chunk = os.read(capture.stderr.fileno(), 16384)
+                if not chunk:
+                    if stop_event.is_set():
                         break
-                    packets.append((sequence, bytes(pending[:16 + size])))
-                    sequence += 1
-                    packet_bytes += 16 + size
-                    del pending[:16 + size]
-                    if len(packets) >= CAPTURE_BATCH_PACKETS or packet_bytes >= CAPTURE_BATCH_BYTES:
-                        decoder.decode(packets)
-                        packets, packet_bytes = [], 0
-                        batch_started = time.monotonic()
-                if packets and time.monotonic() - batch_started >= CAPTURE_BATCH_SECONDS:
-                    decoder.decode(packets)
-                    packets, packet_bytes = [], 0
-                    batch_started = time.monotonic()
+                    raise RuntimeError(f"dumpcap exited unexpectedly (status {capture.poll()}): "
+                                       + "\n".join(diagnostics)[-4000:])
+                lines = (pending + chunk).split(b"\n")
+                pending = lines.pop()
+                if len(pending) > 16384:
+                    raise ValueError("Oversize dumpcap diagnostic")
+                for raw in lines:
+                    line = os.fsdecode(raw)
+                    if line.startswith("File: "):
+                        ring.opened(Path(line[6:]))
+                        if accumulator.capture_status != "live":
+                            accumulator.set_capture_status("live", int(time.time() * 1000))
+                            if ready_file:
+                                ready_file.write_text("ready\n")
+                    else:
+                        diagnostics.append(line)
         finally:
             if capture.poll() is None:
                 capture.terminate()
             try:
-                capture.wait(timeout=3)
+                _, tail = capture.communicate(timeout=3)
             except subprocess.TimeoutExpired:
                 capture.kill()
-                capture.wait()
-            capture.stdout.close()
-            accounting.save_topics()
+                _, tail = capture.communicate()
+            diagnostic = "\n".join(diagnostics) + "\n" + os.fsdecode(pending + tail)
+            accumulator.capture_loss_summary = _dumpcap_loss_summary(diagnostic)
+            print("[traffic-monitor] capture_session_loss=" +
+                  json.dumps(accumulator.capture_loss_summary), flush=True)
+    finally:
+        owner.cleanup()
+        accounting.save_topics()
 
 
-def _post_stats(url: str, payload: List[dict]) -> bool:
-    """POST a JSON array of stats samples to the bridge. Returns True on success."""
+def _post_stats(url: str, payload) -> bool:
     data = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=data,
                                 headers={"Content-Type": "application/json"},
                                 method="POST")
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
-            return resp.status == 204
-    except Exception:
+            if resp.status == 204:
+                return True
+            print(f"[traffic-monitor] POST {url}: unexpected HTTP {resp.status}", file=sys.stderr)
+    except urllib.error.HTTPError as error:
+        print(f"[traffic-monitor] POST {url}: HTTP {error.code}: "
+              f"{error.read(256).decode(errors='replace')}", file=sys.stderr)
+    except OSError as error:
+        print(f"[traffic-monitor] POST {url}: {error}", file=sys.stderr)
+    return False
+
+
+class PendingTraffic:
+    """Retry immutable capture windows in capture order after a failed POST."""
+
+    def __init__(self, domain_count):
+        self.capacity = 8 * domain_count
+        self.rows = []
+
+    def publish(self, url, batch):
+        self.rows.extend(batch)
+        if not self.rows:
+            return True
+        if _post_stats(url, self.rows):
+            self.rows.clear()
+            return True
+        overflow = len(self.rows) - self.capacity
+        if overflow > 0:
+            print(f"[traffic-monitor] resend buffer full: {overflow} unacknowledged "
+                  f"windows expired through {self.rows[overflow - 1]['capture_timestamp']} ms",
+                  file=sys.stderr)
+            del self.rows[:overflow]
         return False
 
 
@@ -472,21 +613,47 @@ EMANE_MAC_COUNTERS = {
 
 
 def read_emane_mac_counters(nem_id: int) -> Optional[Dict[str, int]]:
-    """Read cumulative RF Pipe MAC transmit counters from the local EMANE daemon."""
-    try:
-        result = subprocess.run(
-            ["emanesh", "localhost", f"get stat {nem_id} mac"],
-            text=True, capture_output=True, timeout=3, check=True)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    """Query the local control port, without starting an emanesh process per window."""
+    from emane.shell import remotecontrolportapi_pb2 as api
+    from google.protobuf.message import DecodeError
 
-    counters = {}
-    for emane_name, output_name in EMANE_MAC_COUNTERS.items():
-        match = re.search(rf"\b{re.escape(emane_name)}\s*=\s*(\d+)", result.stdout)
-        if match is None:
-            return None
-        counters[output_name] = int(match.group(1))
-    return counters
+    def query(sock, stream, request):
+        body = request.SerializeToString()
+        sock.sendall(struct.pack("!I", len(body)) + body)
+        header = stream.read(4)
+        if len(header) != 4:
+            raise ValueError("truncated EMANE response header")
+        length, = struct.unpack("!I", header)
+        if not 0 < length <= 1024 * 1024:
+            raise ValueError("invalid EMANE response length")
+        body = stream.read(length)
+        response = api.Response.FromString(body)
+        if (len(body) != length or not response.IsInitialized() or
+                response.reference != request.sequence or response.type != api.Response.TYPE_RESPONSE_QUERY
+                or response.query.type != request.query.type):
+            raise ValueError("unexpected EMANE control-port response")
+        return response.query
+
+    try:
+        with socket.create_connection(("127.0.0.1", 47000), timeout=3) as sock, sock.makefile("rb") as stream:
+            req = api.Request(sequence=1, type=api.Request.TYPE_REQUEST_QUERY)
+            req.query.type = api.TYPE_QUERY_MANIFEST
+            manifest = query(sock, stream, req).manifest
+            mac, = [c.buildId for nem in manifest.nems if nem.id == nem_id for c in nem.components
+                    if c.type == api.Response.Query.Manifest.NEM.Component.TYPE_COMPONENT_MAC]
+            req.sequence = 2
+            req.query.type = api.TYPE_QUERY_STATISTIC
+            req.query.statistic.buildId = mac
+            req.query.statistic.names.extend(EMANE_MAC_COUNTERS)
+            stats = query(sock, stream, req).statistic
+            if stats.buildId != mac:
+                raise ValueError("EMANE statistic response belongs to a different layer")
+            values = {e.name: e.value.u64Value for e in stats.elements
+                      if e.value.type == api.Any.TYPE_ANY_UINT64 and e.value.HasField("u64Value")}
+            return {field: values[name] for name, field in EMANE_MAC_COUNTERS.items()}
+    except (OSError, ValueError, DecodeError, KeyError) as error:
+        print(f"[traffic-monitor] EMANE NEM {nem_id} MAC query: {error}", file=sys.stderr)
+        return None
 
 
 def counter_delta(current: Dict[str, int], previous: Dict[str, int]) -> Dict[str, int]:
@@ -560,6 +727,8 @@ def main():
 
     domain_ids = [int(d.strip()) for d in args.domains.split(",")]
     observer = args.observer or os.uname().nodename
+    run_id = os.environ.get("ACT_RUN_ID")
+    pending = PendingTraffic(len(domain_ids))
     dashboard_url = args.dashboard_url.rstrip("/")
     post_url = dashboard_url + "/api/traffic_stats"
     emane_post_url = dashboard_url + "/api/emane_stats"
@@ -638,14 +807,14 @@ def main():
                         **metadata,
                         "domain_id": d,
                         "observer": observer,
-                        "kernel_drop_count": None,
+                        **({"run_id": run_id} if run_id else {}),
                         "wire_delivery_enabled": wire_capture is not None,
                         "wire_incomplete_fragments": wire_capture.incomplete_fragments if wire_capture else 0,
                         "wire_unknown_destinations": wire_capture.unknown_destinations if wire_capture else 0,
                         **snapshot.get(d, empty_counters()),
                     })
 
-            posted = _post_stats(post_url, batch)
+            posted = pending.publish(post_url, batch)
             emane_sample = None
             if args.emane_nem_id is not None:
                 emane_sample = emane_sampler.poll()
@@ -655,6 +824,7 @@ def main():
             output.write(json.dumps({
                 "capture_interface": args.interface,
                 "dashboard_posted": posted,
+                "pending_traffic_windows": len(pending.rows),
                 "samples": batch,
                 "emane_mac_tx": emane_sample,
             }, separators=(",", ":")) + "\n")

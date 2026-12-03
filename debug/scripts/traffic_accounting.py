@@ -20,6 +20,7 @@ CONTROL_SUBMESSAGES = {0x06, 0x07, 0x08, 0x12, 0x13, 0x17, 0x19,
                        0x1a, 0x1b, 0x1c, 0x1d, 0x1e}
 # Keep retired probe captures classified as infrastructure for historical reports.
 INFRASTRUCTURE_TOPICS = {"RouterHealth", "RouterConfig", "RouterLinkProbe", "ActRouterDiagnostics"}
+SIX_TOPICS = {"P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"}
 PERIODIC_APPLICATION_TOPICS = {"PlatformStatus", "PlatformData", "PlatformMissionStatus",
                               "PlatformWaypointStatus", "PlatformDetailStatus", "PlatformDebugStatus",
                               "PlatformThrusterStatus", "PlatformPowerStatus"}
@@ -158,8 +159,6 @@ class FrameAccounting:
         self.topics = {}
         self.topic_cache = Path(topic_cache) if topic_cache else None
         self.wire_capture = wire_capture
-        self.orphan_packets = 0
-        self.orphan_bytes = 0
         self.last_saved = 0
         self.dirty = False
         if self.topic_cache and self.topic_cache.exists():
@@ -174,6 +173,13 @@ class FrameAccounting:
                 raise ValueError(f"Invalid topic cache: {self.topic_cache}")
             self.topics = {key: value for key, value in saved.items()
                            if time.time() - value["seen_at"] < 86400}
+        self._index_families()
+
+    def _index_families(self):
+        self.families = {}
+        for key, entry in self.topics.items():
+            if entry["topic"] in SIX_TOPICS:
+                self.families.setdefault(key[:-8], set()).add(entry["topic"])
 
     def save_topics(self):
         if not self.topic_cache or not self.dirty:
@@ -198,11 +204,18 @@ class FrameAccounting:
                 logging.warning("Invalid SEDP endpoint GUID; retaining unknown attribution")
                 continue
             if int(guid[-2:], 16) in WRITER_KINDS:
-                self.topics[f"{domain}:{guid}"] = {"topic": topic, "seen_at": timestamp}
+                key = f"{domain}:{guid}"
+                old = self.topics.get(key)
+                self.topics[key] = {"topic": topic, "seen_at": timestamp}
+                if old and old["topic"] != topic and old["topic"] in SIX_TOPICS:
+                    self._index_families()
+                elif topic in SIX_TOPICS:
+                    self.families.setdefault(key[:-8], set()).add(topic)
                 self.dirty = True
         if len(self.topics) > 10000:
             self.topics = dict(sorted(self.topics.items(),
                                      key=lambda item: item[1]["seen_at"])[-10000:])
+            self._index_families()
 
     def _tx_class(self, domain, prefix, entity_text, submessage_text, ranges=None):
         entities = entity_ids(entity_text)
@@ -230,20 +243,17 @@ class FrameAccounting:
         entity = int(guid[-8:], 16)
         if is_discovery_entity(entity):
             return "discovery"
-        six_topics = {"P1_Event", "P1_Periodic", "P2_Event", "P2_State",
-                      "P2_Periodic", "P3_Periodic"}
-        names = {value["topic"] for key, value in self.topics.items()
-                 if key.startswith(f"{domain}:{guid[:24]}")}
         key = f"{domain}:{guid}"
+        six_topic_writer = self.families.get(key[:-8]) == SIX_TOPICS
         entry = self.topics.get(key)
-        if entry is None and guid[24:26] == "80" and six_topics <= names:
+        if entry is None and guid[24:26] == "80" and six_topic_writer:
             candidates = []
             for channel in (1, 2):
                 base = entity - (channel << 8)
                 if base < 0:
                     continue
                 candidate = self.topics.get(f"{domain}:{guid[:24]}{base:08x}")
-                if candidate and candidate["topic"] in six_topics:
+                if candidate and candidate["topic"] in SIX_TOPICS:
                     candidates.append(candidate)
             if len(candidates) == 1:
                 entry = candidates[0]
@@ -257,7 +267,7 @@ class FrameAccounting:
         if topic in {"P2_Periodic", "P3_Periodic"}:
             return periodic_original_role(sample)
         if topic in {"P1_Event", "P1_Periodic"}:
-            if six_topics <= names:
+            if six_topic_writer:
                 return "overhead"
             return "unclassified"
         if topic in {"Event", "State", "Status", "Periodic", "Telemetry"}:
@@ -371,10 +381,7 @@ class FrameAccounting:
                     self._emit(group["domain"], key[0], size, timestamp,
                                "unknown", "unknown", incomplete=True)
             else:
-                self.orphan_packets += group["packets"]
-                self.orphan_bytes += group["bytes"]
-                self.accumulator.orphan_fragment_packets = self.orphan_packets
-                self.accumulator.orphan_fragment_bytes = self.orphan_bytes
+                self.accumulator.note_orphans(group["frames"], key[0] in self.local_ips)
             self.accumulator.release_fragment(key)
         if self.dirty and now - self.last_saved >= 5:
             self.save_topics()
@@ -426,10 +433,8 @@ class FrameAccounting:
         if fragmented:
             key = (row["ip.src"], row["ip.dst"], row["ip.id"])
             group = self.fragments.setdefault(key, {
-                "at": timestamp, "domain": None, "bytes": 0, "packets": 0, "frames": []})
+                "at": timestamp, "domain": None, "frames": []})
             self.accumulator.hold_fragment(key, int(timestamp * 1000))
-            group["bytes"] += size
-            group["packets"] += 1
             group["frames"].append((timestamp, size, span))
             if row["ip.frag_offset"] == "0" and row["data.data"]:
                 payload = bytes.fromhex(row["data.data"].replace(":", ""))
@@ -446,14 +451,16 @@ class FrameAccounting:
         frame_class = classify_packet(row["rtps.sm.wrEntityId"], row["rtps.sm.id"])
         ranges = None
         payload = b""
-        if row["udp.payload"]:
+        is_tx = row["ip.src"] in self.local_ips
+        if is_tx and row["udp.payload"]:
             try:
                 payload = bytes.fromhex(row["udp.payload"].replace(":", ""))
                 ranges = self._payload_ranges(domain, payload)
             except ValueError as exc:
                 logging.warning("Cannot classify RTPS payload: %s", exc)
-        tx_class = self._tx_class(domain, row["rtps.guidPrefix.src"],
-                                 row["rtps.sm.wrEntityId"], row["rtps.sm.id"], ranges)
+        tx_class = (self._tx_class(domain, row["rtps.guidPrefix.src"],
+                                   row["rtps.sm.wrEntityId"], row["rtps.sm.id"], ranges)
+                    if is_tx else None)
         for captured_at, frame_size, frame_span in group["frames"] if group else [(timestamp, size, span)]:
             breakdown = (self._frame_breakdown(frame_size, frame_span, ranges, len(payload))
                          if ranges is not None else None)

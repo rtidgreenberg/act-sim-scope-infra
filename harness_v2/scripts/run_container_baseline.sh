@@ -352,6 +352,7 @@ $(container_user_yaml)
       NODE_ROLE: platform
       NODE_ID: "${id}"
       NODE_NAME: Platform_${id}
+      PLATFORM_DDS_RESTART: "$((EMANE_ENABLED && WITH_DASHBOARD))"
 $(platform_router_name_yaml "$id")
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml

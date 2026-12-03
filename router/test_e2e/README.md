@@ -165,6 +165,26 @@ python3 -m pytest -vv -p no:cacheprovider router/test_e2e/test_mission_workflow.
 The contract flag selects physical Event/Status delivery rows; command ACKs,
 LAN mission state, motion, team behavior and recovery assertions are unchanged.
 Without that flag the same tests retain legacy wire-topic expectations.
+For a six-platform native Routing Service run, set `MISSION_PLATFORM_COUNT=6`,
+`MISSION_ROUTER_BACKEND=routing_service` and `MISSION_WAN_CONTRACT=six_topic_union`.
+Mission and ACK use `P2_Event`; navigation uses `P2_Periodic`. Always-on platform
+publication does not imply C2 subscribes to every report: verify fresh selected
+originals in Idle and Mission, and restore pre-test idle selections on cleanup.
+
+Two standalone Playwright scripts exercise an **owned, idle** dashboard (not
+collected by pytest). Run each serially with `--skip-mesh --dashboard-port PORT`:
+`test_team_assignment_e2e.py` assigns/removes a team through the mesh menu and
+checks the confirmed squad, node fill and detail; `test_status_resolution_e2e.py`
+toggles a requested topic on native deployments and checks writer verification
+and a fresh displayed sample. On legacy deployments, where there is no mode
+menu, it drives a real mission and the debug management API, checking the
+rendered route states and fresh original reports. Both accept `--screenshot-dir DIR`.
+Without `--skip-mesh`, each script self-launches the legacy custom-router EMANE
+mesh. Set `CONNEXT_SHARED_DIR` to the license directory first. The scripts refuse
+existing baseline Compose projects, generate a unique `debug/mesh_runs/standalone-legacy-*`
+workdir, and tear down only after verifying that project still belongs to it.
+Self-launch requires exclusive use of the harness's shared per-node artifact roots.
+
 The mission contract regressions also require zero speed and a matching navigation
 state on the first `COMPLETE` or `CANCELLED` update, without waiting for another
 simulation tick. Completion is checked with and without onboard navigation.

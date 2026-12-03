@@ -1,7 +1,5 @@
 """Read-only system configuration, source selection, API and browser contracts."""
 
-import ast
-import asyncio
 import json
 import re
 import tempfile
@@ -12,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from gui.mesh_dashboard.server.system_config import duration, load_system_config
+from gui.mesh_dashboard.tests.http_fixture import http_bridge_module
 
 ROOT = Path(__file__).resolve().parents[3]
 STATIC = ROOT / "gui/mesh_dashboard/static"
@@ -197,18 +196,11 @@ class NativeSystemConfigurationTests(unittest.TestCase):
 
 class SystemConfigurationApiTests(unittest.IsolatedAsyncioTestCase):
     async def test_get_returns_snapshot_and_mutations_are_not_supported(self):
-        from aiohttp import web
         from aiohttp.test_utils import TestClient, TestServer
 
-        path = ROOT / "gui/mesh_dashboard/server/mesh_bridge.py"
-        build_app = next(node for node in ast.parse(path.read_text()).body
-                         if isinstance(node, ast.FunctionDef) and node.name == "build_app")
-        namespace = {"DdsBridge": object, "Path": Path, "web": web, "asyncio": asyncio,
-                     "EmaneConfiguration": Mock}
-        exec(compile(ast.Module(body=[build_app], type_ignores=[]), str(path), "exec"), namespace)
         bridge = Mock()
         bridge.system_config = {"available": True, "sections": []}
-        app = namespace["build_app"](bridge, STATIC)
+        app = http_bridge_module().build_app(bridge, STATIC)
         async with TestClient(TestServer(app)) as client:
             response = await client.get("/api/system_config")
             self.assertEqual(response.status, 200)

@@ -4,6 +4,13 @@ import time
 from pathlib import Path
 
 
+def sample_key(event):
+    # Native router heartbeat numbers start again at one in a new DDS session.
+    # Both ends record the original heartbeat send timestamp, not their local arrival time.
+    stamp = event["sent_at_ns"] if event["topic"] == "RouterHealth" else 0
+    return event["topic"], event["source_node"], event["sequence"], stamp
+
+
 class DeliveryAudit:
     def __init__(self, node_name, run_id):
         debug_dir = os.environ.get("NODE_DEBUG_DIR")

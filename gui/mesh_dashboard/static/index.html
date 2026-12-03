@@ -80,6 +80,7 @@
             scrollbar-gutter: stable; overflow-anchor: none; }
   .edge-detail-empty { padding: 10px 12px; color: #8a94a6; line-height: 1.4; }
   .edge-detail-section { padding: 9px 12px; border-bottom: 1px solid #232a34; }
+  .edge-detail-side { margin: 8px 0 4px; font-weight: 600; }
   .edge-detail-title { color: #e6e8eb; font-weight: 700; margin-bottom: 6px; }
   .edge-detail-subtitle { color: #8a94a6; font-weight: 500; }
   .edge-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -88,15 +89,19 @@
   .edge-detail-row .v { color: #e6e8eb; min-width: 0; max-width: 65%; flex-shrink: 0; overflow: hidden;
             text-overflow: ellipsis; font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
   .edge-detail-row.warn .v { color: #e0b84d; }
+  .edge-detail-row.repair .v { color: #ff9138; }
   .edge-detail-row.bad .v { color: #e6553a; }
   .message-age.warn { color: #e0b84d; font-weight: 700; }
   .edge-detail-direction { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .edge-detail-repair-note { margin-top: 6px; min-height: 14px; color: #e0b84d; }
   .edge-detail-table-scroll { overflow-x: auto; }
-  .edge-detail-table { width: 100%; min-width: 620px; table-layout: fixed; border-collapse: collapse; color: #d5d9df; font-variant-numeric: tabular-nums; }
+  .edge-table-controls { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  .edge-detail-table { width: 100%; min-width: 910px; table-layout: fixed; border-collapse: collapse; color: #d5d9df; font-variant-numeric: tabular-nums; }
   .edge-detail-table th, .edge-detail-table td { border-bottom: 1px solid #252c37; padding: 4px 6px; text-align: right;
             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .edge-detail-table th:first-child, .edge-detail-table td:first-child { width: 30%; text-align: left; }
+  .edge-detail-table th:last-child { width: 140px; }
+  .edge-detail-table th:nth-last-child(2) { width: 110px; }
   .edge-detail-table th { color: #8a94a6; font-size: 11px; font-weight: 600; }
   #topology-controls { position: fixed; left: 0; top: 38px; z-index: 10; padding: 8px 14px;
             background: #1c222c; border-right: 1px solid #2c3542; border-bottom: 1px solid #2c3542;
@@ -131,10 +136,16 @@
   #ctx-menu { max-height: 48vh; max-width: min(295px, 98vw); overflow: auto; }
   #ctx-menu .requested-topics, #ctx-menu .topic-feedback {
     padding: 3px 14px; overflow-wrap: anywhere; }
-  #ctx-menu .topic-feedback:empty { display: none; }
+  #ctx-menu:has(.requested-topics[open]) { width: 295px; scrollbar-gutter: stable; }
+  #ctx-menu .topic-feedback, #ctx-menu .topic-evidence {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ctx-menu .topic-feedback { min-height: 1.6em; }
+  #ctx-menu .requested-topics:not([open]) + .topic-feedback:empty { display: none; }
   #ctx-menu summary, #ctx-menu label:has(input:enabled) { cursor: pointer; }
   #ctx-menu label, #ctx-menu small { display: block; }
   #ctx-menu small { color: #a7b0c0; margin-left: 24px; }
+  #ctx-menu .platform-restart { padding: 4px 14px; }
+  .platform-restart [role=status] { white-space: pre-line; overflow-wrap: anywhere; }
   #detail .detail-row { display: flex; justify-content: space-between; gap: 12px;
                         padding: 3px 0; border-bottom: 1px solid #232a34; }
   #detail .detail-row .k { color: #8a94a6; white-space: nowrap; }
@@ -481,8 +492,9 @@
 <div id="legend">
   <span><i style="background:#e0b84d"></i> observer</span>
   <span><i style="background:#75c991"></i> receiving</span>
-  <span><i style="background:#e0b84d"></i> degraded</span>
-  <span><i style="background:#e6553a"></i> no receives/errors</span>
+  <span><i style="background:#e0b84d"></i> drops / loss</span>
+  <span><i style="background:#ff9138"></i> reliable delivery issue</span>
+  <span><i style="background:#e6553a"></i> timed out</span>
   <span><span class="arrow solid" style="border-color:#8a94a6;"></span> direct roster</span>
   <span><span class="arrow dashed" style="border-color:#8a94a6;"></span> peers_seen</span>
   <span><i style="background:transparent;border:2px solid #3aa655;width:6px;height:6px;"></i> green ring = direct peer</span>
@@ -495,7 +507,7 @@
 <section id="activity-panel" class="collapsed" aria-label="Link activity drawer" aria-live="polite">
   <div class="activity-header"><span class="activity-title"><button id="activity-toggle" type="button" title="Expand link activity drawer" aria-expanded="false" aria-controls="activity-body"><span class="activity-toggle-icon" aria-hidden="true">◂</span><span>Link activity</span></button></span><span id="activity-count" class="activity-count">0</span></div>
   <div id="activity-body">
-    <div class="activity-controls"><select id="activity-link-select" aria-label="Inspect link"><option value="">Inspect link</option></select><select id="activity-filter" aria-label="Activity type"><option value="all">All</option><option value="sample">Samples</option><option value="hb">Heartbeats</option><option value="nack">NACKs</option><option value="repair">Repair</option><option value="issue">Issues</option></select><select id="activity-topic-filter" aria-label="Activity topic"><option value="all">All topics</option></select><select id="activity-platform-filter" aria-label="Activity platform"><option value="all">All platforms</option></select></div>
+    <div class="activity-controls"><select id="activity-link-select" aria-label="Inspect link"><option value="">Inspect link</option></select><select id="activity-filter" aria-label="Activity type"><option value="all">All</option><option value="sample">Samples</option><option value="hb">Heartbeats</option><option value="nack">NACKs</option><option value="repair">Repair</option><option value="duplicate">Duplicates</option><option value="issue">Issues</option></select><select id="activity-topic-filter" aria-label="Activity topic"><option value="all">All topics</option></select><select id="activity-platform-filter" aria-label="Activity platform"><option value="all">All platforms</option></select></div>
     <div id="activity-log"><div class="activity-empty">Waiting for link activity.</div></div>
   </div>
 </section>
@@ -725,9 +737,10 @@
   <div id="mission-context" role="menu" hidden></div>
 </main>
 <script src="vendor/vis-network.min.js"></script>
-<script src="traffic_rates.js?v=20261106-capture-time-v1"></script>
-<script src="mesh_graph.js?v=20261202-writer-verified-v1"></script>
-<script src="traffic_chart.js?v=20261202-tx-breakdown-v1"></script>
+<script src="traffic_rates.js?v=20261203-tx-validity"></script>
+<script src="platform_restart.js?v=20261203-shared-restarts"></script>
+<script src="mesh_graph.js?v=20261203-last-rtt"></script>
+<script src="traffic_chart.js?v=20261203-tx-validity"></script>
   <script src="operator_tabs.js?v=20261110-config-tab-v1"></script>
 <script src="config_tab.js?v=20261123-six-topic-config-v1"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>

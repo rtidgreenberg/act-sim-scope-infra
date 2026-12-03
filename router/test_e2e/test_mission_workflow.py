@@ -4,7 +4,7 @@ Run with MISSION_DASHBOARD_URL=http://localhost:8080 against an owned mesh with 
 least five platforms (MISSION_PLATFORM_COUNT defaults to 5). This mutates the live
 demo. Default router runs skip this live-container gate; map and contract tests
 remain in the same suite. No browser mission/status responses are simulated.
-Set MISSION_WAN_CONTRACT=two_topic_union for consolidated physical WAN row checks.
+Set MISSION_WAN_CONTRACT to the deployed contract for physical WAN row checks.
 """
 import os
 import math
@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from util.live_dashboard import command, get, wait_for
 
 @pytest.fixture
 def live_mission_dashboard():
@@ -42,6 +43,14 @@ def live_mission_dashboard():
                                       for boat in get(page, "/api/mission_inventory")["platforms"]))
         original = {boat["platform"]: boat["squad"] for boat in inventory}
         original_clock = {boat["platform"]: boat["time_scale"] for boat in inventory}
+        # A mission transition clears a platform's manual C2 report selections.
+        original_selections = {}
+        if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
+            for node in original:
+                snapshot = wait_for(page, lambda: (
+                    s if (s := requested_topics(page, node))["mission_state"] == "Idle" else None))
+                original_selections[node] = {r["name"]: r["selected"] for r in snapshot["topics"]
+                                             if r["editable"]}
         reset = page.request.post("/api/emane_controller", data={"reset_all": True})
         assert reset.ok, reset.text()
         assert not get(page, "/api/emane_controller")["impairments"]
@@ -87,18 +96,30 @@ def live_mission_dashboard():
                                           for boat in get(page, "/api/mission_inventory")["platforms"]))
                 hide_scenario_targets(page)
             finally:
-                browser.close()
+                try:
+                    for node, selections in original_selections.items():
+                        snapshot = wait_for(page, lambda: (
+                            s if (s := requested_topics(page, node))["mission_state"] == "Idle" else None))
+                        for row in snapshot["topics"]:
+                            if row["name"] in selections and row["selected"] != selections[row["name"]]:
+                                restored = page.request.post("/api/platform_topics", data={
+                                    "platform_node": node, "topic": row["name"], "mission_state": "Idle",
+                                    "enabled": selections[row["name"]],
+                                })
+                                assert restored.ok, restored.text()
+                                assert next(r["selected"] for r in restored.json()["topics"]
+                                            if r["name"] == row["name"]) == selections[row["name"]]
+                finally:
+                    browser.close()
 
-
-def get(page, path):
-    response = page.request.get(path)
-    assert response.ok, response.text()
-    return response.json()
 
 def wan_topic(original):
     contract = os.environ.get("MISSION_WAN_CONTRACT", "legacy")
     if contract == "legacy":
         return original
+    if contract == "six_topic_union":
+        return {"Mission": "P2_Event", "PlatformCommandAck": "P2_Event",
+                "PlatformStatus": "P2_Periodic"}[original]
     if contract not in ("two_topic_union", "three_topic_union"):
         raise ValueError(f"Unknown MISSION_WAN_CONTRACT: {contract}")
     periodic = "Periodic" if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service" else "Telemetry"
@@ -106,29 +127,29 @@ def wan_topic(original):
             "PlatformStatus": periodic if contract == "three_topic_union" else "Status"}[original]
 
 
-def wait_for(page, predicate, timeout=30):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        result = predicate()
-        if result:
-            return result
-        page.wait_for_timeout(250)
-    raise AssertionError("Live DDS state did not reach the expected condition")
+def requested_topics(page, platform):
+    return get(page, "/api/platform_topics?platform_node=" + platform)
 
-def command(page, body):
-    response = page.request.post("/api/mission_commands", data=body)
-    assert response.ok, response.text()
-    result = response.json()
-    assert not result.get("errors"), result
-    ids = {entry["command_id"] for entry in result["commands"]}
-    assert ids and len(ids) == len(result["commands"]), result
-    def accepted():
-        entries = [entry for entry in get(page, "/api/mission_commands")["commands"]
-                   if entry["command_id"] in ids]
-        return len(entries) == len(ids) and all(
-            entry["state"] in ("accepted", "accepted_late") for entry in entries)
-    wait_for(page, accepted)
-    return result
+
+def reports_observed(page, platform, state):
+    snapshot = requested_topics(page, platform)
+    if snapshot["mission_state"] != state:
+        return False
+    rows = {r["name"]: r for r in snapshot["topics"]}
+    required = ("PlatformStatus", "PlatformMissionStatus") if state == "Mission" else ("PlatformStatus",)
+    if not all(rows[name]["selected"] and not rows[name]["editable"] for name in required):
+        return False
+    for name in ("PlatformStatus", "PlatformDetailStatus", "PlatformDebugStatus", "PlatformMissionStatus"):
+        row = rows[name]
+        if row["selected"] != (name == "PlatformStatus" or state == "Mission"):
+            return False
+        if row["selected"]:
+            if not row["sample"] or row["sample"].get("source_node") != platform:
+                return False
+        elif row["sample"] is not None:
+            return False
+    return True
+
 
 def hide_scenario_targets(page):
     for target in get(page, "/api/mission_inventory")["scenario_targets"]:
@@ -363,11 +384,22 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
     default_mode = "all" if always_on else "init"
     wait_for(page, lambda: all(mode(platform) == default_mode for platform in platforms))
     if always_on:
-        wait_for(page, lambda: all(
-            get(page, "/api/platform_status?platform=" + platform).get(level)
-            for platform in platforms for level in ("init", "mission", "debug")))
+        # Exercise the automatic defaults even on a private mesh with existing
+        # idle overrides; the fixture restores its snapshot after cancellation.
+        for platform in platforms:
+            snapshot = requested_topics(page, platform)
+            assert snapshot["mission_state"] == "Idle", snapshot
+            for row in snapshot["topics"]:
+                if row["selected"] and row["name"] in (
+                        "PlatformMissionStatus", "PlatformDetailStatus", "PlatformDebugStatus"):
+                    response = page.request.post("/api/platform_topics", data={
+                        "platform_node": platform, "topic": row["name"],
+                        "mission_state": "Idle", "enabled": False,
+                    })
+                    assert response.ok, response.text()
+        wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
         assert page.locator(
-            'script[src="mesh_graph.js?v=20261202-writer-verified-v1"]').count() == 1
+            'script[src="mesh_graph.js?v=20261203-last-rtt"]').count() == 1
         assert get(page, "/api/system_config")["format"] == "routing_service_xml"
         page.locator('[data-tab="config"]').click()
         page.wait_for_function(
@@ -415,6 +447,9 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
     assign_team(page, [node], "Alpha", "TEAM_A")
     command(page, {"operation": "route", "targets": [node], "waypoints": [[32.74, -117.38]]})
     wait_for(page, lambda: mode(node) == ("all" if always_on else "mission"))
+    if always_on:
+        wait_for(page, lambda: reports_observed(page, node, "Mission") and all(
+            reports_observed(page, p, "Idle") for p in platforms if p != node))
     assert all(mode(platform) == default_mode for platform in platforms if platform != node)
     command(page, {"operation": "cancel", "targets": [node]})
     wait_for(page, lambda: phase("CANCELLED"))
@@ -428,9 +463,7 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
         response = page.request.post("/api/status_resolution", data={"platform_node": node, "mode": "init"})
         assert response.status == 400
         assert "always on" in response.text()
-        wait_for(page, lambda: all(
-            get(page, "/api/platform_status?platform=" + platform).get(level)
-            for platform in platforms for level in ("init", "mission", "debug")))
+        wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
         assert all(mode(platform) == "all" for platform in platforms)
         assert not errors and not external
         return

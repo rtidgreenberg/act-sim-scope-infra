@@ -3,7 +3,7 @@
   "use strict";
   const WINDOW_MS = 3000;
 
-  function issue(sample, network = false) {
+  function captureIssue(sample, network = false) {
     if (!sample || sample.schema_version < 3 || sample.timestamp_basis !== "capture") {
       return "Capture-time monitor required";
     }
@@ -13,13 +13,13 @@
         !Number.isFinite(sample.reported_at_ms) || sample.reported_at_ms < sample.capture_timestamp) {
       return "Invalid capture window";
     }
-    const expires = network ? sample.fresh_until_ms
-      : sample.reported_at_ms + Math.max(5000, sample.interval_ms * 3);
-    if (sample.stale || !Number.isFinite(expires) || Date.now() > expires) return "DDS capture stale";
     if (sample.capture_timing_valid !== true) return "Late capture rows";
+    if (sample.kernel_drop_count > 0 || sample.capture_loss_status === "detected") {
+      return "DDS capture incomplete";
+    }
     if (network) {
       if (!sample.complete || !sample.windows_aligned) return "Waiting for aligned DDS captures";
-      if (!sample.capture_complete) return "DDS capture incomplete";
+      if (!(sample.tx_capture_complete ?? sample.capture_complete)) return "DDS capture incomplete";
     } else if (sample.capture_status !== "live" || sample.capture_gap ||
                sample.capture_invalid_rows_interval !== 0 ||
                sample.late_capture_packets_interval !== 0 ||
@@ -30,6 +30,16 @@
     return null;
   }
 
+  function issue(sample, network = false, now = Date.now()) {
+    const problem = captureIssue(sample, network);
+    if (!sample) return problem;
+    const expires = network ? sample.fresh_until_ms
+      : Math.min(sample.reported_at_ms, sample.capture_timestamp + 3000) +
+        Math.max(5000, sample.interval_ms * 3);
+    if (sample.stale || (Number.isFinite(expires) && now > expires)) return "DDS capture stale";
+    return problem || (Number.isFinite(expires) ? null : "Invalid capture window");
+  }
+
   class History {
     constructor() {
       this.entries = [];
@@ -37,10 +47,9 @@
       this.problem = "Warming 3s capture window";
     }
 
-    add(sample, values, network = false) {
+    add(sample, values, problem = issue(sample)) {
       const previous = this.entries.at(-1);
       if (previous && sample.capture_timestamp < previous.end) return false;
-      const problem = issue(sample, network);
       if (problem || !Object.values(values).every(value => Number.isFinite(value) && value >= 0)) {
         this.entries = [];
         this.problem = problem || "DDS counters unavailable";
@@ -68,5 +77,5 @@
     }
   }
 
-  window.ACTTrafficRates = {issue, History};
+  window.ACTTrafficRates = {captureIssue, issue, History};
 })();

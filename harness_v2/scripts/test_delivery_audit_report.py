@@ -46,6 +46,16 @@ def event(kind, topic, source, sequence, node, **extra):
 
 
 class DeliveryAuditExpectationTests(unittest.TestCase):
+    def test_restarted_router_heartbeat_is_not_a_duplicate_of_an_old_session(self):
+        requirement = {"RouterHealth": MANIFEST["topics"]["PlatformStatus"]}
+        expectations = {"RouterHealth": EXPECTATIONS["PlatformStatus"]}
+        records = [event(kind, "RouterHealth", "Platform_30", 1, node, sent_at_ns=stamp)
+                   for stamp in (100, 200) for kind, node in (
+                       ("sent", "Platform_30"), ("received", "Control_20"))]
+        result = REPORT.analyze(records, [Path("events.jsonl")], [], dict(MANIFEST, topics=requirement),
+                                expectations, "r1")
+        self.assertEqual(result["topics"]["RouterHealth"]["completion_percent"], 100)
+
     def mission_navigation(self, events):
         manifest = {**MANIFEST, "run_id": "r1", "platform_receive_policy": "mission",
                     "nodes": ["control_20", "platform_30", "platform_31"]}

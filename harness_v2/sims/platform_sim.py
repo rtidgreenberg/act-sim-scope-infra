@@ -32,6 +32,7 @@ from mission_navigation import Navigator
 RUN_ID = ""
 AUDIT = None
 AUDIT_START_FILE = ""
+AUDIT_SEQUENCE_BASE = int(os.environ.get("ACT_AUDIT_SEQUENCE_BASE", "0"))
 MISSION_PAYLOAD_VERSION = 1
 MISSION_OPERATIONS = {"route", "replace_route", "cancel", "return_to_base", "set_time_scale"}
 MAX_MISSION_WAYPOINTS = 64
@@ -543,7 +544,7 @@ class PlatformSim:
         sample["heartbeat_seq"] = seq
         sample["run_id"] = RUN_ID
         sample["source_node"] = self.args.source
-        sample["audit_sequence"] = seq
+        sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
         sample["sent_at_ns"] = time.time_ns()
         sample["timestamp"] = int(time.time() * 1_000_000)
         self.platform_init_status_writer.write(sample)
@@ -568,7 +569,7 @@ class PlatformSim:
         sample["comms_link_quality"] = min(100, 85 + random.randint(-5, 5))
         sample["run_id"] = RUN_ID
         sample["source_node"] = args.source
-        sample["audit_sequence"] = seq
+        sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
         sample["sent_at_ns"] = time.time_ns()
         sample["timestamp"] = int(time.time() * 1_000_000)
         self.platform_detail_status_writer.write(sample)
@@ -598,7 +599,7 @@ class PlatformSim:
             sample["mission_fuel_remaining_pct"] = max(0.0, 100.0 - seq * 0.05)
             sample["run_id"] = RUN_ID
             sample["source_node"] = self.args.source
-            sample["audit_sequence"] = seq
+            sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
             sample["sent_at_ns"] = time.time_ns()
             sample["timestamp"] = int(time.time() * 1_000_000)
             self.platform_mission_status_writer.write(sample)
@@ -631,7 +632,7 @@ class PlatformSim:
             sample["achieved"] = self.mission_phase in {"HOLDING", "COMPLETE"}
             sample["run_id"] = RUN_ID
             sample["source_node"] = self.args.source
-            sample["audit_sequence"] = seq
+            sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
             sample["sent_at_ns"] = time.time_ns()
             sample["timestamp"] = int(time.time() * 1_000_000)
             self.platform_waypoint_status_writer.write(sample)
@@ -656,7 +657,7 @@ class PlatformSim:
             sample["last_error_msg"] = "" if random.random() > 0.1 else "sensor timeout"
             sample["run_id"] = RUN_ID
             sample["source_node"] = args.source
-            sample["audit_sequence"] = seq
+            sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
             sample["sent_at_ns"] = time.time_ns()
             sample["timestamp"] = int(time.time() * 1_000_000)
             self.platform_debug_status_writer.write(sample)
@@ -679,7 +680,7 @@ class PlatformSim:
             sample["fault"] = random.random() < 0.02
             sample["run_id"] = RUN_ID
             sample["source_node"] = args.source
-            sample["audit_sequence"] = seq
+            sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
             sample["sent_at_ns"] = time.time_ns()
             sample["timestamp"] = int(time.time() * 1_000_000)
             self.platform_thruster_status_writer.write(sample)
@@ -704,7 +705,7 @@ class PlatformSim:
             sample["time_remaining_min"] = max(0, int(480 - seq * 0.1))
             sample["run_id"] = RUN_ID
             sample["source_node"] = args.source
-            sample["audit_sequence"] = seq
+            sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
             sample["sent_at_ns"] = time.time_ns()
             sample["timestamp"] = int(time.time() * 1_000_000)
             self.platform_power_status_writer.write(sample)
@@ -733,7 +734,7 @@ class PlatformSim:
         sample["ambient_noise_db"] = 60.0 + random.uniform(-5, 5)
         sample["run_id"] = RUN_ID
         sample["source_node"] = args.source
-        sample["audit_sequence"] = seq
+        sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
         sample["sent_at_ns"] = time.time_ns()
         sample["timestamp"] = int(time.time() * 1_000_000)
         self.platform_data_writer.write(sample)
@@ -764,7 +765,7 @@ class PlatformSim:
           sample["lost"] = random.random() < 0.05
           sample["run_id"] = RUN_ID
           sample["source_node"] = args.source
-          sample["audit_sequence"] = seq
+          sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
           sample["sent_at_ns"] = time.time_ns()
           sample["timestamp"] = int(time.time() * 1_000_000)
           self.contact_report_writer.write(sample)

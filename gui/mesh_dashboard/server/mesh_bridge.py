@@ -38,7 +38,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from harness_v2.receive_policy import ReceivePolicyHistory
+from harness_v2.sims.delivery_audit import sample_key
 from gui.mesh_dashboard.server.platform_topics import ReportSamples
+from gui.mesh_dashboard.server.platform_restart import DiscoveryWindows, RestartBusy, RestartExperiments
 from gui.mesh_dashboard.server.topic_verification import verify_topics
 
 from aiohttp import web
@@ -59,11 +61,11 @@ except ModuleNotFoundError as exc:
     from gui.mesh_dashboard.server.wire_delivery import WireDelivery
     from gui.mesh_dashboard.server.delivery_config import load_delivery_config
 try:
-    from traffic_metrics import aggregate as aggregate_metrics, coherent_samples, validate_sample
+    from traffic_metrics import aggregate as aggregate_metrics, chart_record, fresh_until_ms, validate_sample
 except ModuleNotFoundError as exc:
     if exc.name != "traffic_metrics":
         raise
-    from gui.mesh_dashboard.server.traffic_metrics import aggregate as aggregate_metrics, coherent_samples, validate_sample
+    from gui.mesh_dashboard.server.traffic_metrics import aggregate as aggregate_metrics, chart_record, fresh_until_ms, validate_sample
 import rti.connextdds as dds
 try:
     from mission_planning import WaterPlanner, SQUADS, launch_position_for, SCENARIO_TARGETS, orbit_points, LOITER_RADII_M, DEFAULT_LOITER_RADIUS_M
@@ -103,6 +105,8 @@ MISSION_PLAN_TTL_MS = 300_000
 MISSION_PLAN_LIMIT = 200
 SET_REPORT_SELECTION = 6
 REPORT_COMMAND_TIMEOUT = 5
+TRAFFIC_HISTORY_MS = 8000
+TRAFFIC_INVALIDATION_LIMIT = 300  # chart points; positive replays remain limited to eight
 
 
 class MissionConflict(ValueError):
@@ -325,11 +329,7 @@ class DdsBridge:
             reader = dds.DynamicData.DataReader(subscriber, topic)
             self.platform_readers.append((level, topic_name, reader))
 
-        self.traffic_cache = {}  # (observer, domain_id) -> latest sample dict
-        self.traffic_history = {}  # (observer, domain_id) -> bounded capture-window history
-        self.traffic_observers = set(traffic_observers or [])
-        self.traffic_published_at = {}  # (observer, domain_id) -> timestamp in last aggregate
-        self.latest_traffic_aggregate = []
+        self._init_traffic(traffic_observers, os.environ.get("ACT_RUN_ID"))
         self.emane_cache = {}  # observer -> latest MAC transmit delta
         self.emane_published_at = {}  # observer -> timestamp in last aggregate
         self.latest_emane_aggregate = None
@@ -387,6 +387,7 @@ class DdsBridge:
         threading.Thread(target=self._poll_loop, daemon=True, name="dds-poll").start()
 
     def _poll_loop(self):
+        next_delivery_refresh = time.monotonic() + 1
         while not self._stop.is_set():
             for data, info in self.reader.take():
                 if not info.valid:
@@ -480,8 +481,11 @@ class DdsBridge:
                     self._broadcast({"type": "link_stats", "data": self.link_stats_snapshot()})
 
             self.poll_audit_events()
-            if self.poll_wire_events():
+            self.poll_wire_events()
+            now = time.monotonic()
+            if now >= next_delivery_refresh:
                 self._broadcast({"type": "delivery_stats", "data": self.delivery_snapshot()})
+                next_delivery_refresh = now + 1
 
             self.expire_mission_commands()
             self.reconcile_team_missions()
@@ -531,7 +535,7 @@ class DdsBridge:
             raise ValueError("Platform is not in the current run")
         return run
 
-    def _report_snapshot_locked(self, run, node):
+    def _report_snapshot_locked(self, run, node, *, since_ns=0):
         if run != self.audit_run_id or self.audit_policy_record_errors.get(run):
             raise RuntimeError("Current receive policy audit is unavailable or invalid")
         records = self.audit_policy_history.records.get((run, "Control_20"), ())
@@ -539,7 +543,7 @@ class DdsBridge:
         received = self.mesh_received_at.get("Control_20")
         age_ms = -1 if received is None else (time.monotonic() - received) * 1000
         return verify_topics(snapshot, self.cache.get("Control_20", {}), age_ms,
-                             self.delivery_config, records[-1][0])
+                             self.delivery_config, max(since_ns, records[-1][0]))
 
     def platform_topics(self, node):
         run = self._report_run(node)
@@ -597,9 +601,27 @@ class DdsBridge:
             with self.cache_lock:
                 del self.report_pending[key]
 
-    def traffic_snapshot(self):
+    def traffic_snapshot(self, history=False):
         with self.cache_lock:
-            return self._aggregate_traffic_locked()
+            return self._aggregate_traffic_locked(history=history)
+
+    def node_rate_windows(self):
+        fields = ("observer", "run_id", "domain_id", "schema_version", "timestamp_basis",
+                  "capture_timestamp", "capture_window_start_ms", "interval_ms", "reported_at_ms",
+                  "capture_restarts", "capture_timing_valid", "capture_status", "capture_gap",
+                  "capture_invalid_rows_interval", "late_capture_packets_interval",
+                  "orphan_fragment_packets_interval", "incomplete_fragment_packets",
+                  "kernel_drop_count", "capture_loss_status", "tx_bytes", "rx_bytes")
+        with self.cache_lock:
+            windows = []
+            for (_, domain), history in self.traffic_history.items():
+                if domain != 200 or not history:
+                    continue
+                cutoff = max(history) - 3000
+                for end, row in sorted(history.items()):
+                    if end > cutoff:
+                        windows.append({k: row[k] for k in fields if k in row})
+            return windows
 
     def record_router_diagnostics(self, sample):
         router = sample.get("router")
@@ -872,7 +894,7 @@ class DdsBridge:
                     required = {"event", "run_id", "node", "topic", "source_node", "sequence", "sent_at_ns"}
                     if not required.issubset(event) or event["run_id"] != self.audit_run_id:
                         continue
-                    key = (event["run_id"], event["topic"], event["source_node"], event["sequence"])
+                    key = (event["run_id"], *sample_key(event))
                     with self.cache_lock:
                         if event["event"] == "receive_policy":
                             try:
@@ -918,7 +940,9 @@ class DdsBridge:
                                    sample.get("capture_invalid_rows", 0))
                 and not sample.get("capture_gap", False)
                 and sample.get("capture_timing_valid", True)
-                and not sample.get("late_capture_packets_interval", 0))
+                and not sample.get("late_capture_packets_interval", 0)
+                and not sample.get("kernel_drop_count")
+                and sample.get("capture_loss_status") != "detected")
 
     def delivery_snapshot(self, window_ms=30_000):
         with self.cache_lock:
@@ -1021,65 +1045,224 @@ class DdsBridge:
                 "rows": sorted(rows, key=lambda row: (row["topic"], row["source"], row["recipient"])),
             }
 
-    def _aggregate_traffic_locked(self):
+    def _init_traffic(self, observers, run_id):
+        self.traffic_observers = set(observers or [])
+        self.traffic_run_id = run_id or None
+        self.discovery_windows = DiscoveryWindows(self.traffic_observers)
+        self.traffic_cache = {}  # (observer, domain) -> latest sample
+        self.traffic_history = {}  # (observer, domain) -> {window end: sample}
+        self.fleet_windows = {}  # domain -> {window end: (detail, chart)}
+        self.traffic_invalidations = {}  # domain -> bounded negative-only chart evidence
+
+    def _aggregate_traffic_locked(self, history=False):
         domains = {}
         for sample in self.traffic_cache.values():
             domains.setdefault(sample["domain_id"], {})[sample["observer"]] = sample
         result = []
+        now_ms = time.time() * 1000
         for domain, samples in sorted(domains.items()):
-            if all(sample.get("schema_version", 1) >= 3 for sample in samples.values()):
-                samples = coherent_samples(samples, self.traffic_observers, {
-                    name: self.traffic_history.get((name, domain), []) for name in samples})
-            result.append(dict(aggregate_metrics(samples, self.traffic_observers), domain_id=domain))
+            windows = self.fleet_windows.get(domain, {})
+            latest_fresh = None
+            chart = {}
+            if history:
+                for end, row in self.traffic_invalidations.get(domain, {}).items():
+                    chart[end] = dict(row, stale=now_ms > row["fresh_until_ms"])
+            for end in sorted(windows):
+                detail, compact = windows[end]
+                fresh = detail["reported_at_ms"] - 1000 <= now_ms <= detail["fresh_until_ms"]
+                if fresh:
+                    latest_fresh = detail
+                if history:
+                    chart[end] = dict(compact, stale=not fresh)
+            if latest_fresh is not None:
+                if not history:
+                    result.append(dict(latest_fresh, aggregated_at_ms=now_ms,
+                                       contributors=list(latest_fresh["contributors"]),
+                                       missing_contributors=list(latest_fresh["missing_contributors"]),
+                                       source_intervals_ms=dict(latest_fresh["source_intervals_ms"])))
+            else:
+                current = self._traffic_record(samples, domain, now_ms)
+                if history:
+                    chart.setdefault(current["capture_timestamp"], chart_record(current))
+                else:
+                    result.append(current)
+            if history:
+                result.extend(chart[end] for end in sorted(chart))
         return result
+
+    def _traffic_record(self, samples, domain, now_ms, historical=False):
+        record = aggregate_metrics(samples, self.traffic_observers, now_ms=now_ms, historical=historical)
+        return dict(record, run_id=self.traffic_run_id, domain_id=domain)
 
     def _aggregate_emane_locked(self):
         return aggregate_metrics(self.emane_cache, self.traffic_observers, mac=True)
 
-    def update_traffic(self, sample):
-        """Store one node interval and return a complete aggregate when available."""
-        validate_sample(sample)
-        domain_id, observer = sample["domain_id"], sample["observer"]
+    def _with_wire_coverage(self, sample, previous):
+        invalid = sample.get("capture_invalid_rows", 0)
+        old_invalid = previous.get("capture_invalid_rows", 0)
+        sample = dict(sample)
+        sample.setdefault("capture_invalid_rows_interval",
+                          invalid - old_invalid if invalid >= old_invalid else invalid)
+        since = None
+        if self._wire_capture_healthy(sample):
+            since = sample["capture_timestamp"]
+            if (previous.get("wire_coverage_since_ms") is not None
+                    and since - sample["interval_ms"] <= previous["capture_timestamp"] + 1
+                    and invalid >= old_invalid
+                    and sample.get("capture_restarts", 0) == previous.get("capture_restarts", 0)):
+                since = previous["wire_coverage_since_ms"]
+        return dict(sample, wire_coverage_since_ms=since)
+
+    def _ingest_traffic_locked(self, sample, now_ms):
+        name, domain, end = sample["observer"], sample["domain_id"], sample["capture_timestamp"]
+        if ((self.traffic_observers and name not in self.traffic_observers)
+                or sample.get("run_id") != self.traffic_run_id):
+            return None, None
+        key = (name, domain)
+        previous = self.traffic_cache.get(key, {})
+        latest_end = previous.get("capture_timestamp", 0)
+        history = self.traffic_history.setdefault(key, {})
+        old = history.get(end)
+        invalid = (self.traffic_run_id and sample.get("schema_version", 1) >= 3
+                   and not sample["capture_timing_valid"] and sample["late_capture_packets_interval"] > 0)
+        markers = self.traffic_invalidations.setdefault(domain, {})
+        records = self.fleet_windows.setdefault(domain, {})
+        if end <= latest_end:
+            if not self.traffic_run_id or sample.get("schema_version", 1) < 3:
+                return None, None
+            if end <= latest_end - max(TRAFFIC_HISTORY_MS, previous["interval_ms"]):
+                if not invalid:
+                    return None, None
+                return None, self._retract_evicted_window(sample, key, now_ms)
+            if old:
+                # The sole revision is one-way evidence that a finalized interval
+                # missed packets. A retry cannot change its counts or make it healthy.
+                if not (old["capture_timing_valid"] and invalid
+                        and old["capture_window_start_ms"] == sample["capture_window_start_ms"]):
+                    return None, None
+                sample = dict(old, capture_timing_valid=False,
+                              late_capture_packets_interval=sample["late_capture_packets_interval"])
+            elif end == latest_end:
+                return None, None
+        if not previous and not self.traffic_observers:
+            records.clear()  # The inferred roster grew.
+        if sample.get("schema_version", 1) < 3:
+            self.traffic_cache[key] = self._with_wire_coverage(sample, previous)
+            history.clear()
+            self.fleet_windows.pop(domain, None)
+            latest = {n: row for (n, d), row in self.traffic_cache.items() if d == domain}
+            return self.traffic_cache[key], chart_record(self._traffic_record(latest, domain, now_ms))
+
+        predecessor = previous if end > latest_end else history.get(
+            max((t for t in history if t < end), default=None), {})
+        current = history[end] = self._with_wire_coverage(sample, predecessor)
+        for later in sorted(t for t in history if t > end):
+            current = history[later] = self._with_wire_coverage(history[later], current)
+        cutoff = current["capture_timestamp"] - max(TRAFFIC_HISTORY_MS, current["interval_ms"])
+        while min(history) <= cutoff:
+            del history[min(history)]
+        self.traffic_cache[key] = current
+        node = history[end]
+        expected = self.traffic_observers or {n for n, d in self.traffic_cache if d == domain}
+        aligned = {n: self.traffic_history.get((n, domain), {}).get(end) for n in expected}
+        if old and end in records:
+            # Keep original counts even if another node has since evicted its input.
+            detail = dict(records[end][0], capture_complete=False, tx_capture_complete=False, capture_timing_valid=False,
+                          aggregated_at_ms=now_ms)
+        elif all(row and row["capture_window_start_ms"] == sample["capture_window_start_ms"]
+                 for row in aligned.values()):
+            detail = self._traffic_record(aligned, domain, now_ms, historical=True)
+            if end in markers:
+                detail.update(capture_complete=False, tx_capture_complete=False, capture_timing_valid=False)
+        else:
+            if not invalid or end in markers:
+                return node, None
+            compact = self._negative_traffic_record(sample, now_ms)
+            self._retain_invalidation(markers, compact)
+            return node, compact
+        compact = chart_record(detail)
+        records[end] = (detail, compact)
+        cutoff = max(records) - max(TRAFFIC_HISTORY_MS, detail["interval_ms"])
+        while min(records) <= cutoff:
+            del records[min(records)]
+        if invalid or end in markers:
+            self._retain_invalidation(markers, compact)
+        return node, compact
+
+    def _retract_evicted_window(self, sample, key, now_ms):
+        # A definitive negative can retract a plotted point, but cannot recreate
+        # discarded counters or advance the latest node sample.
+        end, domain = sample["capture_timestamp"], sample["domain_id"]
+        records, markers = self.fleet_windows[domain], self.traffic_invalidations[domain]
+        known = records[end][0] if end in records else markers.get(end)
+        if known and known["capture_window_start_ms"] != sample["capture_window_start_ms"]:
+            return None
+        latest_end = self.traffic_cache[key]["capture_timestamp"]
+        history = self.traffic_history[key]
+        for t, row in history.items():
+            since = row.get("wire_coverage_since_ms")
+            if t > end and since is not None and since <= end:
+                history[t] = dict(row, wire_coverage_since_ms=min(t, end + sample["interval_ms"]))
+                if t == latest_end:
+                    self.traffic_cache[key] = history[t]
+        if end in markers:
+            return None
+        if end in records:
+            detail = dict(known, capture_complete=False, tx_capture_complete=False, capture_timing_valid=False,
+                          aggregated_at_ms=now_ms)
+            compact = chart_record(detail)
+            records[end] = detail, compact
+        else:
+            compact = self._negative_traffic_record(sample, now_ms)
+        self._retain_invalidation(markers, compact)
+        return compact
+
+    def _negative_traffic_record(self, sample, now_ms):
+        return chart_record(dict(sample, scope="network", measurement_layer="ethernet",
+                                 aggregated_at_ms=now_ms, stale=False,
+                                 fresh_until_ms=fresh_until_ms(sample),
+                                 capture_complete=False, complete=False, classification_complete=False,
+                                 windows_aligned=False, observer_count=0,
+                                 expected_observer_count=len(self.traffic_observers) or None,
+                                 kernel_drop_count=None, capture_loss_status=(
+                                     "detected" if sample.get("kernel_drop_count")
+                                     or sample.get("capture_loss_status") == "detected" else "unknown")))
+
+    @staticmethod
+    def _retain_invalidation(markers, compact):
+        markers[compact["capture_timestamp"]] = compact
+        if len(markers) > TRAFFIC_INVALIDATION_LIMIT:
+            del markers[min(markers)]
+
+    def ingest_traffic(self, samples):
+        """Validate the batch first. Send only changed fleet intervals and latest node truth."""
+        for sample in samples:
+            validate_sample(sample)
+        nodes, totals = {}, {}
+        now_ms = time.time() * 1000
         with self.cache_lock:
-            previous = self.traffic_cache.get((observer, domain_id), {})
-            if sample["capture_timestamp"] <= previous.get("capture_timestamp", 0):
-                return None
-            invalid_rows = sample.get("capture_invalid_rows", 0)
-            previous_invalid_rows = previous.get("capture_invalid_rows", 0)
-            sample = dict(sample, capture_invalid_rows_interval=sample.get("capture_invalid_rows_interval", (
-                invalid_rows - previous_invalid_rows
-                if invalid_rows >= previous_invalid_rows else invalid_rows)))
-            coverage_since = None
-            if self._wire_capture_healthy(sample):
-                coverage_since = sample["capture_timestamp"]
-                interval_start = sample["capture_timestamp"] - sample["interval_ms"]
-                # One millisecond accommodates independently rounded interval/end times.
-                if (self._wire_capture_healthy(previous)
-                        and previous.get("wire_coverage_since_ms") is not None
-                        and interval_start <= previous["capture_timestamp"] + 1
-                        and invalid_rows >= previous_invalid_rows
-                        and sample.get("capture_restarts", 0) == previous.get("capture_restarts", 0)):
-                    coverage_since = previous["wire_coverage_since_ms"]
-            sample = dict(sample, wire_coverage_since_ms=coverage_since)
-            self.traffic_cache[(observer, domain_id)] = sample
-            if sample.get("schema_version", 1) >= 3:
-                history = self.traffic_history.setdefault((observer, domain_id), [])
-                history.append(sample)
-                del history[:-8]
-            current = next(row for row in self._aggregate_traffic_locked() if row["domain_id"] == domain_id)
-            observers = current["contributors"]
-            keys = {(name, domain_id) for name in observers}
-            if not keys:
-                return None
-            if any(self.traffic_cache[key].get("capture_timestamp", 0) <=
-                   self.traffic_published_at.get(key, 0) for key in keys):
-                return None
-            self.latest_traffic_aggregate = self._aggregate_traffic_locked()
-            for key in keys:
-                self.traffic_published_at[key] = (
-                    current["capture_timestamp"] if current["schema_version"] >= 3
-                    else self.traffic_cache[key].get("capture_timestamp", 0))
-            return list(self.latest_traffic_aggregate)
+            for sample in samples:
+                node, total = self._ingest_traffic_locked(sample, now_ms)
+                if sample.get("run_id") == self.traffic_run_id:
+                    self.discovery_windows.ingest(sample)
+                if node:
+                    key = (node["observer"], node["domain_id"])
+                    nodes.setdefault(key, {})[node["capture_timestamp"]] = node
+                if total:
+                    totals[total["domain_id"], total["capture_timestamp"]] = total
+            latest = []
+            for key, changed in sorted(nodes.items()):
+                current = self.traffic_cache[key]
+                end = current["capture_timestamp"]
+                earlier = [changed[t] for t in sorted(changed) if end - 3000 < t < end]
+                latest.append(dict(current, rate_backfill=earlier) if earlier else current)
+        return latest, [dict(totals[key], aggregated_at_ms=now_ms,
+                             stale=(totals[key]["stale"] or now_ms > totals[key]["fresh_until_ms"]
+                                    or totals[key].get("reported_at_ms", now_ms) > now_ms + 1000))
+                        for key in sorted(totals)]
+
+    def update_traffic(self, sample):
+        return self.ingest_traffic([sample])[1]
 
     def update_emane(self, sample):
         """Store one MAC TX delta and return an all-node aggregate when complete."""
@@ -1969,6 +2152,26 @@ class DdsBridge:
 def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     app = web.Application()
     emane_configuration = EmaneConfiguration()
+    restarts = RestartExperiments(bridge, _THIS_FILE.parents[3] / "debug")
+    restart_revision = time.time_ns() // 1000
+
+    def restart_version():
+        return {"run_id": bridge.traffic_run_id, "revision": restart_revision}
+
+    def restart_snapshot():
+        return dict(restart_version(), experiments=restarts.snapshot())
+
+    def restart_changed(_record):
+        nonlocal restart_revision
+        restart_revision = max(restart_revision + 1, time.time_ns() // 1000)
+        bridge._broadcast({"type": "platform_restarts", "data": restart_snapshot()})
+
+    restarts.on_change = restart_changed
+
+    async def close_restarts(_app):
+        await restarts.close()
+
+    app.on_cleanup.append(close_restarts)
 
     async def on_startup(_app):
         bridge.loop = asyncio.get_running_loop()
@@ -2081,11 +2284,36 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
         except (TypeError, ValueError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
 
+    async def get_platform_restarts(_request):
+        return web.json_response(restart_snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def platform_restart(request):
+        try:
+            if request.method == "POST":
+                if request.headers.get("Sec-Fetch-Site") == "cross-site":
+                    raise web.HTTPForbidden(text="Cross-site restart requests are not allowed")
+                if request.content_type != "application/json":
+                    raise web.HTTPUnsupportedMediaType(text="Expected application/json")
+                body = await request.json()
+                if not isinstance(body, dict) or set(body) != {"platform_node"}:
+                    raise ValueError("Expected platform_node only")
+                result = restarts.start(body["platform_node"])
+                return web.json_response(dict(result, **restart_version()), status=202)
+            result = restarts.status(request.query.get("platform_node"))
+            return web.json_response(dict(result, **restart_version()), headers={"Cache-Control": "no-store"})
+        except RestartBusy as exc:
+            return web.json_response({"error": str(exc)}, status=409)
+        except (TypeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except (RuntimeError, OSError) as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+
     async def websocket_handler(request):
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         bridge.ws_clients.add(ws)
         try:
+            await ws.send_json({"type": "platform_restarts", "data": restart_snapshot()})
             async for _msg in ws:
                 pass  # the client never sends anything meaningful; just wait for close
         finally:
@@ -2095,7 +2323,12 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     async def index(_request):
         return web.FileResponse(static_dir / "index.html")
 
-    async def get_traffic_stats(_request):
+    async def get_traffic_stats(request):
+        if request.query.get("history") == "1":
+            result = {"windows": bridge.traffic_snapshot(history=True)}
+            if request.query.get("nodes") == "1":
+                result["node_windows"] = bridge.node_rate_windows()
+            return web.json_response(result)
         return web.json_response(bridge.traffic_snapshot())
 
     async def get_emane_stats(_request):
@@ -2153,15 +2386,13 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
             return web.Response(status=400, text="expected JSON array")
         samples = body if isinstance(body, list) else [body]
         try:
-            for sample in samples:
-                validate_sample(sample)
+            nodes, totals = bridge.ingest_traffic(samples)
         except ValueError as exc:
             return web.Response(status=400, text=str(exc))
-        for sample in samples:
+        for sample in nodes:
             bridge._broadcast({"type": "traffic_node_stats", "data": sample})
-            aggregate = bridge.update_traffic(sample)
-            for total in aggregate or []:
-                bridge._broadcast({"type": "traffic_stats", "data": total})
+        for total in totals:
+            bridge._broadcast({"type": "traffic_stats", "data": total})
         return web.Response(status=204)
 
     async def post_emane_stats(request):
@@ -2190,6 +2421,9 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     app.router.add_get("/api/platform_status", get_platform_status)
     app.router.add_get("/api/platform_topics", platform_topics)
     app.router.add_post("/api/platform_topics", platform_topics)
+    app.router.add_get("/api/platform_restart", platform_restart)
+    app.router.add_get("/api/platform_restarts", get_platform_restarts)
+    app.router.add_post("/api/platform_restart", platform_restart)
     app.router.add_get("/api/mission_inventory", get_mission_inventory)
     app.router.add_get("/api/mission_acks", get_mission_acks)
     app.router.add_get("/api/mission_commands", get_mission_commands)

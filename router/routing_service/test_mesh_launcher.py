@@ -22,12 +22,12 @@ class MeshLauncherTests(unittest.TestCase):
             (root / "router").symlink_to(ROOT / "router", target_is_directory=True)
             (root / "harness_v2/qos").symlink_to(
                 ROOT / "harness_v2/qos", target_is_directory=True)
-            for count in (1, 6):
+            for count, dashboard in ((1, []), (6, ["--with-dashboard"])):
                 work = root / "debug/render"
                 subprocess.run(
                     ["bash", str(scripts / RUNNER.name), "render", "--emane",
                      "--router-backend", "custom", "--wan-contract", "legacy",
-                     "--platforms", str(count), "--workdir", str(work)],
+                     "--platforms", str(count), "--workdir", str(work), *dashboard],
                     env={**os.environ, "CONNEXT_SHARED_DIR": "/unused-license"},
                     check=True, capture_output=True, text=True)
                 services = yaml.safe_load((work / "compose.yaml").read_text())["services"]
@@ -36,6 +36,11 @@ class MeshLauncherTests(unittest.TestCase):
                 self.assertEqual(len(delays), count + 1)
                 self.assertEqual(delays[0], 0)
                 self.assertEqual(delays[-1], 1)
+                self.assertNotIn("PLATFORM_DDS_RESTART", services["control-20"]["environment"])
+                for name, service in services.items():
+                    if name != "control-20":
+                        self.assertEqual(service["environment"]["PLATFORM_DDS_RESTART"],
+                                         "1" if dashboard else "0")
                 for slot, delay in enumerate(delays):
                     self.assertAlmostEqual(delay, slot / count, places=8)
 

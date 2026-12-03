@@ -21,6 +21,18 @@ The `shared` directory is mounted at `/shared`; it is not copied into the
 image. It needs only `rti_license.dat`; the Docker image installs the Connext
 SDK itself. Keep the license file out of source control.
 
+In EMANE runs launched with `--with-dashboard`, each platform exposes a
+mode-0600 Unix stream socket at `/node-debug/restart.sock`. The harness accepts
+one newline-delimited JSON request per connection:
+`{"run_id":"<current run>","platform_node":"Platform_30","operation":"restart"}`.
+The owner stops only the gateway, journal subscriber, simulator and mesh-control
+processes, including native gateway descendants, before launching replacements.
+EMANE and the collector stay up. A successful response gives `accepted: true`
+and `started_at_ms` (epoch milliseconds at the start of shutdown); it confirms
+launch, not DDS rediscovery. Errors return `error` instead. A failed launch
+can be retried on the same socket. Platform-local mission and team state may
+reset; no radio reset or restoration of simulator state is implied.
+
 Set `CONNEXT_SHARED_DIR` to any license-only host directory containing `rti_license.dat`.
 The fresh-host procedure is in [../../docs/fresh-instance.md](../../docs/fresh-instance.md).
 

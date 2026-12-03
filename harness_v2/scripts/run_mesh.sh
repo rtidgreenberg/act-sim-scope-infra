@@ -231,6 +231,7 @@ do_up() {
     done
 
     if [[ "$WITH_DASHBOARD" == true ]]; then
+        export ACT_RUN_ID="host-$(date -u +%Y%m%dT%H%M%S)-$$"
         echo "[run_mesh up] launching dashboard (mesh_bridge.py) on port $DASHBOARD_PORT..."
         nohup python3 "$REPO_ROOT/gui/mesh_dashboard/server/mesh_bridge.py" \
             --domain 20 --port "$DASHBOARD_PORT" \

@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 import os
@@ -101,6 +102,8 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
             self.skipTest("Connext is required to exercise the dashboard bridge")
         self.module = module
         b = self.bridge = module.DdsBridge.__new__(module.DdsBridge)
+        b._init_traffic(["Control_20", NODE], "run")
+        b.ws_clients = set()
         b.start_poll_thread = Mock()
         b.cache_lock = threading.Lock()
         b.report_changed = threading.Condition(b.cache_lock)
@@ -139,6 +142,37 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         result.update(accepted=True, message="")
         result.update(changes)
         self.bridge._record_report_ack(result)
+
+    async def test_observers_receive_restart_state_without_opening_platform_menu(self):
+        manager = self.module.RestartExperiments
+        owner_reply = asyncio.Future()
+
+        async def owner(*_args):
+            return await owner_reply
+
+        async with self.client.ws_connect("/ws") as observer:
+            seed = await observer.receive_json(timeout=3)
+            self.assertEqual(seed["type"], "platform_restarts")
+            self.assertEqual(seed["data"]["experiments"], [])
+            with patch.object(manager, "_target", return_value=("run", "/unused", True)), \
+                    patch.object(manager, "_evidence", return_value=(
+                        "session", {"PlatformStatus": {"verification": "verified"}}, {})), \
+                    patch("gui.mesh_dashboard.server.platform_restart.restart_stack", owner):
+                reply = await self.client.post("/api/platform_restart", json={"platform_node": NODE})
+                self.assertEqual(reply.status, 202, await reply.text())
+                pending = (await observer.receive_json(timeout=3))["data"]
+                self.assertGreater(pending["revision"], seed["data"]["revision"])
+                self.assertEqual(pending["experiments"][0]["platform_node"], NODE)
+                self.assertIsNone(pending["experiments"][0]["started_at_ms"])
+                async with self.client.ws_connect("/ws") as reloaded:
+                    self.assertEqual((await reloaded.receive_json(timeout=3))["data"], pending)
+                    owner_reply.set_exception(RuntimeError("owner declined before stop"))
+                    failed = (await reloaded.receive_json(timeout=3))["data"]
+                    self.assertGreater(failed["revision"], pending["revision"])
+                    self.assertEqual(failed["experiments"][0]["state"], "failed")
+                    self.assertIsNone(failed["experiments"][0]["started_at_ms"])
+                    current = await self.client.get("/api/platform_restarts")
+                    self.assertEqual(await current.json(), failed)
 
     async def test_post_command_ack_and_authoritative_policy(self):
         b = self.bridge

@@ -1,5 +1,40 @@
 # gui/mesh_dashboard — Phase 16 v1: mesh node graph
 
+**Link detail** names the measuring router and separates its writer (outbound)
+and reader (inbound) counters from round-trip measurements. Each topic row
+also names that endpoint and shows the direction of data flow.
+In **Link detail → Full protocol statistics**, expand a topic's reader or writer
+to see its native matched-endpoint snapshot. Native totals, change values,
+sequence numbers and gauges are shown as reported, not summed across topics.
+These snapshots are published on the observer's LAN at the normal link-stat rate.
+
+Use the **Columns: Left / Right** buttons above **Per-topic link counters**
+to see columns beyond the panel width. **Reader lost (all senders)**
+shows Connext's cumulative sample-loss count since the named observer's reader
+was created. A shared reader reports the same total on each matching peer row:
+do not sum those values or attribute them to the selected sender. Writer rows
+and older telemetry show a dash. This counter does not affect link color.
+Link colors use the highest severity observed in either direction:
+
+- **Red:** a fresh direct or relayed report explicitly says `PRESENCE_DEAD`.
+  Relayed evidence ages from the reporting router's heartbeat, not the last
+  receive from the timed-out peer. An omitted peer is not a timeout.
+- **Orange:** at least one reliable sample is missing or recovered on the wire,
+  or a fresh native interval reports a reliable-match rejection, NACK,
+  retransmission, or uncommitted backlog. Match reliability comes from the
+  subscribing endpoint's QoS, not the topic name.
+- **Yellow:** at least one sample is missing on the wire, or a fresh native
+  interval reports a dropped fragment or rejected sample.
+
+Wire counts require complete capture coverage for that flow and use the rolling
+30-second window, refreshed even if no more packets arrive. With no warning, fresh receives are green; stale or quiet
+telemetry alone is gray, not evidence that the peer timed out.
+For each matched writer, the reader reports RTPS fragments received, fragments
+dropped by the reader, and fragment repair requests (NACK_FRAG) sent during
+the reporting interval. Receiving fragments is normal. None is a count of
+lost application samples, and zero does not rule out best-effort packet loss.
+Rebuild routers and deploy matching generated types and configurations together.
+
 ### Observed WAN filters
 
 Select a router (including the local observer) and expand **Observed WAN filters**.
@@ -244,10 +279,30 @@ these records cannot retroactively qualify mission-dependent application deliver
 
 The workspace tabs are **Graph**, **Mission**, **Delivery**, and **EMANE**.
 
+On a bridge that supports platform restarts, right-click a platform in the graph
+and choose **Restart platform…**. The inline confirmation names the platform
+and warns that restarting resets its mission state. Cancel makes no change.
+After confirmation, the menu shows the bridge's restart and recovery status.
+The graph badge reads **RESTARTING** in every browser during both phases,
+without opening the menu. The bridge pushes restart snapshots; the dashboard
+also fetches them on load and every three seconds to catch missed updates.
+When the experiment ends, the badge returns to the reported mission state.
+Tracking continues if you close the menu; reopen it to compare discovery TX
+bytes for that node and the fleet in the ten seconds before and after restart.
+The first post-restart bucket is the capture second containing the owner-confirmed stop;
+these totals cover that fixed window, not all discovery for the lifetime of the
+new session. Fleet TX includes discovery transmitted by responding peers.
+Missing measurements are not zero. Enable **Infrastructure stats** to see
+the marker at that stop time in the WAN chart. A request alone never marks
+the chart; a confirmed stop still counts if the subsequent recovery fails. The browser
+uses only the dashboard API; older bridges omit the restart action.
+
 Right-click a platform in the graph and expand **Requested topics** to inspect
 what C2 requests from that platform. Checked means requested, not verified or
 received. Each row separately reports the platform WAN writer's observation of
-the exact C2 reader on the configured WAN family. **Verified enabled** lists
+the exact C2 reader on the configured WAN family. Status stays on one line so
+checkboxes do not move; hover over shortened status text to read it in full.
+**Verified enabled** lists
 only requested topics that the observed filter admits from that platform.
 An ACK and a matching audit entry confirm a request, not the native filter or
 delivery. If the two disagree, the row shows both states. Missing, stale,
@@ -267,12 +322,22 @@ and inspector poll `/api/platform_topics` while open on the Graph tab.
 
 The graph starts in the C2 operator view. **Infrastructure stats** is unchecked on
 every fresh page. It controls both the entire WAN traffic panel (including WAN
-data TX) and node DDS TX/RX overlays. Enabling it shows data,
-discovery, reliability/control, and mixed/unknown chart series;
+data TX) and node DDS TX/RX overlays. The overlays use the latest three seconds
+of each node's own WAN captures, included in the chart's regular history poll
+while enabled. Polled and pushed windows are merged by node and capture time;
+either path can supply a missing window without regressing the latest reading. An incomplete
+window or stale latest sample does not produce a live rate.
+Enabling the toggle shows total TX, discovery, mesh overhead and application data;
 disabling it hides the panel and node rate overlays and returns that space to the
 mesh graph. Traffic history continues updating while hidden. Mesh presentation is DDS-only: MAC
 values are retained in diagnostic collection/API responses, not drawn as a
 competing traffic rate or used to scale the chart.
+The shared axis rounds the largest visible one-second rate up in small steps
+in kb/s. For example, a 1,674 kb/s peak uses a 1,750 kb/s ceiling, not a fixed cap.
+The bottom ruler uses capture time (UTC), with ten-second ticks and thirty-second
+labels in the five-minute view at normal width. Click a burst or restart marker
+to pin its time, then hover over another to read elapsed seconds. Click to move
+the pin or press Escape to clear it.
 It changes presentation only. RouterLinkStats, link activity, health, connected
 peers, route badges, and mission/delivery operations remain available when unchecked.
 
@@ -298,6 +363,8 @@ to keep all counters accessible. Refreshes preserve both scroll positions, and
 changing counters or repair warnings do not move the rows. Hover over clipped labels,
 values or direction summaries to see their full text; numeric precision is unchanged.
 
+**Last heartbeat RTT** shows the last accepted measurement and its age, even
+when **Samples this interval** is zero. It is not the previous interval mean.
 Interval min/mean/max require `rtt_valid=true`, `rtt_count>0`, and fresh telemetry.
 A zero count means no interval measurement, shown as `-`, not zero latency; an
 accepted zero RTT is displayed as `0 us`. Missing RTT measurements and heartbeat
@@ -345,20 +412,27 @@ The DDS values are domain-200 RTPS traffic captured at `emane0`, not native EMAN
 MAC counters and not payload-only throughput. Node rates include all captured DDS
 traffic in each direction. Network chart rates sum sender TX rates, never RX copies,
 using the latest capture window common to all expected contributors.
+Incomplete receive-side IP fragments are flagged but do not interrupt the fleet
+TX chart: those rates use sender captures. Delivery coverage still treats the
+affected interval as incomplete. A missing sender, transmit fragment error,
+or capture failure still prevents a complete fleet rate. Older monitors without
+fragment direction information retain the conservative gap behavior.
 Each chart series title appears above its three-second average; the stat blocks
 wrap on narrow screens and the graph spacing follows the rendered panel height.
+The total-rate tooltip reports node coverage and capture drops separately. The
+chart has no standing explanatory footer; warnings appear for incomplete data.
 
 Monitor schema 4 supplies the TX byte breakdown; older monitors must be restarted
 before the new chart can display rates. Schema 3 and later assign each physical
 frame to its original capture-time window,
-not the time tshark finishes decoding it. Reporting waits two seconds for decoding
-and holds windows containing unresolved IP fragments until reassembly/expiry.
-Late rows are explicitly counted and invalidate rates rather than being moved
-into the next interval. Every window intersecting a capture restart is flagged.
-Capture runs continuously through an owned `dumpcap` pipe, without five-minute
-capture restarts or raw capture files accumulating on disk. Finite `tshark`
-sessions decode batches after one second, 2,048 packets, or 2 MiB, whichever comes
-first, so decoder history cannot grow with run duration. Unfinished IPv4 fragments
+not the time tshark finishes decoding it. A single `dumpcap` handle rotates
+bounded temporary files, even when idle. Only after the decoder consumes a closed
+file can the monitor advance its processed-through timestamp. Window closure
+also waits for the settling period and unresolved IP fragments. A slow decoder
+therefore delays a reading instead of producing an apparent healthy zero. Late
+rows invalidate their original retained interval, not the next one.
+Finite `tshark` sessions decode batches of at most 2,048 packets or about 2 MiB,
+so decoder history cannot grow with run duration. Unfinished IP fragments
 and fragmented SEDP samples are replayed into the next session; replay rows never
 enter accounting or delivery events twice. The replay budget is 16 MiB; exceeding
 it fails capture explicitly rather than silently discarding reassembly state.
@@ -385,12 +459,30 @@ Node and chart averages require three contiguous seconds of valid capture covera
 gaps, restarts, invalid rows, stale sources, and incomplete network coverage clear
 the average and show unavailable/warming instead of a depressed rate. Graph lines
 break at invalid windows and missing capture intervals. Older processing-time monitors are explicitly unavailable
-until upgraded. Freshness uses the report time, while bandwidth uses capture time.
+until upgraded. Live freshness allows up to three seconds for capture processing,
+then a grace period of five seconds or three sample intervals, whichever is longer.
+A late report cannot renew that deadline. Historical rates still use capture time.
+Nodes retry unacknowledged traffic windows in capture order, retaining eight per
+monitored domain across failed posts. Expiry is logged; this is not durable
+storage. The bridge deduplicates by run, node, domain and capture timestamp
+before publication. Both launchers provide a shared per-run identity. The bridge
+retains eight seconds of node and fleet windows (80 windows at 100 ms). The
+chart shares the graph's WebSocket and polls `/api/traffic_stats?history=1` for
+compact cached chart records. Both paths update the same timestamped browser
+history, including late corrections. Freshness limits the live readout, not the
+historical line: a delayed copy of a complete capture cannot erase its point.
+Invalidated or missing captures remain gaps and are never interpolated.
+The endpoint without the query parameter retains the detailed latest snapshot.
 
 Stale/missing contributors are explicitly unavailable/partial. Packet reassembly counts
 all physical fragments in their original windows; monitor startup precedes DDS discovery and cached full
-writer identities support capture rotation/restart. Live kernel-drop counts are
-unreported, not zero; capture health means no detected parser/fragment/rotation error.
+writer identities support capture rotation/restart. On the supported `dumpcap`
+version, kernel drops are available at capture shutdown for the **whole capture**,
+not per second. The monitor logs this summary if available; a live window shows
+unknown, not zero. Neither missing contributors nor unclassified bytes are
+evidence of a kernel drop. EMANE radio counters remain a separate measurement;
+the monitor queries the local EMANE control port for the named MAC counters
+instead of spawning a shell per sample.
 Container startup waits for the canonical launcher to establish the nominal RF matrix
 before enabling DDS; use the owned mesh lifecycle rather than starting individual nodes.
 

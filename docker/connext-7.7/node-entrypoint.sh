@@ -31,6 +31,53 @@ fi
 
 mkdir -p "$LOG_DIR"
 
+dds_worker() {
+    case "$1" in
+        router)
+            if [[ "$ROUTER_BACKEND" == routing_service ]]; then
+                exec python3 "$WORKSPACE/router/routing_service/run.py" --xml "$CONFIG_PATH"
+            fi
+            exec -a "${NODE_NAME}-router-main" "$ROUTER_BINARY" --config "$CONFIG_PATH" \
+                --role "$NODE_ROLE" --node-name "$NODE_NAME" --admin-participant "${NODE_ROLE}_lan"
+            ;;
+        journal_subscriber)
+            export ACT_PARTICIPANT_NAME="${NODE_NAME}/router_journal_subscriber"
+            export ACT_PARTICIPANT_ROLE="act.journal_subscriber"
+            exec -a "${NODE_NAME}-journal-subscriber" python3 "$WORKSPACE/debug/scripts/router_journal_subscriber.py" \
+                --domain "$NODE_ID" --node-name "$NODE_NAME" --participant-name "$ACT_PARTICIPANT_NAME" \
+                --participant-role "$ACT_PARTICIPANT_ROLE" --output "$NODE_DEBUG_DIR/journal.jsonl"
+            ;;
+        simulator)
+            export ACT_PROCESS_NAME="${NODE_NAME}-${NODE_ROLE}-sim"
+            export ACT_PARTICIPANT_NAME="${NODE_NAME}/${NODE_ROLE}_sim"
+            export ACT_PARTICIPANT_ROLE="act.${NODE_ROLE}_sim"
+            if [[ "$NODE_ROLE" == control ]]; then
+                exec bash "$WORKSPACE/harness_v2/scripts/start_control_sim.sh" --id "$NODE_ID" \
+                    --destination "${SIM_DESTINATION:-Platform_30}" --verbosity "${SIM_VERBOSITY:-1}" \
+                    --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
+            fi
+            exec bash "$WORKSPACE/harness_v2/scripts/start_platform_sim.sh" --id "$NODE_ID" \
+                --destination "${SIM_DESTINATION:-Control_20}" --verbosity "${SIM_VERBOSITY:-1}" \
+                --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
+            ;;
+        mesh_control)
+            local args=()
+            [[ "$ROUTER_BACKEND" != routing_service ]] || args+=(--always-on-reports)
+            export NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml;${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml"
+            export ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_mesh_control"
+            export ACT_PARTICIPANT_ROLE="act.platform_mesh_control"
+            exec -a "${NODE_NAME}-mesh-control" python3 "$WORKSPACE/harness_v2/scripts/platform_mesh_control.py" \
+                --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME" "${args[@]}"
+            ;;
+        *) return 2 ;;
+    esac
+}
+
+if [[ "${1:-}" == --dds-worker && "$#" == 2 ]]; then
+    dds_worker "$2"
+    exit 2
+fi
+
 start_emane() {
         : "${EMANE_NEM_ID:?EMANE_NEM_ID is required when EMANE_ENABLED=1}"
         : "${EMANE_IP:?EMANE_IP is required when EMANE_ENABLED=1}"
@@ -140,7 +187,7 @@ stop_children() {
 trap stop_children TERM INT EXIT
 
 if [[ "${EMANE_TRAFFIC_MONITOR:-0}" == "1" ]]; then
-    python3 "$WORKSPACE/debug/scripts/domain_traffic_monitor.py" --domains 200 \
+    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/debug/scripts/domain_traffic_monitor.py" --domains 200 \
         --interface emane0 --observer "$NODE_NAME" \
         --emane-nem-id "${EMANE_NEM_ID:?EMANE_NEM_ID is required for EMANE monitoring}" \
         --dashboard-url "${MESH_DASHBOARD_URL:?MESH_DASHBOARD_URL is required}" \
@@ -173,65 +220,23 @@ fi
 printf 'WAN gateway startup delay: %ss\n' "$WAN_STARTUP_DELAY_SEC"
 sleep "$WAN_STARTUP_DELAY_SEC"
 
-if [[ "$ROUTER_BACKEND" == routing_service ]]; then
-    python3 "$WORKSPACE/router/routing_service/run.py" --xml "$CONFIG_PATH" \
-        > "$LOG_DIR/router.log" 2>&1 &
-else
-    bash -c 'exec -a "$0" "$@"' "${NODE_NAME}-router-main" \
-        "$ROUTER_BINARY" --config "$CONFIG_PATH" --role "$NODE_ROLE" \
-        --node-name "$NODE_NAME" \
-        --admin-participant "${NODE_ROLE}_lan" > "$LOG_DIR/router.log" 2>&1 &
-fi
-PIDS+=("$!")
-
-ACT_PARTICIPANT_NAME="${NODE_NAME}/router_journal_subscriber" \
-ACT_PARTICIPANT_ROLE="act.journal_subscriber" \
-    bash -c 'exec -a "$0" python3 "$@"' "${NODE_NAME}-journal-subscriber" \
-    "$WORKSPACE/debug/scripts/router_journal_subscriber.py" \
-    --domain "$NODE_ID" --node-name "$NODE_NAME" \
-    --participant-name "${NODE_NAME}/router_journal_subscriber" \
-    --participant-role "act.journal_subscriber" \
-    --output "$NODE_DEBUG_DIR/journal.jsonl" \
-    > "$LOG_DIR/journal_subscriber.log" 2>&1 &
-PIDS+=("$!")
-
-if [[ "$NODE_ROLE" == "control" ]]; then
-    ACT_PROCESS_NAME="${NODE_NAME}-control-sim" \
-    ACT_PARTICIPANT_NAME="${NODE_NAME}/control_sim" \
-    ACT_PARTICIPANT_ROLE="act.control_sim" \
-        bash "$WORKSPACE/harness_v2/scripts/start_control_sim.sh" --id "$NODE_ID" \
-        --destination "${SIM_DESTINATION:-Platform_30}" --verbosity "${SIM_VERBOSITY:-1}" \
-        --run-id "$RUN_ID" \
-        --audit-start-file "$NODE_DEBUG_DIR/audit-start" \
-        > "$LOG_DIR/simulator.log" 2>&1 &
-    PIDS+=("$!")
-else
+workers=(router journal_subscriber simulator)
+if [[ "$NODE_ROLE" == platform ]]; then
     : "${NODE_ROUTER_NAME:?NODE_ROUTER_NAME is required for platform nodes}"
-    REPORTING_ARGS=()
-    [[ "$ROUTER_BACKEND" != routing_service ]] || REPORTING_ARGS+=(--always-on-reports)
-    ACT_PROCESS_NAME="${NODE_NAME}-platform-sim" \
-    ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_sim" \
-    ACT_PARTICIPANT_ROLE="act.platform_sim" \
-        bash "$WORKSPACE/harness_v2/scripts/start_platform_sim.sh" --id "$NODE_ID" \
-        --destination "${SIM_DESTINATION:-Control_20}" --verbosity "${SIM_VERBOSITY:-1}" \
-        --run-id "$RUN_ID" \
-        --audit-start-file "$NODE_DEBUG_DIR/audit-start" \
-        > "$LOG_DIR/simulator.log" 2>&1 &
+    workers+=(mesh_control)
+fi
+if [[ "$NODE_ROLE" == platform && "${EMANE_ENABLED:-0}" == 1 && "${PLATFORM_DDS_RESTART:-0}" == 1 ]]; then
+    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/harness_v2/scripts/platform_dds_owner.py" &
     PIDS+=("$!")
-
-    NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml;${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml" \
-    ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_mesh_control" \
-    ACT_PARTICIPANT_ROLE="act.platform_mesh_control" \
-        bash -c 'exec -a "$0" python3 "$@"' "${NODE_NAME}-mesh-control" \
-        "$WORKSPACE/harness_v2/scripts/platform_mesh_control.py" \
-        --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME" \
-        "${REPORTING_ARGS[@]}" \
-        > "$LOG_DIR/mesh_control.log" 2>&1 &
-    PIDS+=("$!")
+else
+    for worker in "${workers[@]}"; do
+        dds_worker "$worker" > "$LOG_DIR/$worker.log" 2>&1 &
+        PIDS+=("$!")
+    done
 fi
 
 if [[ "${MESH_DASHBOARD:-0}" == "1" ]]; then
-    ACT_PARTICIPANT_NAME="${NODE_NAME}/mesh_dashboard_bridge" \
+    ACT_RUN_ID="$RUN_ID" ACT_PARTICIPANT_NAME="${NODE_NAME}/mesh_dashboard_bridge" \
     ACT_PARTICIPANT_ROLE="act.mesh_dashboard_bridge" \
         bash -c 'exec -a "$0" python3 "$@"' "${NODE_NAME}-mesh-dashboard" \
         "$WORKSPACE/gui/mesh_dashboard/server/mesh_bridge.py" --domain 20 \
