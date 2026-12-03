@@ -2,15 +2,15 @@
 marp: true
 theme: rti
 paginate: true
-size: portrait
+size: landscape
 title: Connext Edge Mesh Overview
 description: Routing Service mesh architecture, WAN topics and priorities, payload tradeoffs, LAN auto-QoS, filtering, discovery, and link health
 footer: "RTI Connext | Edge mesh overview | 2026-11-23"
 style: |
   section { justify-content: flex-start; }
   section img { max-width: 100%; }
-  section.isolation-matrix table { font-size: 17px; }
-  section.isolation-matrix th, section.isolation-matrix td { padding: 8px; overflow-wrap: anywhere; }
+  section.isolation-matrix table { font-size: 18px; }
+  section.isolation-matrix th, section.isolation-matrix td { padding: 0 8px; overflow-wrap: anywhere; }
   section.isolation-matrix th:nth-child(1) { width: 23%; }
   section.isolation-matrix th:nth-child(2) { width: 13%; }
   section.isolation-matrix th:nth-child(3) { width: 17%; }
@@ -21,7 +21,7 @@ style: |
 
 # Current system
 
-![width:840px](assets/connext-edge-mesh-overview-portrait.svg)
+![width:1040px](assets/connext-edge-mesh-overview.svg)
 
 **One Routing Service gateway per node:** local applications keep their own topics; selected traffic crosses the WAN.
 

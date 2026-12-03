@@ -2,7 +2,7 @@
 marp: true
 theme: rti
 paginate: true
-size: portrait
+size: landscape
 title: "Bandwidth Optimization"
 description: "Repository-tested WAN strategies and options, with data filtering, discovery, typed unions and compression"
 footer: "RTI Connext | Bandwidth Optimization | Evidence: 2026-11-24"
@@ -455,9 +455,7 @@ Source-only qualification, not deployment or radio qualification.
 
 # What the compression test proved
 
-**Private three-gateway test, not a live mesh or radio run.**
-
-### Passed with compression off, LZ4 and zlib
+**Private three-gateway test: passed with compression off, LZ4 and zlib.**
 
 - **Commands:** all **1,536 command/acknowledgement exchanges** completed with exact payloads.
 - **Data:** **6,110 received payloads** matched their originals, including final periodic values. Contact removal/reappearance also passed.
@@ -465,9 +463,7 @@ Source-only qualification, not deployment or radio qualification.
 
 Older periodic updates may intentionally be replaced by newer values. The data count is **not a claim that every periodic update arrived**.
 
-### CPU result: less total gateway work
-
-Burst CPU time, summed across three gateways: **1,150 ms off -> 550 ms LZ4 / 540 ms zlib**.
+**Burst CPU time**, summed across three gateways: **1,150 ms off -> 550 ms LZ4 / 540 ms zlib**.
 Sending fewer bytes shortened the run; this does **not** measure compression's CPU cost alone.
 
 > Next: changing filters/teams, restart and removal cases, sustained load, packet loss/repair, and real radio tests. Not deployed.

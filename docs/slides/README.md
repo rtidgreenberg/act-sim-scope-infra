@@ -1,7 +1,7 @@
 # RTI-branded slide decks
 
-New or updated decks must be **portrait**. Marp decks use `size: portrait`
-with [the shared RTI theme](rti-theme.css) (960 x 1280). Check both PDF and
+New or updated decks must be **landscape**. Marp decks use `size: landscape`
+with [the shared RTI theme](rti-theme.css) (1280 x 720). Check both PDF and
 PowerPoint orientation and review rendered content for logo/footer overlap
 and clipping; reflow crowded content rather than making it hard to read.
 
@@ -127,7 +127,7 @@ application-directory evidence. The simplified deck does not claim measured radi
 The Connext Edge Mesh Overview deck contains a current-system block diagram, the scope matrix,
 a comparison of route-based exposure and reader-driven interest, a discovery-options comparison,
 and a simple link-health summary adapted from the link-health deck.
-Its PDF and PowerPoint use a 3:4 portrait layout, a portrait architecture diagram,
+Its PDF and PowerPoint use a 16:9 landscape layout, a wide architecture diagram,
 and reserved footer/logo space. Layout overrides are local to this deck.
 Each uses the [shared RTI theme](rti-theme.css):
 white content pages, blue title pages where included, a consistent footer/logo, and orange

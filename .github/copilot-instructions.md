@@ -22,8 +22,8 @@ across forced termination; use the owned harness lifecycle for cleanup.
 
 ## Slide format
 
-- New or updated slide decks in this repository must be portrait.
-- For Marp decks, use `size: portrait` with the shared RTI theme (960 x 1280).
+- New or updated slide decks in this repository must be landscape.
+- For Marp decks, use `size: landscape` with the shared RTI theme (1280 x 720).
 - Verify PDF and PowerPoint orientation and review rendered slides for clipped
   text or overlap with logos and footers. Reflow content rather than shrink it
   until it becomes hard to read.
