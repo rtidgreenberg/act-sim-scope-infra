@@ -195,6 +195,8 @@ struct platform_data {
     uint8 sea_state;
     float ambient_noise_db;
     int64 timestamp;
+    // Optional sensor payload (empty in nominal mode; populated for realistic 1-4 KB workload tests).
+    sequence<octet, 4096> payload;
 };
 
 struct contact_report {
@@ -216,6 +218,8 @@ struct contact_report {
     float longitude;
     boolean lost;
     int64 timestamp;
+    // Optional track/sensor payload (empty in nominal mode; populated for realistic 1-4 KB workload tests).
+    sequence<octet, 4096> payload;
 };
 
 // ============================================================================
@@ -477,6 +481,7 @@ struct RouterConfig {
     int64 send_timestamp;
     uint64 state_revision;
     sequence<RouterWriterFilterObservation, 6> wan_writer_filters;
+    sequence<RouterCompactRouteHealth> routes;
 };
 
 struct RouterMeshPeer {

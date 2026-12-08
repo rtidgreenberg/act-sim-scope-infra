@@ -707,10 +707,9 @@ int GatewayModel::publication_priority(const std::string& topic) const {
     const bool high = level == "high";
     if (six_topic()) {
         const std::string family = transport_mapping(topic).family;
-        if (family == "P1_Event" || family == "P1_Periodic") return 600;
-        if (family == "P2_Event") return 300;
-        if (family == "P2_State") return 250;
-        if (family == "P2_Periodic") return 200;
+        if (family == "High_Event" || family == "High_State" || family == "High_Periodic") return 600;
+        if (family == "Low_Event") return 300;
+        if (family == "Low_State") return 250;
         return 100;
     }
     if (three_topic()) {
@@ -732,29 +731,30 @@ bool GatewayModel::six_topic() const {
 }
 
 std::string GatewayModel::health_family() const {
-    return six_topic() ? "P1_Periodic" : three_topic() ? "Periodic" : "Status";
+    return six_topic() ? "High_Periodic" : three_topic() ? "Periodic" : "Status";
 }
 
 std::string GatewayModel::config_family() const {
-    return six_topic() ? "P1_Event" : "Event";
+    return six_topic() ? "High_State" : "Event";
 }
 
 bool GatewayModel::is_state_family(const std::string& family) const {
-    return (three_topic() && family == "State") || (six_topic() && family == "P2_State");
+    return (three_topic() && family == "State") ||
+           (six_topic() && (family == "High_State" || family == "Low_State"));
 }
 
 bool GatewayModel::is_periodic_family(const std::string& family) const {
     return family == "Status" || family == "Periodic" ||
-           family == "P1_Periodic" || family == "P2_Periodic" || family == "P3_Periodic";
+           family == "High_Periodic" || family == "Low_Periodic";
 }
 
 bool GatewayModel::is_event_family(const std::string& family) const {
-    return family == "Event" || family == "P1_Event" || family == "P2_Event";
+    return family == "Event" || family == "High_Event" || family == "Low_Event";
 }
 
 std::vector<std::string> GatewayModel::families() const {
     if (six_topic()) {
-        return {"P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"};
+        return {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"};
     }
     return three_topic() ? std::vector<std::string>{"Event", "State", "Periodic"}
                          : std::vector<std::string>{"Event", "Status"};
@@ -772,18 +772,19 @@ router::WanMapping GatewayModel::transport_mapping(const std::string& topic) con
         mapping.family = "Periodic";
     }
     if (six_topic()) {
+        const auto prio = topic_priorities.find(topic);
+        const std::string level = prio != topic_priorities.end() ? prio->second : "";
         if (topic == "RouterConfig") {
-            mapping.family = "P1_Event";
+            mapping.family = "High_State";
         } else if (topic == "RouterHealth") {
-            mapping.family = "P1_Periodic";
+            mapping.family = "High_Periodic";
         } else if (std::string(mapping.family) == "Event") {
-            mapping.family = "P2_Event";
+            mapping.family = level == "low" ? "Low_Event" : "High_Event";
         } else if (std::string(mapping.family) == "State") {
-            mapping.family = "P2_State";
+            mapping.family = level == "high" ? "High_State" : "Low_State";
         } else {
-            const auto prio = topic_priorities.find(topic);
-            mapping.family = (prio != topic_priorities.end() && prio->second == "low")
-                ? "P3_Periodic" : "P2_Periodic";
+            const bool high_periodic = (topic == "PlatformStatus" && level != "low") || level == "high";
+            mapping.family = high_periodic ? "High_Periodic" : "Low_Periodic";
         }
     }
     return mapping;

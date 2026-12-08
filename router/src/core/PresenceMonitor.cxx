@@ -326,6 +326,7 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
     bool success = false;
     try {
         out.wan_writer_filters.reset();
+        if (shared_status_) out.routes.clear();
         const auto local = rti::core::xtypes::convert(out);
         WanMetadata metadata;
         if (status_codec_) {
@@ -381,9 +382,11 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
         rtt_.finalize(out.heartbeat_seq, success);
         if (success) {
             const auto cached_filters = last_published_health_.wan_writer_filters;
+            const auto cached_routes = last_published_health_.routes;
             last_published_health_ = out;
             last_health_published_at_ = std::chrono::steady_clock::now();
             last_published_health_.wan_writer_filters = cached_filters;
+            if (shared_status_) last_published_health_.routes = cached_routes;
         }
     }
 }
@@ -400,11 +403,15 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         for (auto& observation : shared_status_->writer_filter_observations()) {
             snapshot.wan_writer_filters.push_back(std::move(observation));
         }
+        snapshot.routes = hb.routes;
         {
             std::lock_guard<std::mutex> lock(roster_mutex_);
-            if (last_filters_published_at_ != std::chrono::steady_clock::time_point()
-                && std::chrono::steady_clock::now() - last_filters_published_at_
-                        < std::chrono::milliseconds(kRouterConfigSnapshotPeriodMs)
+            const bool already_published = last_filters_published_at_ != std::chrono::steady_clock::time_point();
+            const bool needs_periodic_refresh =
+                    !shared_status_->config_is_transient_local()
+                    && std::chrono::steady_clock::now() - last_filters_published_at_
+                            >= std::chrono::milliseconds(kRouterConfigSnapshotPeriodMs);
+            if (already_published && !needs_periodic_refresh
                 && same_config_contents(snapshot, last_published_config_)) return;
         }
         WanMetadata metadata;
@@ -422,6 +429,7 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         last_published_config_ = snapshot;
         last_filters_published_at_ = std::chrono::steady_clock::now();
         last_published_health_.wan_writer_filters.set(snapshot.wan_writer_filters);
+        last_published_health_.routes = snapshot.routes;
     } catch (const std::exception& error) {
         Log::warn("router_config_publish_failed", {{"error", error.what()}});
     }
@@ -433,6 +441,7 @@ void PresenceMonitor::apply_router_config_locked(PeerEntry& peer) {
     const auto config = router->second.find(peer.last_summary.session_id);
     if (config == router->second.end()) return;
     peer.last_summary.wan_writer_filters.set(config->second.snapshot.wan_writer_filters);
+    peer.last_summary.routes = config->second.snapshot.routes;
     peer.last_filters_received = config->second.received;
 }
 
@@ -796,11 +805,13 @@ void PresenceMonitor::on_health_samples(const dds::core::xtypes::DynamicData* fr
                 e.dead_since = {};
                 const bool same_session = e.last_summary.session_id == ev.hb.session_id;
                 const auto cached_filters = e.last_summary.wan_writer_filters;
+                const auto cached_routes = e.last_summary.routes;
                 e.last_summary = ev.hb;
                 if (shared_status_) {
                     e.last_summary.wan_writer_filters.reset();
                     if (same_session) {
                         e.last_summary.wan_writer_filters = cached_filters;
+                        if (e.last_summary.routes.empty()) e.last_summary.routes = cached_routes;
                     } else {
                         e.last_filters_received = {};
                     }

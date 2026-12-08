@@ -20,7 +20,7 @@ CONTROL_SUBMESSAGES = {0x06, 0x07, 0x08, 0x12, 0x13, 0x17, 0x19,
                        0x1a, 0x1b, 0x1c, 0x1d, 0x1e}
 # Keep retired probe captures classified as infrastructure for historical reports.
 INFRASTRUCTURE_TOPICS = {"RouterHealth", "RouterConfig", "RouterLinkProbe", "ActRouterDiagnostics"}
-SIX_TOPICS = {"P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"}
+SIX_TOPICS = {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"}
 PERIODIC_APPLICATION_TOPICS = {"PlatformStatus", "PlatformData", "PlatformMissionStatus",
                               "PlatformWaypointStatus", "PlatformDetailStatus", "PlatformDebugStatus",
                               "PlatformThrusterStatus", "PlatformPowerStatus"}
@@ -264,9 +264,9 @@ class FrameAccounting:
         self.dirty = True
         if topic in INFRASTRUCTURE_TOPICS:
             return "overhead"
-        if topic in {"P2_Periodic", "P3_Periodic"}:
+        if topic in {"High_Periodic", "Low_Periodic"}:
             return periodic_original_role(sample)
-        if topic in {"P1_Event", "P1_Periodic"}:
+        if topic == "High_State":
             if six_topic_writer:
                 return "overhead"
             return "unclassified"

@@ -80,9 +80,9 @@ class AccountingTests(unittest.TestCase):
         application = bytes.fromhex("80006402")
         health = bytes.fromhex("80002102")
         topics = {
-            "80000002": "P1_Event", "80002102": "P1_Periodic",
-            "80004202": "P2_Event", "80006302": "P2_State",
-            "80008402": "P2_Periodic", "8000a502": "P3_Periodic",
+            "80000002": "High_Event", "80002102": "High_State",
+            "80004202": "High_Periodic", "80006302": "Low_Event",
+            "80008402": "Low_State", "8000a502": "Low_Periodic",
         }
         for entity, topic in topics.items():
             self.parser._learn(200, PREFIX + entity, topic, 100)
@@ -142,7 +142,7 @@ class AccountingTests(unittest.TestCase):
 
     def test_shared_periodic_uses_original_and_counts_compressed_wire_size(self):
         from test_wire_delivery import message
-        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "P2_Periodic", "seen_at": 100}
+        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "High_Periodic", "seen_at": 100}
         for compressed in (True, False):
             app = self.periodic_sample("PlatformStatus", compressed)
             diag = self.periodic_sample("ActRouterDiagnostics", compressed)
@@ -172,7 +172,7 @@ class AccountingTests(unittest.TestCase):
 
     def test_incomplete_rtps_fragments_do_not_inherit_periodic_writer_role(self):
         from test_wire_delivery import message
-        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "P2_Periodic", "seen_at": 100}
+        self.parser.topics[f"200:{PREFIX}{WRITER}"] = {"topic": "High_Periodic", "seen_at": 100}
         payload = self.periodic_sample("PlatformStatus", True)
         for virtual in (None, 42):
             for first in (1, 2):
@@ -871,7 +871,7 @@ class NativeCaptureBatchTests(unittest.TestCase):
         from test_wire_delivery import GUID, message
         accumulator = TrafficAccumulator()
         accounting = FrameAccounting([200], {"fd42:88::1"}, accumulator)
-        accounting.topics["200:" + GUID] = {"topic": "P2_Periodic", "seen_at": time.time()}
+        accounting.topics["200:" + GUID] = {"topic": "Low_Periodic", "seen_at": time.time()}
         batches = CaptureBatches(LiveCaptureTests.header, accounting)
         sample = AccountingTests.periodic_sample("ActRouterDiagnostics", True)
         raw = self.udp(message(payload=sample))

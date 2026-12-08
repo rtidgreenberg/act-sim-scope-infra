@@ -21,7 +21,7 @@ SQL = ("source_id <> %0 AND (((original_topic = 'PlatformStatus' OR "
 def observation(node):
     reader = dict(peer_router=C2, reader_id="reader", has_filter=True, last_error="",
                   expression=SQL, parameters=["'Control_20'", "'Platform_31'", "'Platform_30'"])
-    writer = dict(topic_name="P2_Periodic", poll_ok=True, truncated=False, last_error="",
+    writer = dict(topic_name="High_Periodic", poll_ok=True, truncated=False, last_error="",
                   observed_at_ns=NOW-1, matched_readers=1, reader_filters=[reader])
     peer = dict(presence="PRESENCE_ALIVE", health_age_ms=100, wan_writer_filters_age_ms=200,
                 health=dict(router=node + "/p-router", role="platform", wan_writer_filters=[writer]))
@@ -35,7 +35,7 @@ class WriterVerificationTests(unittest.TestCase):
         self.mesh = dict(observer_node="Control_20", observer_router="c2-router", observer_health_age_ms=100,
                          observer_health=dict(role="control", router=C2), peers=[self.a, self.b])
         self.delivery = dict(available=True, topics={
-            name: [dict(role="control", enabled=True, endpoint="reader", family="P2_Periodic")]
+            name: [dict(role="control", enabled=True, endpoint="reader", family="High_Periodic")]
             for name in (STATUS, DETAIL, POWER)})
 
     def rows(self, node=A, age=50, since=NOW-5, state="Idle"):
@@ -84,7 +84,7 @@ class WriterVerificationTests(unittest.TestCase):
                 (self.writer, "poll_ok", False), (self.writer, "truncated", True),
                 (self.writer, "matched_readers", 99),
                 (self.writer, "reader_filters", [self.reader, self.reader]),
-                (self.writer, "topic_name", "P3_Periodic"),
+                (self.writer, "topic_name", "Low_Periodic"),
                 (self.writer, "observed_at_ns", NOW-36_000_000_000),
                 (self.writer, "observed_at_ns", NOW+1),
                 (self.reader, "peer_router", "Control_20/other-router"),

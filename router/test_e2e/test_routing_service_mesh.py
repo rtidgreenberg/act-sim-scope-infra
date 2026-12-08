@@ -113,7 +113,7 @@ def test_control_selects_reports_per_platform_and_drains_final_mission(rs_mesh, 
                     continue
                 for stats in data["topic_stats"]:
                     if (stats["direction"] == "writer" and
-                            stats["topic_name"] == ("P2_Periodic" if rs_contract == "six_topic_union"
+                            stats["topic_name"] == ("High_Periodic" if rs_contract == "six_topic_union"
                                                     else "Periodic")):
                         pushed += int(stats["pushed_samples"])
                         intervals += 1

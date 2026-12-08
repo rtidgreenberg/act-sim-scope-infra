@@ -725,27 +725,27 @@ class NativeConfigurationTests(unittest.TestCase):
             model = yaml.safe_load(result.stdout)
             self.assertEqual(
                 [entry["name"] for entry in model["wan"]],
-                ["P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"])
+                ["High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"])
             self.assertEqual({entry["type"] for entry in model["wan"]}, {"WanFrame"})
-            state = next(entry for entry in model["wan"] if entry["name"] == "P2_State")
-            self.assertEqual(state["profile"], "ACT_QOS_LIB::rs_six_topic_p2_state")
+            state = next(entry for entry in model["wan"] if entry["name"] == "Low_State")
+            self.assertEqual(state["profile"], "ACT_QOS_LIB::rs_six_topic_low_state")
             explicit = self.native_properties(model["properties"])
             self.assertEqual(explicit.returncode, 0, explicit.stderr)
             explicit_wan = yaml.safe_load(explicit.stdout)["wan"]
             self.assertEqual({entry["type"] for entry in explicit_wan}, {"WanFrame"})
-            self.assertEqual(next(entry for entry in explicit_wan if entry["name"] == "P2_State")[
+            self.assertEqual(next(entry for entry in explicit_wan if entry["name"] == "Low_State")[
                 "profile"], state["profile"])
-            self.assertEqual(model["topic_families"]["RouterConfig"], "P1_Event")
-            self.assertEqual(model["topic_families"]["RouterHealth"], "P1_Periodic")
-            self.assertEqual(model["topic_families"]["Mission"], "P2_Event")
-            self.assertEqual(model["topic_families"]["ContactReport"], "P2_State")
-            self.assertEqual(model["topic_families"]["PlatformStatus"], "P2_Periodic")
-            self.assertEqual(model["topic_families"]["PlatformDetailStatus"], "P3_Periodic")
+            self.assertEqual(model["topic_families"]["RouterConfig"], "High_State")
+            self.assertEqual(model["topic_families"]["RouterHealth"], "High_Periodic")
+            self.assertEqual(model["topic_families"]["Mission"], "High_Event")
+            self.assertEqual(model["topic_families"]["ContactReport"], "Low_State")
+            self.assertEqual(model["topic_families"]["PlatformStatus"], "High_Periodic")
+            self.assertEqual(model["topic_families"]["PlatformDetailStatus"], "Low_Periodic")
             self.assertEqual(model["publication_priorities"]["RouterConfig"], 600)
             self.assertEqual(model["publication_priorities"]["RouterHealth"], 600)
-            self.assertEqual(model["publication_priorities"]["Mission"], 300)
+            self.assertEqual(model["publication_priorities"]["Mission"], 600)
             self.assertEqual(model["publication_priorities"]["ContactReport"], 250)
-            self.assertEqual(model["publication_priorities"]["PlatformStatus"], 200)
+            self.assertEqual(model["publication_priorities"]["PlatformStatus"], 600)
             self.assertEqual(model["publication_priorities"]["PlatformDetailStatus"], 100)
             rendered = render(model, str(path), "plugin.so", False)
             preflight(ET.ElementTree(ET.fromstring(rendered)))
@@ -756,13 +756,13 @@ class NativeConfigurationTests(unittest.TestCase):
                 self.assertEqual(len(ports), 6)
                 self.assertEqual({port.findtext("registered_type_name") for port in ports}, {"WanFrame"})
             invalid = ET.fromstring(rendered)
-            invalid.find(".//input[@name='wan_in_P2_State']/registered_type_name").text = "WanEvent"
+            invalid.find(".//input[@name='wan_in_Low_State']/registered_type_name").text = "WanEvent"
             with self.assertRaisesRegex(ValueError, "topic/type mismatch"):
                 preflight(ET.ElementTree(invalid))
-            p1_in = xml_root.find(".//input[@name='wan_in_P1_Event']/content_filter/expression")
-            p1_h_in = xml_root.find(".//input[@name='wan_in_P1_Periodic']/content_filter/expression")
-            self.assertIn("RouterConfig", p1_in.text)
-            self.assertIn("RouterHealth", p1_h_in.text)
+            high_s_in = xml_root.find(".//input[@name='wan_in_High_State']/content_filter/expression")
+            high_p_in = xml_root.find(".//input[@name='wan_in_High_Periodic']/content_filter/expression")
+            self.assertIn("RouterConfig", high_s_in.text)
+            self.assertIn("RouterHealth", high_p_in.text)
 
             for bad_topic in ("Mission", "ContactReport", "RouterHealth"):
                 config["routing_service"] = {"topic_priorities": {bad_topic: "low"}}

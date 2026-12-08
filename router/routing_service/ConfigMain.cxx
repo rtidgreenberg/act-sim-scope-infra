@@ -98,12 +98,12 @@ int main(int argc, char** argv) {
             entry["participant"] = model.wan.name;
             entry["profile"] = explicit_config ? "" : model.profile(alias, true);
             entry["writer_profile"] = model.six_topic()
-                ? (family == "P1_Event" ? "ACT_QOS_LIB::rs_six_topic_p1_event"
-                   : family == "P1_Periodic" ? "ACT_QOS_LIB::rs_six_topic_p1_periodic"
-                   : family == "P2_Event" ? "ACT_QOS_LIB::rs_six_topic_p2_event"
-                   : family == "P2_State" ? "ACT_QOS_LIB::rs_six_topic_p2_state"
-                   : family == "P2_Periodic" ? "ACT_QOS_LIB::rs_six_topic_p2_periodic"
-                                             : "ACT_QOS_LIB::rs_six_topic_p3_periodic")
+                ? (family == "High_Event" ? "ACT_QOS_LIB::rs_six_topic_high_event"
+                   : family == "High_State" ? "ACT_QOS_LIB::rs_six_topic_high_state"
+                   : family == "High_Periodic" ? "ACT_QOS_LIB::rs_six_topic_high_periodic"
+                   : family == "Low_Event" ? "ACT_QOS_LIB::rs_six_topic_low_event"
+                   : family == "Low_State" ? "ACT_QOS_LIB::rs_six_topic_low_state"
+                                           : "ACT_QOS_LIB::rs_six_topic_low_periodic")
                 : model.three_topic()
                 ? (family == "Event" ? "ACT_QOS_LIB::rs_three_topic_event"
                    : family == "State" ? "ACT_QOS_LIB::rs_three_topic_state"

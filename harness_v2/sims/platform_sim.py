@@ -33,6 +33,33 @@ RUN_ID = ""
 AUDIT = None
 AUDIT_START_FILE = ""
 AUDIT_SEQUENCE_BASE = int(os.environ.get("ACT_AUDIT_SEQUENCE_BASE", "0"))
+WORKLOAD_PROFILE = os.environ.get("ACT_SIM_WORKLOAD_PROFILE", "nominal").strip().lower()
+# worst_case_100kbps matches spikes/instance_churn_reconnect ratios across a 6-boat fleet:
+# 60 fleet ops/s (10.0 ops/s per boat: 20% create, 60% update at 2/4/6s, 20% dispose at 8s,
+# ~96 active fleet contacts + 1 stationary contact/boat) targeting ~100 kbps/boat user data.
+_PROFILE_DEFAULTS = {
+    "nominal": (0, 0, 0.0),
+    "worst_case_100kbps": (0, 0, 10.0),
+}
+_default_contact_bytes, _default_data_bytes, _default_contact_ops = _PROFILE_DEFAULTS.get(
+    WORKLOAD_PROFILE, (0, 0, 0.0)
+)
+CONTACT_PAYLOAD_BYTES = max(0, min(4096, int(os.environ.get("ACT_SIM_CONTACT_PAYLOAD_BYTES") or _default_contact_bytes)))
+DATA_PAYLOAD_BYTES = max(0, min(4096, int(os.environ.get("ACT_SIM_DATA_PAYLOAD_BYTES") or _default_data_bytes)))
+CONTACT_OPS_PER_SEC = max(0.0, float(os.environ.get("ACT_SIM_CONTACT_OPS_PER_SEC") or _default_contact_ops))
+
+
+def _realistic_payload(size: int, seq: int) -> bytes:
+    """Return semi-structured, mostly incompressible bytes so zlib behaves realistically."""
+    if size <= 0:
+        return b""
+    header = f"ACT-PAYLOAD seq={seq:08d} ".encode("ascii")
+    if size <= len(header):
+        return header[:size]
+    # Keep ~15% structured/repeating metadata and ~85% varying sensor bytes.
+    pad_len = min(size - len(header), max(0, int(size * 0.15) - len(header)))
+    rand_len = size - len(header) - pad_len
+    return header + (b"\x00" * pad_len) + os.urandom(rand_len)
 MISSION_PAYLOAD_VERSION = 1
 MISSION_OPERATIONS = {"route", "replace_route", "cancel", "return_to_base", "set_time_scale"}
 MAX_MISSION_WAYPOINTS = 64
@@ -737,6 +764,8 @@ class PlatformSim:
         sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
         sample["sent_at_ns"] = time.time_ns()
         sample["timestamp"] = int(time.time() * 1_000_000)
+        if DATA_PAYLOAD_BYTES > 0:
+            sample["payload"] = list(_realistic_payload(DATA_PAYLOAD_BYTES, seq))
         self.platform_data_writer.write(sample)
         AUDIT.log("sent", "PlatformData", sample)
         print("Writing to PlatformData topic")
@@ -748,30 +777,80 @@ class PlatformSim:
       sample["source"] = args.source
       seq = 0
 
-      while True:
+      def _populate_and_write(contact_id: str, is_stationary: bool = False):
+          nonlocal seq
           seq += 1
           t = seq * 0.2
-          sample["contact_id"] = f"C-{(seq // 30) % 5:03d}"
-          sample["classification"] = random.choice(["MERCHANT", "FISHING", "UNKNOWN", "MILITARY"])
-          sample["bearing_deg"] = (45.0 + t * 3.0) % 360.0
-          sample["range_m"] = 2000.0 + 500.0 * math.sin(t * 0.1)
-          sample["course_deg"] = (120.0 + t) % 360.0
-          sample["speed_knots"] = 10.0 + 3.0 * math.sin(t * 0.3)
+          sample["source"] = args.source
+          sample["contact_id"] = contact_id
+          sample["classification"] = "MERCHANT" if is_stationary else random.choice(
+              ["MERCHANT", "FISHING", "UNKNOWN", "MILITARY"]
+          )
+          sample["bearing_deg"] = 90.0 if is_stationary else (45.0 + t * 3.0) % 360.0
+          sample["range_m"] = 1500.0 if is_stationary else 2000.0 + 500.0 * math.sin(t * 0.1)
+          sample["course_deg"] = 0.0 if is_stationary else (120.0 + t) % 360.0
+          sample["speed_knots"] = 0.0 if is_stationary else 10.0 + 3.0 * math.sin(t * 0.3)
           sample["depth_m"] = 0.0
-          sample["confidence_pct"] = min(99.0, 60.0 + seq * 0.1)
+          sample["confidence_pct"] = 99.0 if is_stationary else min(99.0, 60.0 + (seq % 40))
           sample["sensor_type"] = "PASSIVE_SONAR"
-          sample["latitude"] = 33.0 + 0.01 * math.sin(t * 0.05)
-          sample["longitude"] = -117.0 + 0.01 * math.cos(t * 0.05)
-          sample["lost"] = random.random() < 0.05
+          sample["latitude"] = 33.0 + (0.0 if is_stationary else 0.01 * math.sin(t * 0.05))
+          sample["longitude"] = -117.0 + (0.0 if is_stationary else 0.01 * math.cos(t * 0.05))
+          sample["lost"] = False
           sample["run_id"] = RUN_ID
           sample["source_node"] = args.source
           sample["audit_sequence"] = AUDIT_SEQUENCE_BASE + seq
           sample["sent_at_ns"] = time.time_ns()
           sample["timestamp"] = int(time.time() * 1_000_000)
+          if CONTACT_PAYLOAD_BYTES > 0:
+              sample["payload"] = list(_realistic_payload(CONTACT_PAYLOAD_BYTES, seq))
           self.contact_report_writer.write(sample)
           AUDIT.log("sent", "ContactReport", sample)
-          print("Writing to ContactReport topic")
-          await asyncio.sleep(1)
+
+      if CONTACT_OPS_PER_SEC <= 0.0:
+          while True:
+              _populate_and_write(f"C-{(seq // 30) % 5:03d}")
+              print("Writing to ContactReport topic")
+              await asyncio.sleep(1)
+          return
+
+      # Deterministic create / update (ages 2, 4, 6 s) / dispose (age 8 s) churn
+      # matching spikes/instance_churn_reconnect (5 ops per tick: 1 create, 3 updates, 1 dispose).
+      _populate_and_write(f"{args.source}-STAT-000", is_stationary=True)
+      tick_period_s = 5.0 / CONTACT_OPS_PER_SEC
+      # Offset ages in ticks for 2 s, 4 s, 6 s updates and 8 s disposal.
+      t_2s = max(1, round(2.0 / tick_period_s))
+      t_4s = max(2, round(4.0 / tick_period_s))
+      t_6s = max(3, round(6.0 / tick_period_s))
+      t_8s = max(4, round(8.0 / tick_period_s))
+      active_by_tick = {}
+      tick = 0
+      next_tick_at = time.monotonic()
+      dispose_key = dds.DynamicData(self.contact_report_type)
+      dispose_key["source"] = args.source
+
+      while True:
+          cid = f"C-{tick:06d}"
+          active_by_tick[tick] = cid
+          _populate_and_write(cid)
+          for age in (t_2s, t_4s, t_6s):
+              upd_cid = active_by_tick.get(tick - age)
+              if upd_cid is not None:
+                  _populate_and_write(upd_cid)
+          disp_cid = active_by_tick.pop(tick - t_8s, None)
+          if disp_cid is not None:
+              dispose_key["contact_id"] = disp_cid
+              handle = self.contact_report_writer.lookup_instance(dispose_key)
+              if handle != dds.InstanceHandle.nil:
+                  self.contact_report_writer.dispose_instance(handle)
+          tick += 1
+          next_tick_at += tick_period_s
+          delay = next_tick_at - time.monotonic()
+          if delay > 0:
+              await asyncio.sleep(delay)
+          else:
+              # Avoid runaway catch-up bursts if transiently delayed.
+              next_tick_at = time.monotonic()
+              await asyncio.sleep(0)
 
     async def run(self) -> None:
         await wait_for_audit_start()

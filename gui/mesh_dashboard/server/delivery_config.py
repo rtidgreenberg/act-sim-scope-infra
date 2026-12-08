@@ -236,7 +236,7 @@ def _load_native_xml(path, text, provider_factory):
             elif independent and owner_role == "hub" and not name.startswith("monitor_"):
                 raise ValueError(f"{path}: application LAN port {name} must have an independent route")
     expected = (
-        {"P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"}
+        {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"}
         if contract == "six_topic_union" else
         {"Event", "State", "Periodic"} if contract == "three_topic_union" else {"Event", "Status"}
     )
@@ -269,10 +269,11 @@ def _load_native_xml(path, text, provider_factory):
         if channel not in priorities or (contract == "two_topic_union" and channel.startswith("state_")):
             raise ValueError(f"{path}: unsupported channel: {channel}")
         if contract == "six_topic_union":
+            tier = "High" if channel.endswith("_high") else "Low"
             family = {
-                "event": "P2_Event",
-                "state": "P2_State",
-                "periodic": "P3_Periodic" if channel == "periodic_low" else "P2_Periodic",
+                "event": "Low_Event" if channel == "event_low" else "High_Event",
+                "state": "High_State" if channel == "state_high" else "Low_State",
+                "periodic": "High_Periodic" if (channel == "periodic_high" or name == "PlatformStatus") else "Low_Periodic",
             }[channel.split("_")[0]]
         else:
             family = {"event": "Event", "state": "State", "periodic":
@@ -398,8 +399,8 @@ def _native_delivery_config(path, config, libraries, provider, infinite_duration
     if native["monitoring"]:
         six_topic = config["router"]["wan_contract"] == "six_topic_union"
         monitoring_specs = (
-            (("RouterConfig", "P1_Event", "event_high", 600),
-             ("RouterHealth", "P1_Periodic", "periodic_high", 600))
+            (("RouterConfig", "High_State", "state_high", 600),
+             ("RouterHealth", "High_Periodic", "periodic_high", 600))
             if six_topic else
             (("RouterConfig", "Event", "event_normal", 300 if "Periodic" in native["wan"] else 200),
              ("RouterHealth", "Periodic" if "Periodic" in native["wan"] else "Status",

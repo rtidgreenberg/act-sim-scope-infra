@@ -237,8 +237,8 @@ int main() {
     CHECK(health_roundtrip.wan_writer_filters.get().size() == 3);
 
     RouterConfig six_topic;
-    for (const auto* name : {"P1_Event", "P1_Periodic", "P2_Event",
-                             "P2_State", "P2_Periodic", "P3_Periodic"}) {
+    for (const auto* name : {"High_Event", "High_State", "High_Periodic",
+                             "Low_Event", "Low_State", "Low_Periodic"}) {
         RouterWriterFilterObservation entry;
         entry.topic_name = name;
         six_topic.wan_writer_filters.push_back(entry);

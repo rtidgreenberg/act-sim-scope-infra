@@ -155,6 +155,7 @@
   <member name="sea_state" type="uint8"/>
   <member name="ambient_noise_db" type="float32"/>
   <member name="timestamp" type="int64"/>
+  <member name="payload" sequenceMaxLength="4096" type="byte"/>
 </struct>
 <struct name= "contact_report">
   <member name="source" stringMaxLength="100" type="string" key="true"/>
@@ -175,6 +176,7 @@
   <member name="longitude" type="float32"/>
   <member name="lost" type="boolean"/>
   <member name="timestamp" type="int64"/>
+  <member name="payload" sequenceMaxLength="4096" type="byte"/>
 </struct>
 <enum name="RouterCommandKind">
   <enumerator name="ENABLE_ROUTE"/>
@@ -383,6 +385,7 @@
   <member name="send_timestamp" type="int64"/>
   <member name="state_revision" type="uint64"/>
   <member name="wan_writer_filters" sequenceMaxLength="6" type="nonBasic"  nonBasicTypeName= "RouterWriterFilterObservation"/>
+  <member name="routes" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterCompactRouteHealth"/>
 </struct>
 <struct name= "RouterMeshPeer">
   <member name="health" type="nonBasic"  nonBasicTypeName= "RouterHealth"/>
@@ -554,7 +557,7 @@
   <enumerator name="WAN_FRAME_POWER" value="108"/>
   <enumerator name="WAN_FRAME_DIAGNOSTICS" value="109"/>
   <enumerator name="WAN_FRAME_HEALTH" value="110"/>
-</enum>
+</enum> 
 <union name="WanFramePayload" extensibility= "mutable">
   <discriminator type="nonBasic" nonBasicTypeName="WanFrameKind"/>
   <case>

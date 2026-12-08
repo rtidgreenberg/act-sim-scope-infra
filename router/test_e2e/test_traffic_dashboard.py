@@ -496,7 +496,7 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertEqual(value("health"), "no receives this interval")
             send(samples_received=1)
             send(duplicates_received=2, topic_stats=[{
-                "topic_name": "P1_Periodic", "direction": "reader",
+                "topic_name": "High_Periodic", "direction": "reader",
                 "samples_received": 1, "duplicates_received": 2,
                 "reader_samples_lost_total": 17,
                 "reader_protocol": [{"received_sample_count": 91}],

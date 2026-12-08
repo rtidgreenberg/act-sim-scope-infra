@@ -358,6 +358,10 @@ $(platform_router_name_yaml "$id")
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
       WAN_STARTUP_DELAY_SEC: "$(startup_delay_sec "$slot")"
+      ACT_SIM_WORKLOAD_PROFILE: "${ACT_SIM_WORKLOAD_PROFILE:-nominal}"
+      ACT_SIM_CONTACT_PAYLOAD_BYTES: "${ACT_SIM_CONTACT_PAYLOAD_BYTES:-}"
+      ACT_SIM_DATA_PAYLOAD_BYTES: "${ACT_SIM_DATA_PAYLOAD_BYTES:-}"
+      ACT_SIM_CONTACT_OPS_PER_SEC: "${ACT_SIM_CONTACT_OPS_PER_SEC:-}"
       SIM_DESTINATION: Control_20
       SIM_VERBOSITY: "${VERBOSITY}"
       NDDSHOME: /opt/rti.com/rti_connext_dds-7.7.0

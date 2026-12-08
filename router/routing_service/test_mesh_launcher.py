@@ -132,5 +132,5 @@ class MeshLauncherTests(unittest.TestCase):
             self.assertTrue((work / "control-platform-20.xml").is_file())
             self.assertTrue((work / "control-platform-30.xml").is_file())
             rendered_xml = (work / "control-platform-20.xml").read_text()
-            for family in ("P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic"):
+            for family in ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"):
                 self.assertIn(f'name="wan_out_{family}"', rendered_xml)

@@ -64,6 +64,7 @@ public:
     }
     virtual void bind_config(std::shared_ptr<WanConfigCallbacks> callbacks) = 0;
     virtual void write_config(const dds::core::xtypes::DynamicData& frame) = 0;
+    virtual bool config_is_transient_local() const { return false; }
     virtual std::vector<RouterWriterFilterObservation> writer_filter_observations() const = 0;
 };
 

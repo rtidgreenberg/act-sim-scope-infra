@@ -181,7 +181,7 @@ class NativeSystemConfigurationTests(unittest.TestCase):
             result = load_system_config(path, dds.QosProvider, dds.Duration.infinite)
         presence = next(s for s in result["sections"] if s["id"] == "presence")
         values = {r[0]: r[1] for r in presence["rows"]}
-        self.assertEqual(values["ALIVE to STALE"], "2 s")
+        self.assertEqual(values["ALIVE to STALE"], "10 s")
         self.assertEqual(values["Last Status to DEAD"], "5 min (300 s)")
         self.assertEqual(values["DDS endpoint liveliness lease"], "Infinite (no expiry)")
         legacy = load_system_config(ROOT / "router/config/control-platform.yaml",

@@ -43,20 +43,20 @@ class NativeWanPolicyTests(unittest.TestCase):
                 raise
             self.skipTest("Installed Connext binding required")
         provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
-        for profile in ("rs_six_topic_p1_event", "rs_six_topic_p1_periodic",
-                        "rs_six_topic_p2_event", "rs_six_topic_p2_state",
-                        "rs_six_topic_p2_periodic", "rs_six_topic_p3_periodic",
+        for profile in ("rs_six_topic_high_event", "rs_six_topic_high_state", "rs_six_topic_high_periodic",
+                        "rs_six_topic_low_event", "rs_six_topic_low_state", "rs_six_topic_low_periodic",
                         "rs_three_topic_event", "rs_three_topic_state", "rs_three_topic_periodic",
                         "rs_wan_event", "rs_wan_periodic", "wan_union_contacts",
                         "lan_event", "lan_status"):
             with self.subTest(profile=profile):
                 writer = provider.datawriter_qos_from_profile("ACT_QOS_LIB::" + profile)
                 reader = provider.datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
+                is_six_state = profile in ("rs_six_topic_high_state", "rs_six_topic_low_state")
                 expected = (dds.DurabilityKind.TRANSIENT_LOCAL
-                            if profile == "rs_six_topic_p2_state" else dds.DurabilityKind.VOLATILE)
+                            if is_six_state else dds.DurabilityKind.VOLATILE)
                 self.assertEqual(writer.durability.kind, expected)
                 self.assertEqual(reader.durability.kind, expected)
-                if profile == "rs_six_topic_p2_state":
+                if is_six_state:
                     self.assertEqual(writer.history.kind, dds.HistoryKind.KEEP_LAST)
                     self.assertEqual(writer.history.depth, 1)
                     self.assertEqual(reader.history.kind, dds.HistoryKind.KEEP_ALL)
@@ -73,9 +73,8 @@ class NativeWanPolicyTests(unittest.TestCase):
         provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
         compressed = (
             "rs_three_topic_event", "rs_three_topic_state", "rs_three_topic_periodic",
-            "rs_six_topic_p1_event", "rs_six_topic_p1_periodic",
-            "rs_six_topic_p2_event", "rs_six_topic_p2_state",
-            "rs_six_topic_p2_periodic", "rs_six_topic_p3_periodic",
+            "rs_six_topic_high_event", "rs_six_topic_high_state", "rs_six_topic_high_periodic",
+            "rs_six_topic_low_event", "rs_six_topic_low_state", "rs_six_topic_low_periodic",
         )
         for profile in compressed:
             with self.subTest(profile=profile):
@@ -138,8 +137,8 @@ class NativeWanPolicyTests(unittest.TestCase):
                 "wan_event", "wan_three_topic_event",
                 "wan_union_contacts", "rs_wan_event",
                 "rs_three_topic_event", "rs_three_topic_state",
-                "rs_six_topic_p1_event",
-                "rs_six_topic_p2_event", "rs_six_topic_p2_state",
+                "rs_six_topic_high_event", "rs_six_topic_high_state",
+                "rs_six_topic_low_event", "rs_six_topic_low_state",
         ):
             with self.subTest(profile=profile):
                 reader = provider.datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
@@ -149,8 +148,7 @@ class NativeWanPolicyTests(unittest.TestCase):
                 self.assertFalse(reader.protocol.disable_positive_acks)
         for profile in ("lan_event", "lan_status", "wan_periodic", "wan_union_periodic",
                         "rs_wan_periodic", "rs_three_topic_periodic",
-                        "rs_six_topic_p1_periodic", "rs_six_topic_p2_periodic",
-                        "rs_six_topic_p3_periodic"):
+                        "rs_six_topic_high_periodic", "rs_six_topic_low_periodic"):
             with self.subTest(profile=profile):
                 reader = provider.datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
                 self.assertNotIn(
@@ -166,8 +164,8 @@ class NativeWanPolicyTests(unittest.TestCase):
             self.skipTest("Installed Connext binding required")
         provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
         for profile in ("wan_periodic", "wan_union_periodic", "rs_wan_periodic",
-                        "rs_three_topic_periodic", "rs_six_topic_p1_periodic",
-                        "rs_six_topic_p2_periodic", "rs_six_topic_p3_periodic"):
+                        "rs_three_topic_periodic", "rs_six_topic_high_periodic",
+                        "rs_six_topic_low_periodic"):
             with self.subTest(profile=profile):
                 reader = provider.datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
                 writer = provider.datawriter_qos_from_profile("ACT_QOS_LIB::" + profile)
@@ -196,7 +194,7 @@ class NativeWanPolicyTests(unittest.TestCase):
                 reader = provider.datareader_qos_from_profile("ACT_QOS_LIB::wan_union_periodic")
                 self.assertEqual(reader.property.get("act.presence.dead_timeout_sec"),
                                  policy["WAN_TIMEOUT_SEC"])
-                self.assertEqual(float(reader.deadline.period), 2)
+                self.assertEqual(float(reader.deadline.period), 10)
                 for profile in ("wan_two_topic_participant", "wan_two_topic_participant_emane"):
                     participant = provider.participant_qos_from_profile("ACT_QOS_LIB::" + profile)
                     self.assertEqual(

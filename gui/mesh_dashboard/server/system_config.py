@@ -32,7 +32,7 @@ def load_system_config(path, provider_factory, infinite_duration):
     shared = contract != "legacy"
     six_topic = contract == "six_topic_union"
     separate_contacts = contract in ("three_topic_union", "six_topic_union")
-    health_family = ("P1_Periodic" if (six_topic and native) else
+    health_family = ("High_Periodic" if (six_topic and native) else
                      ("Periodic" if native else "Telemetry")) if separate_contacts else "Status"
     aliases = config.get("qos_profiles", {})
     sections = []
@@ -156,7 +156,7 @@ def load_system_config(path, provider_factory, infinite_duration):
             settings["liveliness"].replace("_", " ").title(), duration(settings["lease_seconds"]),
             tp_display,
         ])
-        if topic in ("Event", "P1_Event", "P2_Event") and endpoint == "writer":
+        if topic in ("Event", "High_Event", "Low_Event") and endpoint == "writer":
             protocol = qos.protocol.rtps_reliable_writer
             if not any(row[0] == "Reliable heartbeat period" for row in presence):
                 presence.extend([
@@ -254,7 +254,7 @@ def load_system_config(path, provider_factory, infinite_duration):
                            "Yes" if binding["enabled"] else "No"])
         if native["monitoring"]:
             monitoring_specs = (
-                (("RouterConfig", "P1_Event", "event_high", 600),
+                (("RouterConfig", "High_State", "state_high", 600),
                  ("RouterHealth", health_family, "periodic_high", 600))
                 if six_topic else
                 (("RouterConfig", "Event", "event_normal", 300 if separate_contacts else 200),

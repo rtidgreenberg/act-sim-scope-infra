@@ -342,12 +342,12 @@ class NativeXmlProviderTests(unittest.TestCase):
             self.assertEqual(overview["Asynchronous WAN bandwidth"], "4000000 bit/s")
             self.assertEqual(overview["WAN flow controller"], "DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY (5000 B / 10 ms)")
             wan_writers = {row[0]: row[-1] for row in sections["wan-qos"]["rows"] if row[1] == "Writer"}
-            self.assertEqual(wan_writers["P1_Event"], "192 (DSCP 48)")
-            self.assertEqual(wan_writers["P1_Periodic"], "192 (DSCP 48)")
-            self.assertEqual(wan_writers["P2_Event"], "136 (DSCP 34)")
-            self.assertEqual(wan_writers["P2_State"], "136 (DSCP 34)")
-            self.assertEqual(wan_writers["P2_Periodic"], "136 (DSCP 34)")
-            self.assertEqual(wan_writers["P3_Periodic"], "104 (DSCP 26)")
+            self.assertEqual(wan_writers["High_Event"], "192 (DSCP 48)")
+            self.assertEqual(wan_writers["High_State"], "192 (DSCP 48)")
+            self.assertEqual(wan_writers["High_Periodic"], "192 (DSCP 48)")
+            self.assertEqual(wan_writers["Low_Event"], "104 (DSCP 26)")
+            self.assertEqual(wan_writers["Low_State"], "104 (DSCP 26)")
+            self.assertEqual(wan_writers["Low_Periodic"], "104 (DSCP 26)")
             prio_rows = {row[1]: int(row[4]) for row in sections["priorities"]["rows"]}
             self.assertEqual(prio_rows["RouterConfig"], 600)
             self.assertEqual(prio_rows["RouterHealth"], 600)
@@ -355,7 +355,7 @@ class NativeXmlProviderTests(unittest.TestCase):
             self.assertEqual(prio_rows["ContactReport"], 250)
             self.assertEqual(prio_rows["PlatformStatus"], 200)
             self.assertEqual(prio_rows["PlatformDetailStatus"], 100)
-            self.assertEqual(delivery["topics"]["PlatformDetailStatus"][0]["family"], "P3_Periodic")
+            self.assertEqual(delivery["topics"]["PlatformDetailStatus"][0]["family"], "Low_Periodic")
 
 
 if __name__ == "__main__":

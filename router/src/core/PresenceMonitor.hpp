@@ -119,7 +119,9 @@
 namespace router {
 
 // The D75-pinned demo numbers, slackened for lossy CommEffect runs.
-const int kHeartbeatPeriodMs = 1000;
+// Shared-status heartbeat cadence: 5 s (0.2 Hz) keeps mesh-graph awareness and passive RTT
+// while cutting WAN RouterHealth traffic 5x; XML deadline is 10 s (2x cadence).
+const int kHeartbeatPeriodMs = 5000;
 const int kHealthDeadlineMs = 8000;        // 8x heartbeat period
 const int kHealthLivelinessLeaseMs = 12000; // 12x heartbeat period (AUTOMATIC)
 // D98: the LAN mesh-dashboard republish cadence — independent of the WAN heartbeat

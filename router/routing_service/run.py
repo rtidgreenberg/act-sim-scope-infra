@@ -224,8 +224,8 @@ def render(model, config, library, data_plane_only):
         expression = family["expression"]
         if not data_plane_only:
             contract = model.get("wan_contract") or model["properties"].get("act.wan_contract")
-            internal = ("RouterConfig" if family["name"] == ("P1_Event" if contract == "six_topic_union" else "Event") else
-                        "RouterHealth" if family["name"] in ("P1_Periodic", "Periodic", "Status") else None)
+            internal = ("RouterConfig" if family["name"] == ("High_State" if contract == "six_topic_union" else "Event") else
+                        "RouterHealth" if family["name"] in ("High_Periodic", "Periodic", "Status") else None)
             if internal and f"original_topic = '{internal}'" not in expression:
                 expression = (f"({expression}) OR "
                               f"(source_id <> %0 AND original_topic = '{internal}')")
@@ -490,7 +490,7 @@ def _preflight_independent(root, service, service_name):
         raise ValueError("missing always-on WAN hub")
     contract = common.get("act.wan_contract")
     families = (
-        ("P1_Event", "P1_Periodic", "P2_Event", "P2_State", "P2_Periodic", "P3_Periodic")
+        ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic")
         if contract == "six_topic_union" else
         ("Event", "State", "Periodic") if contract == "three_topic_union" else ("Event", "Status")
     )
