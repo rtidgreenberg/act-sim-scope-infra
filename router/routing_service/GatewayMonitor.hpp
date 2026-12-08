@@ -5,6 +5,7 @@
 #include "core/LinkStatsCollector.hpp"
 #include "core/PresenceMonitor.hpp"
 
+#include <rti/request/Replier.hpp>
 #include <rti/routing/processor/Route.hpp>
 
 namespace act_rs {
@@ -44,8 +45,8 @@ private:
         std::string error;
     };
     RouterStatus snapshot() const;
-    void command(const RouterCommand& command);
-    void team_command(const RouterCommand& command);
+    void control_request(const GatewayControlRequest& request,
+                         const dds::sub::SampleInfo& request_info);
     void update_teams(const std::vector<std::string>& teams);
     void check_deadline();
     void publish_diagnostics(const RouterDiagnostics& diagnostics);
@@ -65,6 +66,7 @@ private:
     GatewayModel::ReportOverrides audited_overrides_;
     std::unique_ptr<router::PresenceMonitor> presence_;
     std::unique_ptr<router::LinkStatsCollector> links_;
+    std::unique_ptr<rti::request::Replier<GatewayControlRequest, GatewayControlReply>> control_replier_;
     std::map<std::string, Counters> counters_;
     std::map<std::string, std::map<std::string, router::WriterTotals>> writer_previous_;
     std::map<std::string, std::map<std::string, router::ReaderTotals>> reader_previous_;

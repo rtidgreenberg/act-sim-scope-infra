@@ -44,6 +44,8 @@ public:
     std::string input_port(const std::string& topic) const;
     std::string output_port(const std::string& topic) const;
     void update_teams(const std::vector<std::string>& teams);
+    void set_subscriptions(const std::vector<std::string>& topics);
+    void set_topic_priority(const std::string& topic, const std::string& priority);
     void update_receive_state(const std::string& state);
     const std::set<std::string>& control_detail_sources() const;
     bool has_control_status(const std::string& source) const { return control_missions_.count(source) != 0; }

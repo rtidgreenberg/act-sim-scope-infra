@@ -19,7 +19,7 @@ DATA_SUBMESSAGES = {0x02, 0x03, 0x10, 0x11, 0x14, 0x15, 0x16, 0x18, 0x81}
 CONTROL_SUBMESSAGES = {0x06, 0x07, 0x08, 0x12, 0x13, 0x17, 0x19,
                        0x1a, 0x1b, 0x1c, 0x1d, 0x1e}
 # Keep retired probe captures classified as infrastructure for historical reports.
-INFRASTRUCTURE_TOPICS = {"RouterHealth", "RouterConfig", "RouterLinkProbe", "ActRouterDiagnostics"}
+INFRASTRUCTURE_TOPICS = {"RouterHealth", "RouterConfig", "RouterLinkProbe", "GwDiagnostics", "ActRouterDiagnostics"}
 SIX_TOPICS = {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"}
 PERIODIC_APPLICATION_TOPICS = {"PlatformStatus", "PlatformData", "PlatformMissionStatus",
                               "PlatformWaypointStatus", "PlatformDetailStatus", "PlatformDebugStatus",
@@ -123,7 +123,7 @@ def periodic_original_role(payload):
         if member == 0x3f02:  # PID_LIST_END
             if length or len(body) - cursor > 3:
                 break
-            if original == "ActRouterDiagnostics":
+            if original in ("GwDiagnostics", "ActRouterDiagnostics"):
                 return "overhead"
             if original in PERIODIC_APPLICATION_TOPICS:
                 return "application"

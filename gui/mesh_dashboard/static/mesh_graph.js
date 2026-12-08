@@ -84,14 +84,37 @@
   let activityTopicFilter = "all";
   let activityPlatformFilter = "all";
 
-  // Edge decay (2026-07-23): fade an edge toward EDGE_MIN_OPACITY as it ages, floor reached
-  // at EDGE_DECAY_WINDOW_MS -- deliberately the same window as the AUTOMATIC liveliness
-  // lease (D75), so a fully-faded edge lines up with when presence itself would flip to
-  // STALE/DEAD. asOfMs is the wall-clock point the edge's data was last known-current, not
-  // "when the browser happened to receive a message" -- see the two upsertEdge call sites.
-  const EDGE_DECAY_WINDOW_MS = 12000;
+  // Edge decay: fade an edge toward EDGE_MIN_OPACITY as it ages, floor reached at the
+  // configured system presence timeout (populated from /api/system_config, defaulting to
+  // 300 s to match WAN_TIMEOUT_SEC). asOfMs is the wall-clock point the edge's data was
+  // last known-current, not when a 500 ms mesh-status tick arrived.
+  const DEFAULT_EDGE_DECAY_WINDOW_MS = 300000;
+  let edgeDecayWindowMs = DEFAULT_EDGE_DECAY_WINDOW_MS;
   const EDGE_MIN_OPACITY = 0.15;
-  const EDGE_DECAY_TICK_MS = 300;
+  const EDGE_DECAY_TICK_MS = 1000;
+
+  function parsePresenceTimeoutMs(config) {
+    const sections = Array.isArray(config?.sections) ? config.sections : [];
+    const presence = sections.find((s) => s && s.id === "presence");
+    const rows = Array.isArray(presence?.rows) ? presence.rows : [];
+    const row = rows.find((r) => Array.isArray(r) && /to DEAD\b/i.test(String(r[0] || "")));
+    if (!row) return null;
+    const text = String(row[1] || "");
+    const parens = text.match(/\((\d+(?:\.\d+)?)\s*s\)/i);
+    if (parens) return Math.round(Number(parens[1]) * 1000);
+    const secs = text.match(/(\d+(?:\.\d+)?)\s*s\b/i);
+    if (secs) return Math.round(Number(secs[1]) * 1000);
+    const mins = text.match(/(\d+(?:\.\d+)?)\s*min\b/i);
+    if (mins) return Math.round(Number(mins[1]) * 60000);
+    return null;
+  }
+
+  function edgeOpacityFor(asOfMs, healthState, now = Date.now()) {
+    if (asOfMs == null) return 1;
+    const windowMs = edgeDecayWindowMs > 0 ? edgeDecayWindowMs : DEFAULT_EDGE_DECAY_WINDOW_MS;
+    const frac = Math.max(0, Math.min(1, (now - asOfMs) / windowMs));
+    return Math.max(1 - frac * (1 - EDGE_MIN_OPACITY), minOpacityForHealth(healthState));
+  }
 
   // Pin the C2/control node at a fixed spot above the force-directed layout, per the
   // user's "simplify the GUI" ask -- a minimal anchor rather than switching the whole
@@ -1177,7 +1200,7 @@
       });
     });
     if (!topicRows.length) {
-      return `<div class="edge-detail-empty">Per-topic link counters have not arrived on ActRouterLinkStats yet.</div>`;
+      return `<div class="edge-detail-empty">Per-topic link counters have not arrived on GwLinkStats yet.</div>`;
     }
 
     const body = topicRows.map((row) => {
@@ -1413,7 +1436,7 @@
     const directions = directionSummariesForPair(a, b);
     const statsHtml = rows.length
       ? rows.map(renderStatsSection).join("")
-      : `<div class="edge-detail-empty">No ActRouterLinkStats sample has arrived yet for ${escHtml(a)} <-> ${escHtml(b)}.</div>`;
+      : `<div class="edge-detail-empty">No GwLinkStats sample has arrived yet for ${escHtml(a)} <-> ${escHtml(b)}.</div>`;
     const openProtocols = new Set(Array.from(edgeDetailEl.querySelectorAll("details[data-protocol][open]"), el => el.dataset.protocol));
     edgeDetailEl.innerHTML =
       `<section class="edge-detail-section">` +
@@ -1634,6 +1657,8 @@
       (subject.teamNames || []).includes(team));
     const health = healthForPair(reporterId, subjectId);
     const baseColor = health.color;
+    const asOfMs = opts.asOfMs != null ? opts.asOfMs : Date.now();
+    const opacity = edgeOpacityFor(asOfMs, health.state);
     const curveType = reporterId < subjectId ? "curvedCW" : "curvedCCW";
     edges.update({
       id: `${reporterId}->${subjectId}`, from: subjectId, to: reporterId, arrows: "to",
@@ -1647,11 +1672,11 @@
       healthState: health.state,
       healthLabel: health.label,
       width: widthForHealth(health.state),
-      color: { color: baseColor, opacity: 1 },
+      color: { color: baseColor, opacity },
       title: edgeTitle(reporterId, subjectId, opts.source),
       hidden: opts.source ? !edgeVisibleBySource({ source: opts.source }) : false,
-      baseColor, asOfMs: opts.asOfMs != null ? opts.asOfMs : Date.now(),
-      currentOpacity: 1,
+      baseColor, asOfMs,
+      currentOpacity: opacity,
     });
     refreshParallelEdges(subjectId, reporterId);
   }
@@ -1697,16 +1722,22 @@
     const updates = [];
     edges.get().forEach((e) => {
       if (e.asOfMs == null || !e.baseColor) return;
-      const frac = Math.max(0, Math.min(1, (now - e.asOfMs) / EDGE_DECAY_WINDOW_MS));
       const health = healthForPair(e.from, e.to);
-      const opacity = Math.max(1 - frac * (1 - EDGE_MIN_OPACITY), minOpacityForHealth(health.state));
+      const opacity = edgeOpacityFor(e.asOfMs, health.state, now);
+      const width = widthForHealth(health.state);
+      const title = edgeTitle(e.from, e.to, e.source, health);
+      if (Math.abs((e.currentOpacity ?? 1) - opacity) < 0.005 &&
+          e.healthState === health.state && e.healthLabel === health.label &&
+          e.baseColor === health.color && e.width === width && e.title === title) {
+        return;
+      }
       updates.push({
         id: e.id,
         currentOpacity: opacity,
         healthState: health.state, healthLabel: health.label, baseColor: health.color,
-        title: edgeTitle(e.from, e.to, e.source, health),
+        title,
         color: { color: health.color, opacity },
-        width: widthForHealth(health.state),
+        width,
       });
     });
     if (updates.length) edges.update(updates);
@@ -2203,6 +2234,14 @@
     ctxMenu.style.display = "block";
   });
 
+  fetch(`${HTTP_ORIGIN}/api/system_config`).then((resp) => resp.ok ? resp.json() : null)
+    .then((cfg) => {
+      const timeoutMs = parsePresenceTimeoutMs(cfg);
+      if (timeoutMs && timeoutMs > 0) {
+        edgeDecayWindowMs = timeoutMs;
+        tickEdgeDecay();
+      }
+    }).catch(() => {});
   fetch(LINK_STATS_URL).then((resp) => resp.ok ? resp.json() : null)
     .then(ingestLinkStats).catch(() => {});
   setInterval(() => {

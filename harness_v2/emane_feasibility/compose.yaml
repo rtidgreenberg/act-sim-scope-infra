@@ -14,7 +14,7 @@ services:
     entrypoint: ["/bin/sh", "/opt/act/node-entrypoint.sh"]
     networks:
       emane_ctrl:
-        ipv4_address: 172.29.250.11
+        ipv4_address: 192.168.250.11
 
   node_2:
     image: connext:7.7.0
@@ -31,11 +31,11 @@ services:
     entrypoint: ["/bin/sh", "/opt/act/node-entrypoint.sh"]
     networks:
       emane_ctrl:
-        ipv4_address: 172.29.250.12
+        ipv4_address: 192.168.250.12
 
 networks:
   emane_ctrl:
     name: ${EMANE_FEASIBILITY_NETWORK:-act-emane-feasibility}
     ipam:
       config:
-        - subnet: 172.29.250.0/24
+        - subnet: 192.168.250.0/24

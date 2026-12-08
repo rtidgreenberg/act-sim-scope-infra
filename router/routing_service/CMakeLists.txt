@@ -1,4 +1,4 @@
-find_package(RTIConnextDDS "7.7.0" REQUIRED COMPONENTS core routing_service)
+find_package(RTIConnextDDS "7.7.0" REQUIRED COMPONENTS core routing_service messaging_api)
 set_target_properties(yaml-cpp PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(act_rs_model STATIC
@@ -20,7 +20,7 @@ add_library(act_gateway_processor SHARED
     ../src/core/PresenceMonitor.cxx
     ../src/core/LinkStatsCollector.cxx)
 target_link_libraries(act_gateway_processor PRIVATE
-    act_rs_model RTIConnextDDS::routing_service_cpp2)
+    act_rs_model RTIConnextDDS::routing_service_cpp2 RTIConnextDDS::messaging_cpp2_api)
 if(UNIX AND NOT APPLE)
     set_property(TARGET act_gateway_processor APPEND_STRING PROPERTY LINK_FLAGS
         " -Wl,--no-undefined")

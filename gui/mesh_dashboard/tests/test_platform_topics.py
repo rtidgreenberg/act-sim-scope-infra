@@ -19,7 +19,7 @@ def policy(history, stamp, *, active=False, overrides=None):
     history.add(dict(node="Control_20", run_id="run", sent_at_ns=stamp,
                      receive_profile="PerPlatformMission", detail_sources=[NODE] if active else [],
                      report_topics=["PlatformStatus", "PlatformMissionStatus", DETAIL,
-                                    "ActRouterDiagnostics", "ContactReport"],
+                                    "GwDiagnostics", "ContactReport"],
                      report_overrides=overrides or {}, observed_sources=[NODE]))
 
 
@@ -55,13 +55,13 @@ class InspectorTests(unittest.TestCase):
                    command_id="cmd-17", accepted=True)
         samples.record("run", "PlatformCommandAck", ack)
         samples.record("run", "ContactReport", contact)
-        samples.record("run", "ActRouterDiagnostics", diagnostics)
+        samples.record("run", "GwDiagnostics", diagnostics)
         samples.record("run", "ContactReport", dict(contact, run_id="old", sent_at_ns=now))
         samples.record("run", "ContactReport", dict(contact, sent_at_ns=now - 55))
         first = rows(samples.snapshot("run", NODE, records))
         self.assertEqual(first["ContactReport"]["sample"], contact)
         self.assertIn(str(contact["sent_at_ns"]), first["ContactReport"]["sample_json"])
-        self.assertEqual(first["ActRouterDiagnostics"]["sample"], diagnostics)
+        self.assertEqual(first["GwDiagnostics"]["sample"], diagnostics)
         self.assertFalse(first["PlatformMissionStatus"]["editable"])
         self.assertFalse(first["PlatformData"]["selected"])
         self.assertFalse(first["PlatformData"]["editable"])
@@ -111,9 +111,9 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         b.mesh_received_at = {}
         b.delivery_config = {}
         b.report_samples = ReportSamples()
-        b.report_pending = {}
-        b.admin_command_type = None
-        b.admin_writer = Mock()
+        b.control_request_type = None
+        b.control_requester = Mock()
+        b.control_lock = threading.Lock()
         b.audit_run_id = "run"
         b.audit_policy_record_errors = {}
         b.audit_policy_history = ReceivePolicyHistory()
@@ -126,7 +126,7 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         schema = os.environ.get("ACT_REPORT_TEST_TYPES")
         if schema:
             self.types = module.dds.QosProvider(schema)
-            b.admin_command_type = self.types.type("RouterCommand")
+            b.control_request_type = self.types.type("GatewayControlRequest")
         else:
             patcher = patch.object(module.dds, "DynamicData", lambda _: {})
             patcher.start()
@@ -137,11 +137,12 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         self.url = "/api/platform_topics"
         self.body = dict(platform_node=NODE, mission_state="Idle", topic=DETAIL, enabled=True)
 
-    def ack(self, cmd, **changes):
-        result = {k: cmd[k] for k in ("target_node", "target_router", "route_name", "command_id")}
-        result.update(accepted=True, message="")
-        result.update(changes)
-        self.bridge._record_report_ack(result)
+    @staticmethod
+    def reply_sample(accepted=True, message=""):
+        sample = Mock()
+        sample.info.valid = True
+        sample.data = {"accepted": accepted, "message": message}
+        return sample
 
     async def test_observers_receive_restart_state_without_opening_platform_menu(self):
         manager = self.module.RestartExperiments
@@ -176,17 +177,18 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_post_command_ack_and_authoritative_policy(self):
         b = self.bridge
-        def accept(cmd):
-            self.assertEqual([cmd[k] for k in ("target_node", "target_router", "participant_name",
-                                               "route_name", "partition_name", "payload_json")],
-                             ["Control_20", "control-router", NODE, DETAIL, "Idle", "true"])
-            self.assertIn(str(cmd["kind"]), {"6", "SET_REPORT_SELECTION"})
-            self.ack(cmd)
+        def accept(req):
+            self.assertEqual([req[k] for k in ("target_node", "source_node",
+                                               "topic_name", "expected_state", "enabled")],
+                             ["Control_20", NODE, DETAIL, "Idle", True])
+            self.assertIn(str(req["operation"]), {"3", "GW_SET_REPORT_SELECTION"})
             with b.report_changed:
                 policy(b.audit_policy_history, self.now + 1, overrides={NODE: {DETAIL: True}})
                 b.report_changed.notify_all()
+            return "req-id-1"
 
-        b.admin_writer.write.side_effect = accept
+        b.control_requester.send_request.side_effect = accept
+        b.control_requester.receive_replies.return_value = [self.reply_sample(accepted=True)]
         response = await self.client.post(self.url, json=self.body)
         self.assertEqual(response.status, 200, await response.text())
         payload = await response.json()
@@ -221,16 +223,16 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejection_missing_ack_or_audit_never_succeeds(self):
         b = self.bridge
-        for side_effect, status in (
-                (lambda cmd: self.ack(cmd, accepted=False, message="not accepted"), 409),
-                (lambda cmd: self.ack(cmd, target_router="incorrect"), 503),
-                (lambda cmd: self.ack(cmd), 503)):
-            b.admin_writer.write.side_effect = side_effect
+        for replies, status in (
+                ([self.reply_sample(accepted=False, message="not accepted")], 409),
+                ([], 503),
+                ([self.reply_sample(accepted=True)], 503)):
+            b.control_requester.send_request.return_value = "req-id"
+            b.control_requester.receive_replies.return_value = replies
             with patch.object(self.module, "REPORT_COMMAND_TIMEOUT", 0.02):
                 reply = await self.client.post(self.url, json=self.body)
             self.assertEqual(reply.status, status, await reply.text())
-            self.assertFalse(b.report_pending)
-        b.admin_writer.write.reset_mock()
+        b.control_requester.send_request.reset_mock()
         for changes, status in (({"topic": "PlatformStatus"}, 409), ({"topic": "PlatformData"}, 409),
                                 ({"mission_state": "Mission"}, 409), ({"enabled": "true"}, 400)):
             self.assertEqual((await self.client.post(self.url, json=dict(self.body, **changes))).status, status)
@@ -239,4 +241,4 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         self.run_id.return_value = "run"
         b.audit_policy_history = ReceivePolicyHistory()
         self.assertEqual((await self.client.post(self.url, json=self.body)).status, 503)
-        b.admin_writer.write.assert_not_called()
+        b.control_requester.send_request.assert_not_called()

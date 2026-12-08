@@ -16,7 +16,7 @@ using Properties = std::map<std::string, std::string>;
 const std::set<std::string> detailed_reports{
     "PlatformDetailStatus", "PlatformMissionStatus", "PlatformWaypointStatus",
     "PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus",
-    "PlatformData", "ContactReport", "ActRouterDiagnostics"};
+    "PlatformData", "ContactReport", "GwDiagnostics"};
 
 const std::string& required(const Properties& properties, const std::string& key) {
     const auto found = properties.find(key);
@@ -250,8 +250,9 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
         const auto builtin = std::find_if(catalog.begin(), catalog.end(),
                 [&](const router::WanMapping& mapping) { return mapping.topic == topic; });
         if (builtin == catalog.end()) {
-            if (receive_policy_ != "static" || monitoring != "false") {
-                throw std::runtime_error("custom bindings require static receive policy and monitoring=false");
+            if (receive_policy_ != "static" || (!six_topic() && monitoring != "false")) {
+                throw std::runtime_error(
+                    "custom bindings require static receive policy and monitoring=false unless wan_contract=six_topic_union");
             }
             const auto separator = channel.find('_');
             const auto channel_family = channel.substr(0, separator);
@@ -296,7 +297,7 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
                 }
                 continue;
             }
-            const bool internal_diagnostics = source && topic == "ActRouterDiagnostics" &&
+            const bool internal_diagnostics = source && topic == "GwDiagnostics" &&
                     !config.presence_participant.empty() && port->second == "monitor_diagnostics";
             if (port->second.empty() || !ports.insert(port->second).second ||
                 port->second.compare(0, 7, "wan_in_") == 0 ||
@@ -774,7 +775,7 @@ router::WanMapping GatewayModel::transport_mapping(const std::string& topic) con
     if (six_topic()) {
         const auto prio = topic_priorities.find(topic);
         const std::string level = prio != topic_priorities.end() ? prio->second : "";
-        if (topic == "RouterConfig") {
+        if (topic == "RouterConfig" || topic == "Team") {
             mapping.family = "High_State";
         } else if (topic == "RouterHealth") {
             mapping.family = "High_Periodic";
@@ -795,6 +796,10 @@ std::vector<router::WanMapping> GatewayModel::codec_mappings() const {
     std::set<std::string> topics;
     for (const auto& source : sources) topics.insert(source.first);
     for (const auto& destination : destinations) topics.insert(destination.first);
+    if (!config.presence_participant.empty()) {
+        topics.insert("RouterHealth");
+        topics.insert("RouterConfig");
+    }
     std::vector<router::WanMapping> result;
     for (const auto& topic : topics) {
         const auto custom = custom_mappings_.find(topic);
@@ -885,6 +890,41 @@ void GatewayModel::update_teams(const std::vector<std::string>& teams) {
         }
     }
     next.peer_interests();
+    next.validate_interests();
+    *this = std::move(next);
+}
+
+void GatewayModel::set_subscriptions(const std::vector<std::string>& topics) {
+    auto next = *this;
+    std::set<std::string> requested;
+    for (const auto& topic : topics) {
+        if (!next.destinations.count(topic)) {
+            throw std::runtime_error("unknown RX subscription topic: " + topic);
+        }
+        requested.insert(topic);
+    }
+    for (auto& entry : next.destinations) {
+        const bool enabled = requested.count(entry.first) != 0;
+        for (auto& binding : entry.second) {
+            binding.enabled = enabled;
+        }
+    }
+    next.validate_interests();
+    *this = std::move(next);
+}
+
+void GatewayModel::set_topic_priority(const std::string& topic, const std::string& priority) {
+    if (priority != "high" && priority != "low") {
+        throw std::runtime_error("priority must be high or low");
+    }
+    if (topic == "RouterHealth" || topic == "RouterConfig" || (six_topic() && topic == "Team")) {
+        throw std::runtime_error("cannot change priority of reserved topic: " + topic);
+    }
+    if (!sources.count(topic) && !destinations.count(topic)) {
+        throw std::runtime_error("unknown topic for priority update: " + topic);
+    }
+    auto next = *this;
+    next.topic_priorities[topic] = priority;
     next.validate_interests();
     *this = std::move(next);
 }

@@ -25,7 +25,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "gui/mesh_dashboard/server"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from platform_mesh_control import local_destination_ids
+from platform_gw_control import local_destination_ids
 from mission_planning import MIN_BOAT_SEPARATION_M, goal_plan
 from mission_navigation import Navigator
 
@@ -283,7 +283,7 @@ class PlatformSim:
           self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_event")
       )
       self.membership_topic = dds.DynamicData.Topic(
-          self.participant, "ActRouterStatus", self.qos_provider.type("RouterStatus"))
+          self.participant, "GwStatus", self.qos_provider.type("RouterStatus"))
       self.membership_reader = dds.DynamicData.DataReader(
           self.membership_topic,
           self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_status"))

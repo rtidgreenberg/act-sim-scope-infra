@@ -22,8 +22,8 @@ QOS_XML = REPO_ROOT / "harness_v2" / "qos" / "act_qos_profiles.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "debug" / "logs" / "journal" / "router_journal.jsonl"
 TOPICS = (
     ("ActRouterControllerJournal", "ControllerJournalRecord", "router_controller_journal"),
-    ("ActRouterStatus", "RouterStatus", "router_admin_status"),
-    ("ActRouterLinkStats", "RouterLinkStats", "router_link_stats"),
+    ("GwStatus", "RouterStatus", "router_admin_status"),
+    ("GwLinkStats", "RouterLinkStats", "router_link_stats"),
 )
 
 

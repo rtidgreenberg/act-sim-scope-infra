@@ -16,9 +16,8 @@ self-evident, and easy for a new team to configure and run in minutes.
   `two_topic_union`, `three_topic_union`, `WanEvent`, and `WanStatus`.
 - **One runtime backend only:** Routing Service + processor plugin only (no custom
   `router_main` path in the public deliverable).
-- **One LAN control interface only:** `GatewayControlRequest` / `GatewayControlReply`
-  (`SET_TEAMS`, `SET_SUBSCRIPTIONS`, `SET_TOPIC_PRIORITY`). Drop `ActRouterCommand`
-  and `ADD_PARTICIPANT_PARTITION` / `REMOVE_PARTICIPANT_PARTITION` aliases.
+- **One LAN control interface only:** RTI Connext Request-Reply API (`service_name = "GatewayControl"`, `rti::request::Replier` in C++11 / `rti.rpc.Requester` in Python) using `GatewayControlRequest` / `GatewayControlReply` (`SET_TEAMS`, `SET_SUBSCRIPTIONS`, `SET_TOPIC_PRIORITY`, `SET_REPORT_SELECTION`). Drop `ActRouterCommand` / `ActRouterCommandAck` and `ADD_PARTICIPANT_PARTITION` / `REMOVE_PARTICIPANT_PARTITION` aliases.
+- **Neutral `Gw*` monitoring topics:** `GwMeshStatus`, `GwLinkStats`, `GwStatus`, and `GwDiagnostics` replace `ActRouter*` on the Routing Service mesh.
 - **No ACT-hardcoded receive policy:** drop `act.receive_policy=mission` and implicit
   `PlatformMissionStatus` sniffing inside the processor; every node uses the same
   generic bindings + local reconciler.
@@ -59,17 +58,16 @@ zero application types/enums on WAN), **`AutoKeyCodec`**, and **`MASK_NONE`** on
 
 To avoid split-brain between C2 and local platform autonomy during DDIL blackouts:
 
-### LAN-Only Router Admin (`GatewayControlRequest` / `GatewayControlReply`)
+### LAN-Only Router Admin (RTI Connext Request-Reply API: `service_name = "GatewayControl"`)
 - **Only the local node** calls the router's control interface over its trusted LAN.
-- Exposed as a standard DDS **Request/Reply** pair (`GatewayControlRequest` /
-  `GatewayControlReply`) with **3 clear, idempotent operations** (replacing legacy
-  `ADD_PARTICIPANT_PARTITION` / `REMOVE_PARTICIPANT_PARTITION` jargon):
+- Implemented with the native RTI Connext Request-Reply API (`rti::request::Replier<GatewayControlRequest, GatewayControlReply>` inside `GatewayMonitor` and `rti.rpc.Requester` in Python clients) using `service_name = "GatewayControl"`, which creates `GatewayControlRequest` / `GatewayControlReply` with native RTPS `related_sample_identity` correlation and XML-authored QoS profiles:
 
 ```idl
 enum GatewayControlOp {
-    SET_TEAMS,          // atomically sets full team list (updates audience tags + CFTs)
-    SET_SUBSCRIPTIONS,  // atomically sets enabled RX topics (updates sender-side CFTs)
-    SET_TOPIC_PRIORITY  // moves a topic between High_* and Low_* WAN channels
+    GW_SET_TEAMS,            // atomically sets full team list (updates audience tags + CFTs)
+    GW_SET_SUBSCRIPTIONS,    // atomically sets enabled RX topics (updates sender-side CFTs)
+    GW_SET_TOPIC_PRIORITY,   // moves a topic between High_* and Low_* WAN channels
+    GW_SET_REPORT_SELECTION  // C2 per-source report topic toggle
 };
 
 struct GatewayControlRequest {
@@ -79,7 +77,10 @@ struct GatewayControlRequest {
     sequence<string, 16> teams;
     sequence<string, 64> topics;
     string topic_name;
-    string priority;    // "high" | "low"
+    string priority;      // "high" | "low"
+    string source_node;
+    boolean enabled;
+    string expected_state;
 };
 
 struct GatewayControlReply {
@@ -91,9 +92,9 @@ struct GatewayControlReply {
 };
 ```
 
-### C2 Desired State on `High_State` (`TRANSIENT_LOCAL`)
+### C2 Desired State on `High_State` (`TRANSIENT_LOCAL`) + `platform_gw_control.py`
 - C2 **never** reaches across the WAN to directly mutate a remote router.
-- Instead, C2 publishes desired **Team Assignment state** (`TeamAssignment`, keyed per
+- Instead, C2 publishes desired **Team Assignment state** (`Team`, type `TeamAssignment`, keyed per
   platform) on **`High_State`** (`RELIABLE` + `TRANSIENT_LOCAL` + `KEEP_LAST(1)`).
 - **Why this wins in DDIL:**
   - Survives long blackouts, `DEAD` rediscovery, and platform reboots automatically
@@ -102,10 +103,12 @@ struct GatewayControlReply {
     or shed topics while disconnected, and reconcile with C2's desired state on reconnect.
   - Closed-loop confirmation: C2 compares desired team (`High_State`) against each node's
     reported `RouterHealth.team_partition` / `RouterConfig`.
-- **Out-of-the-box ergonomics:** ship a small (~50-line) optional reference reconciler
-  that subscribes to C2's `TeamAssignment` on the platform LAN and calls local
-  `GatewayControlRequest(SET_TEAMS)`, so default users get C2-driven teams immediately
-  while advanced users can plug in their own local policy.
+- **Platform Gateway Controller (`platform_gw_control.py`, replacing `platform_mesh_control.py`):**
+  subscribes on the local platform LAN to `Team` (`TeamAssignment`), `GwLinkStats`,
+  `GwMeshStatus`, and `GwStatus`, and issues `GatewayControlRequest` commands via
+  `rti.rpc.Requester` (`service_name = "GatewayControl"`). Default users get C2-driven
+  teams and local link/mesh awareness out of the box, while advanced users can extend or
+  replace it with their own onboard autonomy policy.
 
 ---
 
@@ -160,21 +163,25 @@ truth:
 
 ## 5. Phased Implementation Checklist
 
-1. **Milestone U1 — Unlock Monitoring for Custom Binary-`WanFrame` Topics:**
+1. **Milestone U1 — Unlock Monitoring for Custom Binary-`WanFrame` Topics (Done):**
    - Remove the `monitoring != "false"` restriction for `static` custom bindings in
      `GatewayModel.cxx` when `six_topic_union` (binary `WanFrame`) is active.
    - Add an isolated test proving 2 custom non-ACT topics + `act.monitoring=true` get
-     full `RouterHealth`, passive RTT, `High_State` `RouterConfig`, and `ActRouterMeshStatus`.
-2. **Milestone U2 — `GatewayControlRequest`/`Reply` + `High_State` `TeamAssignment`:**
-   - Replace `ActRouterCommand` with `GatewayControlRequest`/`GatewayControlReply`
-     (`SET_TEAMS`, `SET_SUBSCRIPTIONS`, `SET_TOPIC_PRIORITY`) inside `GatewayMonitor` /
-     `GatewayProcessor` with no legacy partition-command aliases.
-   - Move `TeamAssignment` to `High_State` (`TRANSIENT_LOCAL`) and ship the thin
-     reference local reconciler.
-3. **Milestone U3 — Web Config GUI (Env/XML Editor + 2×3 Topic Matrix + Bundle Export):**
-   - Add a **Setup** tab to the dashboard that edits XML `$(VAR)` / `.env` + topic
-     bindings, auto-discovers LAN topics, runs `preflight` + `QosProvider` checks, and
-     exports a runnable bundle.
+     full `RouterHealth`, passive RTT, `High_State` `RouterConfig`, and `GwMeshStatus`.
+2. **Milestone U2 — Connext Request-Reply Control + Neutral `Gw*` Topics + `High_State` `TeamAssignment` (Done):**
+   - Hard-cut over Routing Service from `ActRouterCommand`/`ActRouterCommandAck` to the
+     RTI Connext Request-Reply API (`service_name = "GatewayControl"`, `rti::request::Replier`
+     in `GatewayMonitor` and `rti.rpc.Requester` in Python clients).
+   - Rename Routing Service monitoring topics from `ActRouter*` to neutral `GwMeshStatus`,
+     `GwLinkStats`, `GwStatus`, and `GwDiagnostics`.
+   - Move `Team` (`TeamAssignment`) to `High_State` (`TRANSIENT_LOCAL`) and replace
+     `platform_mesh_control.py` with `platform_gw_control.py` (subscribing to `Team`,
+     `GwLinkStats`, `GwMeshStatus`, `GwStatus` and sending `GatewayControlRequest` via
+     `rti.rpc.Requester`).
+3. **Milestone U3 — Web Config GUI (Config Tab Env/XML Editor + 2×3 Topic Matrix + Bundle Export):**
+   - Extend the dashboard's **Config** tab to edit XML `$(VAR)` / `.env` + topic
+     bindings, auto-discover LAN topics, run `preflight` + `QosProvider` checks, and
+     export a runnable bundle.
 4. **Milestone U4 — Package into Legacy Harness Public Repo:**
    - Extract clean `GatewayTypes.xml` (no ACT sim types), `libact_gateway_processor.so`,
      `act_qos_profiles.xml`, reference reconciler, Web UI, and a 5-minute Quickstart.

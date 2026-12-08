@@ -216,9 +216,8 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
         root = ET.fromstring(render(self.model, "unused.yaml", "plugin.so", False))
         route = root.find(".//topic_route")
         self.assertEqual([port.attrib["name"] for port in route.findall("input")
-                          if port.attrib["name"].startswith("monitor_")], ["monitor_command"])
-        expected = {"monitor_ack", "monitor_status", "monitor_mesh", "monitor_links",
-                    "monitor_diagnostics"}
+                          if port.attrib["name"].startswith("monitor_")], [])
+        expected = {"monitor_status", "monitor_mesh", "monitor_links", "monitor_diagnostics"}
         self.assertEqual({port.attrib["name"] for port in route.findall("output")
                           if port.attrib["name"].startswith("monitor_")}, expected)
         for port in list(route):
@@ -736,6 +735,7 @@ class NativeConfigurationTests(unittest.TestCase):
             self.assertEqual(next(entry for entry in explicit_wan if entry["name"] == "Low_State")[
                 "profile"], state["profile"])
             self.assertEqual(model["topic_families"]["RouterConfig"], "High_State")
+            self.assertEqual(model["topic_families"]["Team"], "High_State")
             self.assertEqual(model["topic_families"]["RouterHealth"], "High_Periodic")
             self.assertEqual(model["topic_families"]["Mission"], "High_Event")
             self.assertEqual(model["topic_families"]["ContactReport"], "Low_State")

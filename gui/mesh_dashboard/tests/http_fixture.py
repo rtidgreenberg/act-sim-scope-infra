@@ -13,7 +13,8 @@ def http_bridge_module():
     module = importlib.util.module_from_spec(spec)
     rti = ModuleType("rti")
     rti.connextdds = ModuleType("rti.connextdds")
-    with patch.dict(sys.modules, {"rti": rti, "rti.connextdds": rti.connextdds}), \
+    rti.rpc = ModuleType("rti.rpc")
+    with patch.dict(sys.modules, {"rti": rti, "rti.connextdds": rti.connextdds, "rti.rpc": rti.rpc}), \
             patch.object(sys, "path", sys.path.copy()):
         spec.loader.exec_module(module)
     return module

@@ -61,13 +61,13 @@ load_topology() {
     if [[ -z "$TOPOLOGY" ]]; then
         EMANE_NEM_ID[control_20]=1
         EMANE_IP[control_20]=10.88.0.1
-        EMANE_CONTROL_IP[control_20]=172.29.250.11
+        EMANE_CONTROL_IP[control_20]=192.168.250.11
         for id in $(seq 30 $((29 + PLATFORMS))); do
             PLATFORM_IDS+=("$id")
             identifier="platform_${id}"
             EMANE_NEM_ID["$identifier"]=$((id - 28))
             EMANE_IP["$identifier"]="10.88.0.$((id - 28))"
-            EMANE_CONTROL_IP["$identifier"]="172.29.250.$((id - 18))"
+            EMANE_CONTROL_IP["$identifier"]="192.168.250.$((id - 18))"
         done
         return
     fi
@@ -394,7 +394,7 @@ networks:
     name: act-emane-container-baseline
     ipam:
       config:
-        - subnet: 172.29.250.0/24
+        - subnet: 192.168.250.0/24
 EOF
     fi
 }

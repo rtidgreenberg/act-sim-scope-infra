@@ -301,7 +301,7 @@ const std::vector<WanMapping>& wan_mappings(bool common_type) {
          "source", "wan_periodic"},
         {"PlatformPowerStatus", "platform_power_status", "Status", "power", 8,
          "source", "wan_periodic"},
-        {"ActRouterDiagnostics", "RouterDiagnostics", "Status", "diagnostics", 9,
+        {"GwDiagnostics", "RouterDiagnostics", "Status", "diagnostics", 9,
          "router", "wan_periodic"},
         {"RouterHealth", "RouterHealth", "Status", "health", 10, "router", "wan_periodic"}
     };

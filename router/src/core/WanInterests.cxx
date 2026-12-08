@@ -213,7 +213,7 @@ WanMetadata wan_source_metadata(const WanInterest& interest,
         metadata.run_id = data.value<std::string>("run_id");
         metadata.audit_sequence = data.value<uint64_t>("audit_sequence");
         metadata.sent_at_ns = data.value<int64_t>("sent_at_ns");
-    } else if (interest.topic == "ActRouterDiagnostics") {
+    } else if (interest.topic == "GwDiagnostics" || interest.topic == "ActRouterDiagnostics") {
         metadata.audit_sequence = data.value<uint64_t>("snapshot_seq");
         metadata.sent_at_ns = data.value<int64_t>("send_timestamp");
     }

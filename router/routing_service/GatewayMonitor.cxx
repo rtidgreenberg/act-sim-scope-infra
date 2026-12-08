@@ -30,21 +30,27 @@ GatewayMonitor::GatewayMonitor(Route& route, GatewayModel& model, router::WanCod
     auto reader = status_reader();
     auto mesh = route_.output<Data>("monitor_mesh").dds_data_writer();
     auto diagnostics = route_.output<Data>("monitor_diagnostics").dds_data_writer();
+    auto lan_participant = mesh.publisher().participant();
     presence_.reset(new router::PresenceMonitor(
-            waitset_, writer.publisher().participant(), mesh.publisher().participant(),
+            waitset_, writer.publisher().participant(), lan_participant,
             model_.config.node_name, model_.config.router_name, reader.qos(), writer.qos(),
             mesh.qos(), diagnostics.qos(), dds::core::null, writer.topic().name(),
-            "ActRouterMeshStatus", types, this, mesh, diagnostics, &codec_));
+            "GwMeshStatus", types, this, mesh, diagnostics, &codec_));
     links_.reset(new router::LinkStatsCollector(
             route_.output<Data>("monitor_links").dds_data_writer(),
             model_.config.node_name + "/" + model_.config.router_name, model_.wan.name,
             model_.config.link_stats_period_ms));
     links_->register_source(this);
     links_->register_source(presence_.get());
+    rti::request::ReplierParams replier_params(lan_participant);
+    replier_params.service_name("GatewayControl");
+    control_replier_.reset(new rti::request::Replier<GatewayControlRequest, GatewayControlReply>(
+            replier_params));
     policy_applied();
 }
 
 GatewayMonitor::~GatewayMonitor() {
+    control_replier_.reset();
     links_->shutdown();
     presence_->shutdown();
 }
@@ -213,7 +219,7 @@ RouterStatus GatewayMonitor::snapshot() const {
 
 void GatewayMonitor::publish_diagnostics(const RouterDiagnostics& diagnostics) {
     presence_->publish_diagnostics(diagnostics);
-    const std::string topic = "ActRouterDiagnostics";
+    const std::string topic = "GwDiagnostics";
     const auto source = model_.sources.find(topic);
     if (!ports_ || source == model_.sources.end() || !active(source->second) ||
         model_.input_port(topic) != "monitor_diagnostics") return;
@@ -284,62 +290,65 @@ void GatewayMonitor::policy_applied() {
     audited_overrides_ = model_.report_overrides();
 }
 
-void GatewayMonitor::command(const RouterCommand& command) {
-    if ((!command.target_node.empty() && command.target_node != model_.config.node_name)
-        || (!command.target_router.empty() && command.target_router != model_.config.router_name)) return;
-    RouterCommandAck ack;
-    ack.target_node = model_.config.node_name;
-    ack.target_router = model_.config.router_name;
-    ack.command_id = command.command_id;
-    ack.route_name = command.route_name;
+void GatewayMonitor::control_request(const GatewayControlRequest& request,
+                                     const dds::sub::SampleInfo& request_info) {
+    if (!request.target_node.empty() && request.target_node != model_.config.node_name) return;
+    GatewayControlReply reply;
+    reply.request_id = request.request_id;
+    reply.source_node = model_.config.node_name;
+    reply.accepted = false;
     try {
-        if (command.kind == RouterCommandKind::SET_REPORT_SELECTION) {
-            if (command.target_node.empty() || command.target_router.empty() || command.command_id.empty() ||
-                (command.payload_json != "true" && command.payload_json != "false")) {
-                throw std::runtime_error("selection requires exact target, command id and boolean payload");
+        if (request.operation == GatewayControlOp::GW_SET_TEAMS) {
+            if (!model_.wan.team_scoped) {
+                throw std::runtime_error("GW_SET_TEAMS is only supported on team-scoped nodes");
             }
+            std::vector<std::string> teams(request.teams.begin(), request.teams.end());
+            update_teams(teams);
+            reply.message = "teams updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_SUBSCRIPTIONS) {
+            std::vector<std::string> topics(request.topics.begin(), request.topics.end());
             auto next = model_;
-            next.set_report_selection(command.participant_name, command.route_name,
-                                      command.partition_name, command.payload_json == "true");
+            next.set_subscriptions(topics);
             apply_model(route_, model_, std::move(next));
             policy_changed();
             policy_applied();
-            ack.message = "C2 report selection applied";
+            reply.message = "subscriptions updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_TOPIC_PRIORITY) {
+            auto next = model_;
+            next.set_topic_priority(request.topic_name, request.priority);
+            apply_model(route_, model_, std::move(next));
+            policy_changed();
+            policy_applied();
+            reply.message = "topic priority updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_REPORT_SELECTION) {
+            if (request.target_node.empty() || request.source_node.empty() ||
+                request.topic_name.empty()) {
+                throw std::runtime_error(
+                    "GW_SET_REPORT_SELECTION requires target_node, source_node and topic_name");
+            }
+            auto next = model_;
+            next.set_report_selection(request.source_node, request.topic_name,
+                                      request.expected_state, request.enabled);
+            apply_model(route_, model_, std::move(next));
+            policy_changed();
+            policy_applied();
+            reply.message = "report selection applied";
         } else {
-            team_command(command);
-            ack.message = "team membership updated";
+            throw std::runtime_error("unsupported gateway control operation");
         }
-        command_id_ = command.command_id;
+        command_id_ = request.request_id;
         last_status_ = {};
         last_heartbeat_ = {};
-        ack.accepted = true;
+        reply.accepted = true;
     } catch (const std::exception& error) {
-        ack.message = diagnostic_message(error.what());
-        model_.receive_filter_error = ack.message;
+        reply.message = diagnostic_message(error.what());
+        model_.receive_filter_error = reply.message;
         policy_changed();
-        router::Log::warn("rs.command.rejected",
-                         {{"command_id", command.command_id}, {"error", error.what()}});
+        router::Log::warn("rs.control.rejected",
+                          {{"request_id", request.request_id}, {"error", error.what()}});
     }
-    route_.output<Data>("monitor_ack").dds_data_writer().write(rti::core::xtypes::convert(ack));
-}
-
-void GatewayMonitor::team_command(const RouterCommand& command) {
-    if (command.participant_name != model_.wan.name || !model_.wan.team_scoped) {
-        throw std::runtime_error("only local WAN team membership commands are supported");
-    }
-    auto teams = model_.wan.team_partition;
-    auto found = std::find(teams.begin(), teams.end(), command.partition_name);
-    if (command.kind == RouterCommandKind::ADD_PARTICIPANT_PARTITION) {
-        if (found == teams.end()) teams.push_back(command.partition_name);
-    } else if (command.kind == RouterCommandKind::REMOVE_PARTICIPANT_PARTITION) {
-        if (command.partition_name == model_.config.node_name || found == teams.end()) {
-            throw std::runtime_error("cannot remove protected or absent membership");
-        }
-        teams.erase(found);
-    } else {
-        throw std::runtime_error("static processor routes do not support route-management commands");
-    }
-    update_teams(teams);
+    reply.state_revision = revision_;
+    control_replier_->send_reply(reply, request_info);
 }
 
 void GatewayMonitor::received(const std::string& family, const Data& frame,
@@ -373,9 +382,11 @@ void GatewayMonitor::check_deadline() {
 }
 
 void GatewayMonitor::tick() {
-    const auto commands = route_.input<Data>("monitor_command").select().max_samples(32).take();
-    for (const auto& sample : commands) {
-        if (sample.info().valid()) command(rti::core::xtypes::convert<RouterCommand>(sample.data()));
+    const auto requests = control_replier_->take_requests();
+    for (const auto& sample : requests) {
+        if (sample.info().valid()) {
+            control_request(sample.data(), sample.info());
+        }
     }
     check_deadline();
     const auto now = std::chrono::steady_clock::now();

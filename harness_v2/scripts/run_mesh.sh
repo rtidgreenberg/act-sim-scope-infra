@@ -200,21 +200,14 @@ do_up() {
         echo "platform${ID}_sim $!" >> "$WORKDIR/pids.txt"
     done
 
-    echo "[run_mesh up] launching $PLATFORMS platform_mesh_control process(es)..."
-    # platform_mesh_control.py needs NDDS_QOS_PROFILES for the LAN QoS profiles (same as the
-    # platform_sim, which gets it via start_platform_sim.sh -> env.sh). Export it here so
-    # the nohup child inherits it.
+    echo "[run_mesh up] launching $PLATFORMS platform_gw_control process(es)..."
     export NDDS_QOS_PROFILES="${V2_ROOT}/qos/act_qos_profiles.xml;${V2_ROOT}/datamodel/gen/ActTypes.xml"
     for ID in $(seq 30 "$LAST_ID"); do
-        # Platform mesh control process (team-control-topic-plan.md §3): subscribes to
-        # TeamAssignment on platform_lan and translates into RouterCommand
-        # (ADD/REMOVE_PARTICIPANT_PARTITION) for the local router. Needs the same
-        # NDDS_QOS_PROFILES as the platform_sim (LAN QoS lib + types).
-        nohup python3 "$V2_ROOT/scripts/platform_mesh_control.py" \
+        nohup python3 "$V2_ROOT/scripts/platform_gw_control.py" \
             --domain "$ID" --node "Platform_${ID}" \
             --router-name "platform-${ID}-control-platform" \
-            > "$LOG_ROOT/platform${ID}_mesh_control.log" 2>&1 &
-        echo "platform${ID}_mesh_control $!" >> "$WORKDIR/pids.txt"
+            > "$LOG_ROOT/platform${ID}_gw_control.log" 2>&1 &
+        echo "platform${ID}_gw_control $!" >> "$WORKDIR/pids.txt"
     done
 
     # Capture each node's controller journal and status streams as flushed JSONL for

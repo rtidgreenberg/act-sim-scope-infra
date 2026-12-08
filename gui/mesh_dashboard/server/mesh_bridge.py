@@ -67,6 +67,7 @@ except ModuleNotFoundError as exc:
         raise
     from gui.mesh_dashboard.server.traffic_metrics import aggregate as aggregate_metrics, chart_record, fresh_until_ms, validate_sample
 import rti.connextdds as dds
+import rti.rpc as rpc
 try:
     from mission_planning import WaterPlanner, SQUADS, launch_position_for, SCENARIO_TARGETS, orbit_points, LOITER_RADII_M, DEFAULT_LOITER_RADIUS_M
 except ModuleNotFoundError:
@@ -79,9 +80,9 @@ DEFAULT_TYPES_XML = _THIS_FILE.parents[3] / "harness_v2" / "datamodel" / "gen" /
 DEFAULT_QOS_XML = _THIS_FILE.parents[3] / "harness_v2" / "qos" / "act_qos_profiles.xml"
 DEFAULT_STATIC_DIR = _THIS_FILE.parents[1] / "static"
 
-MESH_STATUS_TOPIC = "ActRouterMeshStatus"
+MESH_STATUS_TOPIC = "GwMeshStatus"
 MESH_STATUS_TYPE = "RouterMeshStatus"
-LINK_STATS_TOPIC = "ActRouterLinkStats"
+LINK_STATS_TOPIC = "GwLinkStats"
 LINK_STATS_TYPE = "RouterLinkStats"
 TEAM_ASSIGNMENT_TOPIC = "Team"
 TEAM_ASSIGNMENT_TYPE = "TeamAssignment"
@@ -103,7 +104,10 @@ MISSION_ACK_TIMEOUT_MS = 15_000
 MISSION_FRESHNESS_MS = 12_000
 MISSION_PLAN_TTL_MS = 300_000
 MISSION_PLAN_LIMIT = 200
-SET_REPORT_SELECTION = 6
+GW_SET_TEAMS = 0
+GW_SET_SUBSCRIPTIONS = 1
+GW_SET_TOPIC_PRIORITY = 2
+GW_SET_REPORT_SELECTION = 3
 REPORT_COMMAND_TIMEOUT = 5
 TRAFFIC_HISTORY_MS = 8000
 TRAFFIC_INVALIDATION_LIMIT = 300  # chart points; positive replays remain limited to eight
@@ -241,7 +245,6 @@ class DdsBridge:
         self.platform_cache = {} # platform_node -> latest per-resolution topic samples
         self.cache_lock = threading.Lock()
         self.report_samples = ReportSamples()
-        self.report_pending = {}
         self.report_changed = threading.Condition(self.cache_lock)
         self.ws_clients = set()  # set[web.WebSocketResponse]
         self.loop = None         # set once the aiohttp event loop is running
@@ -287,7 +290,7 @@ class DdsBridge:
         subscriber = dds.Subscriber(self.participant)
         self.reader = dds.DynamicData.DataReader(
             subscriber, mesh_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_mesh_status"))
-        diagnostics_topic = dds.DynamicData.Topic(self.participant, "ActRouterDiagnostics", diagnostics_type)
+        diagnostics_topic = dds.DynamicData.Topic(self.participant, "GwDiagnostics", diagnostics_type)
         self.diagnostics_reader = dds.DynamicData.DataReader(
             subscriber, diagnostics_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_status"))
         self.router_diagnostics_cache = {}
@@ -303,9 +306,6 @@ class DdsBridge:
             self.participant, CONTROL_COMMAND_ACK_TOPIC, control_command_ack_type)
         self.command_ack_reader = dds.DynamicData.DataReader(
             subscriber, ack_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_event"))
-        admin_ack = dds.DynamicData.Topic(self.participant, "ActRouterCommandAck", qp.type("RouterCommandAck"))
-        self.admin_ack_reader = dds.DynamicData.DataReader(
-            subscriber, admin_ack, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_command_ack"))
         self.scenario_type = qp.type("contact_report")
         self.scenario_topic = dds.DynamicData.Topic(self.participant, "ContactReport", self.scenario_type)
         self.scenario_reader = dds.DynamicData.DataReader(
@@ -362,13 +362,19 @@ class DdsBridge:
 
         # TeamAssignmentWriterQos equivalent: VOLATILE + RELIABLE.
         publisher = dds.Publisher(self.participant)
-        self.admin_command_type = qp.type("RouterCommand")
-        admin_command = dds.DynamicData.Topic(self.participant, "ActRouterCommand", self.admin_command_type)
-        self.admin_writer = dds.DynamicData.DataWriter(
-            publisher, admin_command, qp.datawriter_qos_from_profile("ACT_QOS_LIB::router_admin_command"))
+        self.control_request_type = qp.type("GatewayControlRequest")
+        self.control_reply_type = qp.type("GatewayControlReply")
+        self.control_requester = rpc.Requester(
+            request_type=self.control_request_type,
+            reply_type=self.control_reply_type,
+            participant=self.participant,
+            service_name="GatewayControl",
+        )
+        self.control_lock = threading.Lock()
         self.scenario_writer = dds.DynamicData.DataWriter(
             publisher, self.scenario_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
-        self.writer = dds.DynamicData.DataWriter(publisher, self.team_topic)
+        self.writer = dds.DynamicData.DataWriter(
+            publisher, self.team_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state"))
         command_topic = dds.DynamicData.Topic(
             self.participant, CONTROL_COMMAND_TOPIC, control_command_type)
         self.command_writer = dds.DynamicData.DataWriter(
@@ -402,9 +408,6 @@ class DdsBridge:
                 self._broadcast({"type": "mesh_status", "data": sample})
                 self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
 
-            for data, info in self.admin_ack_reader.take():
-                if info.valid:
-                    self._record_report_ack(json.loads(data.to_json()))
             for data, info in self.command_ack_reader.take():
                 if not info.valid:
                     continue
@@ -414,7 +417,7 @@ class DdsBridge:
             for data, info in self.diagnostics_reader.take():
                 if info.valid:
                     sample = json.loads(data.to_json())
-                    self._record_report("ActRouterDiagnostics", sample)
+                    self._record_report("GwDiagnostics", sample)
                     self.record_router_diagnostics(sample)
             for data, info in self.scenario_reader.take():
                 if info.valid:
@@ -518,13 +521,6 @@ class DdsBridge:
         with self.cache_lock:
             self.report_samples.record(self.audit_run_id, topic, sample)
 
-    def _record_report_ack(self, ack):
-        key = (ack["target_node"], ack["target_router"], ack["route_name"], ack["command_id"])
-        with self.report_changed:
-            if key in self.report_pending:
-                self.report_pending[key] = ack
-                self.report_changed.notify_all()
-
     def _report_run(self, node):
         if not isinstance(node, str) or not PLATFORM_NODE_RE.fullmatch(node):
             raise ValueError("Expected platform_node Platform_30..Platform_99")
@@ -569,37 +565,47 @@ class DdsBridge:
             router = self.cache.get("Control_20", {}).get("observer_router")
             if not router:
                 raise RuntimeError("Exact C2 router identity is unavailable")
-            key = ("Control_20", router, topic, uuid.uuid4().hex)
-            self.report_pending[key] = None
-        try:
-            command = dds.DynamicData(self.admin_command_type)
-            for name, value in dict(target_node=key[0], target_router=router, command_id=key[3],
-                                    kind=SET_REPORT_SELECTION, participant_name=node, route_name=topic,
-                                    partition_name=expected, payload_json=json.dumps(enabled)).items():
-                command[name] = value
-            self.admin_writer.write(command)
-            deadline = time.monotonic() + REPORT_COMMAND_TIMEOUT
-            with self.report_changed:
-                while True:
-                    ack = self.report_pending[key]
-                    if ack is not None:
-                        if not ack["accepted"]:
-                            raise MissionConflict(ack["message"] or "C2 rejected the report selection")
-                        snapshot = self._report_snapshot_locked(run, node)
-                        if snapshot["mission_state"] != expected:
-                            raise MissionConflict("Platform mission state changed; refresh the selection")
-                        if any(r["name"] == topic and r["selected"] == enabled for r in snapshot["topics"]):
-                            break
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise RuntimeError("Timed out waiting for C2 acknowledgement or committed policy")
-                    self.report_changed.wait(remaining)
-            if self._report_run(node) != run:
-                raise MissionConflict("C2 audit run changed; refresh the selection")
-            return snapshot
-        finally:
-            with self.cache_lock:
-                del self.report_pending[key]
+        req = dds.DynamicData(self.control_request_type)
+        req["request_id"] = uuid.uuid4().hex
+        req["target_node"] = "Control_20"
+        req["operation"] = GW_SET_REPORT_SELECTION
+        req["source_node"] = node
+        req["topic_name"] = topic
+        req["enabled"] = enabled
+        req["expected_state"] = expected
+        with self.control_lock:
+            self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
+            req_id = self.control_requester.send_request(req)
+            replies = self.control_requester.receive_replies(
+                dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT),
+                min_count=1,
+                related_request_id=req_id,
+            )
+            reply_data = None
+            for sample in replies:
+                if sample.info.valid:
+                    reply_data = {"accepted": bool(sample.data["accepted"]),
+                                  "message": str(sample.data["message"])}
+                    break
+        if reply_data is None:
+            raise RuntimeError("Timed out waiting for C2 GatewayControlReply")
+        if not reply_data["accepted"]:
+            raise MissionConflict(reply_data["message"] or "C2 rejected the report selection")
+        deadline = time.monotonic() + REPORT_COMMAND_TIMEOUT
+        with self.report_changed:
+            while True:
+                snapshot = self._report_snapshot_locked(run, node)
+                if snapshot["mission_state"] != expected:
+                    raise MissionConflict("Platform mission state changed; refresh the selection")
+                if any(r["name"] == topic and r["selected"] == enabled for r in snapshot["topics"]):
+                    break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise RuntimeError("Timed out waiting for committed policy")
+                self.report_changed.wait(remaining)
+        if self._report_run(node) != run:
+            raise MissionConflict("C2 audit run changed; refresh the selection")
+        return snapshot
 
     def traffic_snapshot(self, history=False):
         with self.cache_lock:
@@ -1973,6 +1979,8 @@ class DdsBridge:
 
     def close(self):
         self._stop.set()
+        if hasattr(self, "control_requester"):
+            self.control_requester.close()
         self.participant.close()
 
     @staticmethod

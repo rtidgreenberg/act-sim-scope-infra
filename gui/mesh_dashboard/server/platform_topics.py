@@ -9,7 +9,7 @@ from harness_v2.receive_policy import control_report_selected
 REPORTS = (
     "PlatformStatus", "PlatformMissionStatus", "PlatformDetailStatus", "PlatformWaypointStatus",
     "PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus", "ContactReport",
-    "ActRouterDiagnostics", "PlatformData",
+    "GwDiagnostics", "PlatformData",
 )
 FIXED_TOPICS = ("PlatformCommandAck", "RouterHealth", "RouterConfig")
 PLATFORM_NODE = re.compile(r"Platform_[3-9][0-9]")
@@ -29,7 +29,7 @@ class ReportSamples:
         self.latest = {}
 
     def record(self, run, topic, sample):
-        if topic == "ActRouterDiagnostics":
+        if topic == "GwDiagnostics":
             node = sample.get("router", "").partition("/")[0]
             stamp = sample.get("send_timestamp")
         else:

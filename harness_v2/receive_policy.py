@@ -59,7 +59,7 @@ class ReceivePolicyHistory:
     def control_expects(self, event, node="Control_20"):
         if event["topic"] not in {"PlatformDetailStatus", "PlatformMissionStatus", "PlatformWaypointStatus",
                                  "PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus",
-                                 "PlatformData", "ContactReport", "ActRouterDiagnostics"}:
+                                 "PlatformData", "ContactReport", "GwDiagnostics"}:
             return True
         records = self.records.get((event.get("run_id"), node), [])
         if not records or records[0][1]["receive_profile"] != "PerPlatformMission":

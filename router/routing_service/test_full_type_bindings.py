@@ -26,12 +26,12 @@ ACT_CASES = (
     ("status", "PlatformPowerStatus", "platform_power_status", "power", "source", "periodic_normal"))
 
 
-def properties(node, domain, act=False):
+def properties(node, domain, act=False, monitoring=False, types_uri=None):
     result = {
-        "act.version": "1", "act.types_uri": str(ACT_TYPES if act else FIXTURE),
+        "act.version": "1", "act.types_uri": str(types_uri or (ACT_TYPES if act else FIXTURE)),
         "act.node": node, "act.role": "platform", "act.router": "rs",
         "act.wan_contract": "three_topic_union", "act.receive_policy": "static",
-        "act.monitoring": "false", "act.admin_participant": "lan",
+        "act.monitoring": "true" if monitoring else "false", "act.admin_participant": "lan",
         "act.lan_participant": "lan", "act.lan_domain": str(domain),
         "act.wan_participant": "wan", "act.wan_domain": "102",
     }
@@ -53,10 +53,24 @@ class FullTypeConfigurationTests(unittest.TestCase):
         self.addCleanup(work.cleanup)
         self.work = Path(work.name).resolve()
 
+    def combined_types_xml(self):
+        target = self.work / "custom_with_monitoring.types.xml"
+        if target.exists():
+            return target
+        base = ET.parse(ACT_TYPES).getroot()
+        base_types = base.find("types")
+        existing = {el.attrib.get("name") for el in base_types}
+        for el in ET.parse(FIXTURE).getroot().find("types"):
+            if el.attrib.get("name") in ("DeviceCommand", "SensorReading", "DeviceStatus") and el.attrib.get("name") not in existing:
+                base_types.append(el)
+        ET.ElementTree(base).write(target, encoding="utf-8", xml_declaration=True)
+        return target
+
     def model(self, node="DeviceA", domain=103, act=False, dotted=False,
-              contract="three_topic_union"):
+              contract="three_topic_union", monitoring=False):
         path = self.work / (node + ".yaml")
-        config = properties(node, domain, act)
+        types_uri = self.combined_types_xml() if (monitoring and not act) else None
+        config = properties(node, domain, act, monitoring=monitoring, types_uri=types_uri)
         config["act.wan_contract"] = contract
         if dotted:
             config["act.binding.command.topic_name"] = "devices.commands"
@@ -216,12 +230,42 @@ class FullTypeConfigurationTests(unittest.TestCase):
     def test_native_six_topic_common_type_act_round_trip(self):
         self.native_round_trip(act=True, contract="six_topic_union")
 
+    def test_custom_bindings_allow_monitoring_only_for_six_topic_union(self):
+        model = self.model(contract="six_topic_union", monitoring=True)
+        self.assertTrue(model["presence"])
+        self.assertEqual(model["properties"]["act.monitoring"], "true")
+        wan_by_name = {family["name"]: family for family in model["wan"]}
+        self.assertIn("RouterConfig", wan_by_name["High_State"]["expression"])
+        self.assertIn("RouterHealth", wan_by_name["High_Periodic"]["expression"])
+        path = write_bundle(model, self.build / "libact_gateway_processor.so",
+                            False, self.work / "custom_monitored.xml")
+        prepared = preflight(path)
+        self.assertEqual(prepared["act.monitoring"], "true")
+        self.assertEqual(prepared["act.binding.command.type"], "DeviceCommand")
+
+        legacy_path = self.work / "legacy_monitored.yaml"
+        legacy_cfg = properties("DeviceA", 103, act=False, monitoring=True,
+                                types_uri=self.combined_types_xml())
+        legacy_cfg["act.wan_contract"] = "three_topic_union"
+        legacy_path.write_text(yaml.safe_dump(legacy_cfg))
+        rejected = subprocess.run(
+            [str(self.build / "act_rs_config"), "--properties", str(legacy_path)],
+            text=True, capture_output=True, cwd=ROOT)
+        self.assertNotEqual(rejected.returncode, 0)
+        self.assertIn("monitoring=false", rejected.stderr)
+
+    @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
+                         "requires an owned private network namespace")
+    def test_native_six_topic_custom_with_monitoring(self):
+        self.native_round_trip(contract="six_topic_union", monitoring=True)
+
     @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
                          "requires an owned private network namespace")
     def test_native_two_topic_act_round_trip(self):
         self.native_round_trip(act=True, contract="two_topic_union")
 
-    def native_round_trip(self, act=False, dotted=False, contract="three_topic_union"):
+    def native_round_trip(self, act=False, dotted=False, contract="three_topic_union",
+                          monitoring=False):
         import rti.connextdds as dds
 
         with ExitStack() as cleanup:
@@ -229,12 +273,14 @@ class FullTypeConfigurationTests(unittest.TestCase):
             for index in range(1, 12):
                 env["WAN_PEER" + (str(index) if index > 1 else "")] = "[0-15]@builtin.udpv4://127.0.0.1"
             processes, logs, participants = [], [], []
-            types = dds.QosProvider(str(ACT_TYPES if act else FIXTURE))
+            types_path = (self.combined_types_xml() if (monitoring and not act)
+                          else (ACT_TYPES if act else FIXTURE))
+            types = dds.QosProvider(str(types_path))
             qos = dds.QosProvider(str(ROOT / "harness_v2/qos/act_qos_profiles.xml"))
             for node, domain in (("DeviceA", 103), ("DeviceB", 105)):
-                model = self.model(node, domain, act, dotted, contract)
+                model = self.model(node, domain, act, dotted, contract, monitoring=monitoring)
                 path = write_bundle(model, self.build / "libact_gateway_processor.so",
-                                    True, self.work / (node + ".xml"))
+                                    not monitoring, self.work / (node + ".xml"))
                 preflight(path)
                 log_path = self.work / (node + ".log")
                 log = cleanup.enter_context(log_path.open("w"))
@@ -310,6 +356,94 @@ class FullTypeConfigurationTests(unittest.TestCase):
 
                 wait(delivered)
                 self.assertTrue(any(data == sample for data in seen), topic)
+
+            if monitoring:
+                import rti.rpc as rpc
+
+                mesh_topic = dds.DynamicData.Topic(
+                    participants[0], "GwMeshStatus", types.type("RouterMeshStatus"))
+                mesh_reader = dds.DynamicData.DataReader(
+                    dds.Subscriber(participants[0]), mesh_topic,
+                    qos.datareader_qos_from_profile("ACT_QOS_LIB::router_mesh_status"))
+                cleanup.callback(mesh_reader.close)
+
+                links_topic = dds.DynamicData.Topic(
+                    participants[0], "GwLinkStats", types.type("RouterLinkStats"))
+                links_reader = dds.DynamicData.DataReader(
+                    dds.Subscriber(participants[0]), links_topic,
+                    qos.datareader_qos_from_profile("ACT_QOS_LIB::router_link_stats"))
+                cleanup.callback(links_reader.close)
+
+                mesh_alive = [False]
+                config_seen = [False]
+                links_seen = [False]
+
+                def monitoring_ready():
+                    for data, info in mesh_reader.take():
+                        if not info.valid:
+                            continue
+                        for peer in data["peers"]:
+                            if peer["health"]["router"] == "DeviceB/rs" and "ALIVE" in str(peer["presence"]):
+                                mesh_alive[0] = True
+                                if peer["wan_writer_filters_age_ms"] >= 0:
+                                    config_seen[0] = True
+                    for data, info in links_reader.take():
+                        if (info.valid and data["observer_router"] == "DeviceA/rs"
+                                and data["peer_router"] == "DeviceB/rs"):
+                            links_seen[0] = True
+                    return mesh_alive[0] and config_seen[0] and links_seen[0]
+
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    self.assertTrue(all(p.poll() is None for p in processes),
+                                    [path.read_text() for path in logs])
+                    if monitoring_ready():
+                        break
+                    time.sleep(0.05)
+                self.assertTrue(mesh_alive[0], f"mesh_alive={mesh_alive[0]} config_seen={config_seen[0]} links_seen={links_seen[0]}")
+                self.assertTrue(config_seen[0], f"mesh_alive={mesh_alive[0]} config_seen={config_seen[0]} links_seen={links_seen[0]}")
+                self.assertTrue(links_seen[0], f"mesh_alive={mesh_alive[0]} config_seen={config_seen[0]} links_seen={links_seen[0]}")
+
+                # Verify Connext Request-Reply control API (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_TOPIC_PRIORITY)
+                req_type = types.type("GatewayControlRequest")
+                rep_type = types.type("GatewayControlReply")
+                requester = rpc.Requester(
+                    request_type=req_type,
+                    reply_type=rep_type,
+                    participant=participants[0],
+                    service_name="GatewayControl",
+                )
+                cleanup.callback(requester.close)
+                requester.wait_for_service(dds.Duration.from_seconds(10))
+
+                def send_ctrl(request_id, operation, **fields):
+                    req = dds.DynamicData(req_type)
+                    req["request_id"] = request_id
+                    req["target_node"] = "DeviceA"
+                    req["operation"] = operation
+                    for k, v in fields.items():
+                        req[k] = v
+                    rid = requester.send_request(req)
+                    replies = requester.receive_replies(
+                        dds.Duration.from_seconds(5), min_count=1, related_request_id=rid)
+                    valid = [s.data for s in replies if s.info.valid]
+                    self.assertEqual(len(valid), 1, request_id)
+                    return valid[0]
+
+                r1 = send_ctrl("req-teams", 0, teams=["TEAM_ALPHA"])
+                self.assertTrue(r1["accepted"], r1["message"])
+                self.assertEqual(r1["source_node"], "DeviceA")
+
+                r2 = send_ctrl("req-subs", 1, topics=["DeviceCommands"])
+                self.assertTrue(r2["accepted"], r2["message"])
+                self.assertGreater(r2["state_revision"], r1["state_revision"])
+
+                r3 = send_ctrl("req-prio", 2, topic_name="DeviceUpdates", priority="high")
+                self.assertTrue(r3["accepted"], r3["message"])
+                self.assertGreater(r3["state_revision"], r2["state_revision"])
+
+                r_bad = send_ctrl("req-bad", 2, topic_name="DeviceUpdates", priority="bogus")
+                self.assertFalse(r_bad["accepted"])
 
 
 if __name__ == "__main__":

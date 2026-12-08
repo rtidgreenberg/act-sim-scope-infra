@@ -61,11 +61,6 @@
     combinedSubplot.appendChild(chartCanvas);
     el.appendChild(combinedSubplot);
 
-    const accountingDiv = document.createElement("div");
-    accountingDiv.className = "tp-frame-accounting";
-    accountingDiv.textContent = "Waiting for traffic accounting";
-    el.appendChild(accountingDiv);
-
     panel.appendChild(el);
 
     const entry = {
@@ -73,7 +68,6 @@
         [s.key, legendDiv.querySelector(`[data-series="${s.key}"]`)])),
       el,
       chartCanvas,
-      accountingEl: accountingDiv,
       windows: new Map(),
       pendingMarkers: [],
       cursor: null,
@@ -311,27 +305,12 @@
     const first = entry.windows.get(times[0]).sample;
     drawCombinedSparkline(entry, series, pointTimes,
       first.capture_window_start_ms ?? times[0], markers);
-    const warnings = [];
     const problem = window.ACTTrafficRates.issue(s, true) || rates.problem;
     const coverage = s.expected_observer_count == null ? "" :
       `${s.observer_count}/${s.expected_observer_count} nodes`;
     const drops = s.kernel_drop_count != null ? `Capture drops: ${s.kernel_drop_count}` :
       (s.capture_loss_status === "detected" ? "Capture drops detected; total unknown" : "Capture drops: unknown");
     entry.labels.tx.title = [coverage, drops].filter(Boolean).join(" | ");
-    if (problem) warnings.push(problem);
-    if (s.tx_capture_complete && !s.capture_complete) {
-      warnings.push("Receive fragments incomplete; sender TX rates shown");
-    }
-    if (coverage && s.observer_count !== s.expected_observer_count) warnings.push(coverage);
-    if (s.kernel_drop_count > 0 || s.capture_loss_status === "detected") warnings.push(drops);
-    if (s.schema_version < 4) warnings.push("Updated traffic monitor required for TX breakdown");
-    else if (!s.classification_complete && Number.isFinite(s.unclassified_tx_bytes_per_second)) {
-      warnings.push(`Unclassified TX: ${formatRate(s.unclassified_tx_bytes_per_second)}; excluded from categories`);
-    } else if (!rates.problem && rates.entries.some(row => row.values.unclassified > 0)) {
-      warnings.push("Three-second average includes unclassified TX; excluded from categories");
-    }
-    entry.accountingEl.textContent = warnings.join(" | ");
-    entry.accountingEl.style.display = entry.accountingEl.textContent ? "" : "none";
     for (const spec of SERIES) {
       entry.labels[spec.key].querySelector(".tp-subplot-average").textContent = problem
         ? "unavailable" : `3s avg ${formatRate(rates.rate(spec.key))}`;

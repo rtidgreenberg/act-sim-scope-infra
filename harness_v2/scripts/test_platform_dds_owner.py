@@ -48,7 +48,7 @@ class PlatformOwnerTest(unittest.TestCase):
         (self.root / "docker/connext-7.7").mkdir(parents=True)
         (self.root / "docker/connext-7.7/node-entrypoint.sh").symlink_to(ENTRYPOINT)
         for path in ["router/build/router_main", "debug/scripts/router_journal_subscriber.py",
-                     "harness_v2/scripts/platform_mesh_control.py", "harness_v2/sims/platform_sim.py"]:
+                     "harness_v2/scripts/platform_gw_control.py", "harness_v2/sims/platform_sim.py"]:
             f = self.root / path
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("#!/usr/bin/env python3\n" + STANDIN)
@@ -114,7 +114,7 @@ class PlatformOwnerTest(unittest.TestCase):
         new = self.pids()[len(old):]
         self.assertEqual({name for name, _ in new},
                          {"router_main", "native", "router_journal_subscriber.py",
-                          "platform_sim.py", "platform_mesh_control.py"})
+                          "platform_sim.py", "platform_gw_control.py"})
         self.assertEqual(sorted(name for name, _ in old), sorted(name for name, _ in new))
         self.assertEqual((self.debug / "bases").read_text().splitlines(), ["0", str(1 << 32)])
         for _, pid in old:

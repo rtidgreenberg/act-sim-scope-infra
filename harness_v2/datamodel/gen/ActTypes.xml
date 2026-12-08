@@ -187,6 +187,31 @@
   <enumerator name="SET_ROUTE_PARTITION"/>
   <enumerator name="SET_REPORT_SELECTION"/>
 </enum> 
+<enum name="GatewayControlOp">
+  <enumerator name="GW_SET_TEAMS"/>
+  <enumerator name="GW_SET_SUBSCRIPTIONS"/>
+  <enumerator name="GW_SET_TOPIC_PRIORITY"/>
+  <enumerator name="GW_SET_REPORT_SELECTION"/>
+</enum> 
+<struct name= "GatewayControlRequest">
+  <member name="request_id" stringMaxLength="255" type="string"/>
+  <member name="target_node" stringMaxLength="255" type="string"/>
+  <member name="operation" type="nonBasic"  nonBasicTypeName= "GatewayControlOp"/>
+  <member name="teams" sequenceMaxLength="16" stringMaxLength="255" type="string"/>
+  <member name="topics" sequenceMaxLength="64" stringMaxLength="255" type="string"/>
+  <member name="topic_name" stringMaxLength="255" type="string"/>
+  <member name="priority" stringMaxLength="255" type="string"/>
+  <member name="source_node" stringMaxLength="255" type="string"/>
+  <member name="enabled" type="boolean"/>
+  <member name="expected_state" stringMaxLength="255" type="string"/>
+</struct>
+<struct name= "GatewayControlReply">
+  <member name="request_id" stringMaxLength="255" type="string"/>
+  <member name="source_node" stringMaxLength="255" type="string"/>
+  <member name="accepted" type="boolean"/>
+  <member name="state_revision" type="uint64"/>
+  <member name="message" stringMaxLength="255" type="string"/>
+</struct>
 <enum name="ControllerJournalEventKind">
   <enumerator name="JOURNAL_COMMAND_RECEIVED"/>
   <enumerator name="JOURNAL_PUBLICATION_DISCOVERED"/>

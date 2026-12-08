@@ -252,6 +252,35 @@ enum RouterCommandKind {
     SET_REPORT_SELECTION
 };
 
+// Clean LAN-only Request/Reply gateway control interface (Milestone U2).
+enum GatewayControlOp {
+    GW_SET_TEAMS,
+    GW_SET_SUBSCRIPTIONS,
+    GW_SET_TOPIC_PRIORITY,
+    GW_SET_REPORT_SELECTION
+};
+
+struct GatewayControlRequest {
+    string request_id;
+    string target_node;
+    GatewayControlOp operation;
+    sequence<string, 16> teams;
+    sequence<string, 64> topics;
+    string topic_name;
+    string priority;
+    string source_node;
+    boolean enabled;
+    string expected_state;
+};
+
+struct GatewayControlReply {
+    string request_id;
+    string source_node;
+    boolean accepted;
+    uint64 state_revision;
+    string message;
+};
+
 enum ControllerJournalEventKind {
     JOURNAL_COMMAND_RECEIVED,
     JOURNAL_PUBLICATION_DISCOVERED,

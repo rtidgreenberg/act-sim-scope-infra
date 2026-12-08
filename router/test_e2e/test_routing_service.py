@@ -92,7 +92,7 @@ def rs_mesh(rs_build, rs_contract, unique_domains, extra_domains, e2e_tmp_dir,
             if config["routing_service"]["receive_policy"] == "mission":
                 enabled_topics.update({"PlatformStatus", "PlatformMissionStatus"})
             if monitoring:
-                enabled_topics.add("ActRouterDiagnostics")
+                enabled_topics.add("GwDiagnostics")
             for route in config["routes"]:
                 route["enabled"] = True
                 if route.get("topics") and all(
@@ -403,7 +403,7 @@ def test_rs_actual_processor_ack_priority_under_contact_backlog(rs_mesh, high):
     reader = observer.reader("Event", "WanEvent", reader_qos("wan_event"))
     contacts = source.writer("ContactReport", "contact_report", writer_qos("lan_event"))
     acks = source.writer("PlatformCommandAck", "control_command_ack", writer_qos("lan_event"))
-    status = source.reader("ActRouterStatus", "RouterStatus", reader_qos("router_admin_status"))
+    status = source.reader("GwStatus", "RouterStatus", reader_qos("router_admin_status"))
     deadline = time.monotonic() + 10
     while reader.subscription_matched_status.current_count < 3 and time.monotonic() < deadline:
         time.sleep(0.01)

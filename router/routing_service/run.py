@@ -122,19 +122,15 @@ def render(model, config, library, data_plane_only):
     domain = child(service, "domain_route", name="gateway")
     needed_types = {}
     inputs = [spec for spec in model.get("inputs", [])
-              if data_plane_only or spec["topic"] != "ActRouterDiagnostics"]
+              if data_plane_only or spec["topic"] != "GwDiagnostics"]
     outputs = list(model.get("outputs", []))
     if not data_plane_only:
         lan = model["admin_participant"]
-        inputs.append({"name": "monitor_command", "topic": "ActRouterCommand",
-                       "type": "RouterCommand", "participant": lan,
-                       "profile": "ACT_QOS_LIB::router_admin_command"})
         for name, topic, type_name, profile in (
-                ("ack", "ActRouterCommandAck", "RouterCommandAck", "router_admin_command_ack"),
-                ("status", "ActRouterStatus", "RouterStatus", "router_admin_status"),
-                ("mesh", "ActRouterMeshStatus", "RouterMeshStatus", "router_mesh_status"),
-                ("links", "ActRouterLinkStats", "RouterLinkStats", "router_link_stats"),
-                ("diagnostics", "ActRouterDiagnostics", "RouterDiagnostics", "lan_status")):
+                ("status", "GwStatus", "RouterStatus", "router_admin_status"),
+                ("mesh", "GwMeshStatus", "RouterMeshStatus", "router_mesh_status"),
+                ("links", "GwLinkStats", "RouterLinkStats", "router_link_stats"),
+                ("diagnostics", "GwDiagnostics", "RouterDiagnostics", "lan_status")):
             outputs.append({"name": "monitor_" + name, "topic": topic, "type": type_name,
                             "participant": lan, "profile": "ACT_QOS_LIB::" + profile})
     for port in inputs + outputs:
@@ -186,7 +182,7 @@ def render(model, config, library, data_plane_only):
     explicit["act.monitoring"] = str(not data_plane_only).lower()
     if not data_plane_only:
         for name, value in list(explicit.items()):
-            if name.endswith(".topic_name") and value == "ActRouterDiagnostics":
+            if name.endswith(".topic_name") and value == "GwDiagnostics":
                 port_name = name[:-len("topic_name")] + "tx.port"
                 if port_name in explicit:
                     explicit[port_name] = "monitor_diagnostics"
@@ -257,7 +253,7 @@ def render(model, config, library, data_plane_only):
     for kind, specs, role in (("input", model.get("inputs", []), "tx"),
                               ("output", model.get("outputs", []), "rx")):
         for spec in specs:
-            if not data_plane_only and role == "tx" and spec["topic"] == "ActRouterDiagnostics":
+            if not data_plane_only and role == "tx" and spec["topic"] == "GwDiagnostics":
                 continue
             endpoint = route.find(f"./{kind}[@name='{spec['name']}']")
             route.remove(endpoint)
@@ -390,7 +386,7 @@ def preflight(path, service_name="ACTGateway"):
             if binding.get(direction + ".enabled", "true") not in ("true", "false"):
                 raise ValueError(f"binding {identifier}: invalid {direction}.enabled")
             internal_diagnostics = (properties["act.monitoring"] == "true" and direction == "tx"
-                                    and topic == "ActRouterDiagnostics" and name == "monitor_diagnostics")
+                                    and topic == "GwDiagnostics" and name == "monitor_diagnostics")
             port_kind = "output" if internal_diagnostics else kind
             if name not in ports or ports[name][0] != port_kind or name in used:
                 raise ValueError(f"binding {identifier}: missing/duplicate {kind} port {name}")
@@ -408,7 +404,7 @@ def preflight(path, service_name="ACTGateway"):
         if not directions:
             raise ValueError(f"binding {identifier}: missing tx.port or rx.port")
     if properties["act.monitoring"] == "true":
-        for name in ("command", "ack", "status", "mesh", "links", "diagnostics"):
+        for name in ("status", "mesh", "links", "diagnostics"):
             if "monitor_" + name not in ports:
                 raise ValueError(f"missing service-owned monitoring port: monitor_{name}")
     if properties["act.role"] == "platform" and properties.get("act.receive_policy", "mission") == "mission":
@@ -497,9 +493,8 @@ def _preflight_independent(root, service, service_name):
     expected = {("input", "wan_in_" + family) for family in families}
     expected.update(("output", "wan_out_" + family) for family in families)
     if common.get("act.monitoring") == "true":
-        expected.add(("input", "monitor_command"))
         expected.update(("output", "monitor_" + name)
-                        for name in ("ack", "status", "mesh", "links", "diagnostics"))
+                        for name in ("status", "mesh", "links", "diagnostics"))
     actual = [(endpoint.tag, endpoint.attrib.get("name")) for endpoint in
               hub.findall("input") + hub.findall("output")]
     if len(actual) != len(set(actual)) or set(actual) != expected:

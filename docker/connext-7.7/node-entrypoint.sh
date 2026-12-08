@@ -62,13 +62,11 @@ dds_worker() {
                 --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
             ;;
         mesh_control)
-            local args=()
-            [[ "$ROUTER_BACKEND" != routing_service ]] || args+=(--always-on-reports)
             export NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml;${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml"
-            export ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_mesh_control"
-            export ACT_PARTICIPANT_ROLE="act.platform_mesh_control"
-            exec -a "${NODE_NAME}-mesh-control" python3 "$WORKSPACE/harness_v2/scripts/platform_mesh_control.py" \
-                --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME" "${args[@]}"
+            export ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_gw_control"
+            export ACT_PARTICIPANT_ROLE="gw.platform_control"
+            exec -a "${NODE_NAME}-gw-control" python3 "$WORKSPACE/harness_v2/scripts/platform_gw_control.py" \
+                --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME"
             ;;
         *) return 2 ;;
     esac

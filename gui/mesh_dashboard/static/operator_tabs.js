@@ -84,7 +84,7 @@
   });
 
   const MISSION_TOPICS = new Set(["PlatformDetailStatus", "PlatformMissionStatus", "PlatformWaypointStatus"]);
-  const DEBUG_TOPICS = new Set(["PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus", "ActRouterDiagnostics"]);
+  const DEBUG_TOPICS = new Set(["PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus", "GwDiagnostics"]);
 
   function rowMatchesNodeFilter(row, node) {
     if (!node || node === "all") return true;
