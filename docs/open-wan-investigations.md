@@ -13,8 +13,8 @@ full-type unions.
 |---|---|---|
 | WAN-01 | Compression in the existing router with asynchronous publishing and its shared flow controller | Partial: full union comparison and effective post-compression pacing passed; binary, lifecycle/load/recovery gates remain |
 | WAN-02 | Disable RTPX default-domain announcements throughout the runtime | **Closed (2026-12-07)**: Monitoring Library 2.0 disabled in XML + container entrypoint; 20 s `emane0` capture verified `0` IPv4 / Domain 0 / Domain 101 packets |
-| WAN-03 | Disable the WAN built-in ServiceRequest channel when its dependencies are unnecessary | Open: establish dependencies and qualify a disabled-channel control |
-| WAN-04 | Automatically derive envelope DDS keys from original topic key values | Open: limited string-key spike exists; generic key mapping unqualified |
+| WAN-03 | Disable the WAN built-in ServiceRequest channel when its dependencies are unnecessary | **Ported & live-verified (2026-12-08, Run 14)**: `MASK_NONE` enabled on `rs_six_topic_participant_v6` with binary `WanFrame`; `0` ServiceRequest/TypeLookup packets on `emane0` |
+| WAN-04 | Automatically derive envelope DDS keys from original topic key values | **Ported & live-verified (2026-12-08, Run 14)**: C++ `AutoKeyCodec` in `WanCodec.cxx` live across 6-platform mesh (`95.4 kbps/boat`, 60 ops/s ContactReport churn, `0` errors) |
 
 ## WAN-01: compression with asynchronous publishing and flow control
 

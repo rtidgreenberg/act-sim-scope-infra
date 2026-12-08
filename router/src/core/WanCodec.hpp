@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace router {
@@ -66,11 +67,20 @@ public:
             const WanMetadata& metadata) const;
     WanDecoded unpack(const dds::core::xtypes::DynamicData& frame) const;
     WanDecoded unpack_key(const dds::core::xtypes::DynamicData& frame) const;
+    bool is_binary() const { return binary_payload_; }
 
 private:
+    struct AutoKeySpec {
+        std::string path;
+        char tag;
+        dds::core::xtypes::TypeKind kind;
+    };
     dds::core::QosProvider types_;
     std::vector<WanMapping> mappings_;
     bool common_type_;
+    bool binary_payload_ = false;
+    size_t payload_max_bytes_ = 0;
+    std::unordered_map<std::string, std::vector<AutoKeySpec>> key_specs_;
     std::string envelope_type(const WanMapping& mapping) const;
     void validate_frame_type(const dds::core::xtypes::DynamicData& frame,
                              const WanMapping& mapping) const;

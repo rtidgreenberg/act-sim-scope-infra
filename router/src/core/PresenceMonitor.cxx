@@ -327,7 +327,7 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
     try {
         out.wan_writer_filters.reset();
         if (shared_status_) out.routes.clear();
-        const auto local = rti::core::xtypes::convert(out);
+        auto local = rti::core::xtypes::convert(out);
         WanMetadata metadata;
         if (status_codec_) {
             metadata.source_id = node_name_;
@@ -339,9 +339,7 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             metadata.membership_revision = out.state_revision;
             metadata.global = true;
         }
-        auto sample = status_codec_
-                ? status_codec_->pack("RouterHealth", local, metadata) : local;
-        // Stamp after envelope conversion so RTT subtracts the encoding wait too.
+        // Stamp RTT acknowledgments right before/after envelope conversion.
         const auto stamp = [&](dds::core::xtypes::DynamicData &health) {
             auto peers = health.loan_value("peers_seen");
             std::lock_guard<std::mutex> lk(roster_mutex_);
@@ -359,11 +357,16 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             }
             rtt_.reserve(out.heartbeat_seq, boundary);
         };
-        if (status_codec_) {
+        if (status_codec_ && status_codec_->is_binary()) {
+            stamp(local);
+        }
+        auto sample = status_codec_
+                ? status_codec_->pack("RouterHealth", local, metadata) : local;
+        if (status_codec_ && !status_codec_->is_binary()) {
             auto payload = sample.loan_value("payload");
             auto health = payload.get().loan_value("health");
             stamp(health.get());
-        } else {
+        } else if (!status_codec_) {
             stamp(sample);
         }
         if (shared_status_) shared_status_->write_status(sample);

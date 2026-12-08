@@ -255,6 +255,30 @@ Related roadmap: [ddil-requirements-and-roadmap.md](ddil-requirements-and-roadma
 - **Validation:** Rebuilt `router/build` — **10/10 C++ tests** (`0.70 s`), **9/9 native `test_wan_policy.py`** (`0.170 s`), **33/33 `test_config.py`** (`5.002 s`), and **5/5 `test_mesh_launcher.py`** (`3.384 s`) passed.
 - **Live 6-platform mesh verification:** All 7 routers (`Control_20` + `Platform_30`–`35`) report `ROUTER_OK`, all 6 symmetric WAN topics observed (`['High_Event', 'High_Periodic', 'High_State', 'Low_Event', 'Low_Periodic', 'Low_State']`), `routes=18` populated immediately via `High_State`, `High_Event` route command ACKed in **105.5 ms**, **0 router `ERROR` lines**.
 
+---
+
+## Run 14 — 2026-12-08 · Binary `WanFrame` (Schema 5) + `AutoKeyCodec` + `MASK_NONE` Ported to Production Processor
+
+- **Changes ported to C++ Routing Service processor:**
+  - `harness_v2/datamodel/ActTypes.idl` & regenerated `ActTypes.xml`: replaced `WanFramePayload` union with `sequence<octet, 65536> payload` on `WanFrame` (schema 5, zero application types/enums on WAN).
+  - `router/src/core/WanCodec.hpp` & `WanCodec.cxx`: implemented C++ `AutoKeyCodec` (reversible length-prefixed canonical key encoding supporting strings, ints, enums, booleans, nested structs, unkeyed sentinel, and `ContactReport` authoritative `source_id` restoration) + CDR `to_cdr_buffer`/`from_cdr_buffer` with 8-byte `ACT5` + FNV-1a type-tag integrity header.
+  - `router/src/core/PresenceMonitor.cxx`: stamps passive RTT on `RouterHealth` before binary `pack()`.
+  - `harness_v2/qos/act_qos_profiles.xml`: set `<enabled_builtin_channels>MASK_NONE</enabled_builtin_channels>` on `rs_six_topic_participant_v6` (disables ServiceRequest & TypeLookup on WAN; LAN keeps defaults).
+- **Validation gate:** Rebuilt `router/build` — **10/10 C++ tests** (`0.65 s`), **9/9 native `test_wan_policy.py`** (`0.170 s`), **33/33 `test_config.py`** (`4.863 s`), **43/43 dashboard tests** (`1.140 s`), and **64/64 `test_traffic_accounting.py`** (`2.398 s`) passed.
+- **Live 6-platform EMANE verification (canonical `95.4 kbps/boat` Mission mode + 60 fleet ops/s `ContactReport` churn):**
+
+| Metric (7-Node Active Mission Mode) | Run 7 (Union + 1 s health) | Run 10 (Union + 5 s health) | **Run 14 (Binary `WanFrame` + `AutoKeyCodec` + `MASK_NONE`)** |
+|---|---:|---:|---:|
+| **Application payload TX** | 566.7 kbps (`94.5/boat`, 39.3%) | 572.8 kbps (`95.5/boat`, 48.6%) | **572.6 kbps (`95.4/boat`, 64.1%)** |
+| **Overhead TX** | 874.6 kbps (60.7%) | 604.6 kbps (51.4%) | **320.6 kbps (35.9%)** (**-63% vs Run 7**) |
+| **Discovery TX** | 0.0 kbps | 0.0 kbps | **0.0 kbps** |
+| **Total Ethernet TX** | 1,441.3 kbps | 1,177.5 kbps | **893.3 kbps** (**-38% vs Run 7**) |
+| **EMANE MAC TX unicast** | 1,604.8 kbps (80% pipe) | 1,313.9 kbps (66% pipe) | **994.6 kbps (49.7% pipe, 0 drops)** |
+| **ServiceRequest / TypeLookup pkts (15 s `emane0`)** | present | present | **0** |
+| **6/6 `High_Event` route ACKs** | — | — | **211.4 ms** (all 6) |
+| **Router `ERROR` lines** | 0 | 0 | **0** |
+
+
 
 
 

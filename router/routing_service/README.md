@@ -66,17 +66,19 @@ The canonical six-topic source configuration now uses **one DDS type,
 | Low_State | WanFrame | Reliable, transient local, writer KEEP_LAST(1) / reader KEEP_ALL — `ContactReport` |
 | Low_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1), 10 s deadline — `PlatformMissionStatus`, `PlatformData`, `Detail`, `Debug`, `Thruster`, `Power`, `Waypoint`, `ActRouterDiagnostics` |
 
-`WanFramePayload` is one flat, typed union containing all sixteen original ACT
-payload structures. Its discriminator has unique labels: 1-6 for the former
-Event branches and 101-110 for the former Status branches. The envelope keeps
-the existing source/topic/instance keys, audience and audit fields; original
-LAN payloads and authoritative ContactReport source restoration are unchanged.
-Family selection, receive filters, per-sample publication priorities, writer
-transport priorities, compression and pacing remain independent of this shared
-type. Monitoring copies the service's codec so health/configuration use the same
-envelope as application traffic.
+`WanFrame` (schema 5) carries a fixed binary CDR `sequence<octet, 65536> payload`
+with an 8-byte `ACT5` + FNV-1a type-tag integrity header and zero application
+types or enums on the WAN. Envelope `instance_id` keys are derived and
+reconstructed automatically from discovered LAN `@key` members via `AutoKeyCodec`
+(while still restoring authoritative `ContactReport.source` from `source_id`).
+WAN participants use `<enabled_builtin_channels>MASK_NONE</enabled_builtin_channels>`
+to eliminate ServiceRequest and TypeLookup traffic on the WAN while keeping LAN
+type discovery intact. Family selection, receive filters, per-sample publication
+priorities, writer transport priorities, compression and pacing remain
+independent of this shared type. Monitoring copies the service's codec so
+health/configuration use the same envelope as application traffic.
 
-This is **schema version 4 for `six_topic_union`**. Rebuild consumers and regenerate
+This is **schema version 5 for `six_topic_union`**. Rebuild consumers and regenerate
 all six-topic bundles together before adoption; do not mix earlier six-topic
 bundles/binaries with this contract. The two-/three-topic modes retain their
 schema-3 `WanEvent`/`WanStatus` types and original volatile State policy.

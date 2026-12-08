@@ -124,10 +124,15 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
         const auto decoded = codec.unpack(frame);
         CHECK(decoded.topic == mapping.topic);
         check_decoded(decoded.data, local);
-        CHECK(frame.value<Data>("payload").value<Data>(mapping.branch) == local);
         CHECK(frame.type() == types->type(common_type ? "WanFrame" : "Wan" + mapping.family));
-        CHECK(frame.value<Data>("payload").discriminator_value() == mapping.discriminator);
-        CHECK(frame.value<uint32_t>("schema_version") == (common_type ? 4u : 3u));
+        if (codec.is_binary()) {
+            CHECK(frame.value<uint32_t>("schema_version") == 5u);
+            CHECK(!frame.get_values<uint8_t>("payload").empty());
+        } else {
+            CHECK(frame.value<Data>("payload").value<Data>(mapping.branch) == local);
+            CHECK(frame.value<Data>("payload").discriminator_value() == mapping.discriminator);
+            CHECK(frame.value<uint32_t>("schema_version") == (common_type ? 4u : 3u));
+        }
         CHECK(frame.value<std::string>("original_topic") == mapping.topic);
         CHECK(frame.value<std::string>("source_id") == sample_metadata.source_id);
         CHECK(frame.value<std::string>("source_role") == metadata.source_role);
@@ -144,7 +149,10 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
         CHECK(destinations.value<std::string>(1) == "Boat31");
         CHECK(destinations.value<std::string>(16) == "TEAM_15");
         const auto id = frame.value<std::string>("instance_id");
-        CHECK(id == local.value<std::string>(mapping.instance_field));
+        const auto raw_key = local.value<std::string>(mapping.instance_field);
+        CHECK(id == (codec.is_binary()
+                     ? ("v1|s:" + std::to_string(raw_key.size()) + ":" + raw_key)
+                     : raw_key));
         auto changed_metadata = sample_metadata;
         changed_metadata.session_id++;
         changed_metadata.audit_sequence++;
@@ -175,7 +183,7 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
         rejected([&] { codec.unpack(corrupt); });
         corrupt.value<uint32_t>("schema_version", 2);
         rejected([&] { codec.unpack(corrupt); });
-        corrupt.value<uint32_t>("schema_version", common_type ? 3 : 4);
+        corrupt.value<uint32_t>("schema_version", codec.is_binary() ? 4 : (common_type ? 3 : 4));
         rejected([&] { codec.unpack(corrupt); });
         corrupt = frame;
         corrupt.value<std::string>("original_topic", "RemoteArbitraryTopic");
@@ -184,7 +192,9 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
         corrupt.value<std::string>("instance_id", "wrong-instance");
         rejected([&] { codec.unpack(corrupt); });
         corrupt = frame;
-        {
+        if (codec.is_binary()) {
+            corrupt.set_values<uint8_t>("payload", std::vector<uint8_t>{});
+        } else {
             auto payload = corrupt.loan_value("payload");
             auto branch = payload.get().loan_value(mapping.branch);
             branch.get().value<std::string>(mapping.instance_field, "wrong-instance");
@@ -224,7 +234,8 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
     auto contact_metadata = metadata;
     contact_metadata.source_id = "Boat30";
     const auto first_contact = codec.pack("ContactReport", contact, contact_metadata);
-    CHECK(first_contact.value<std::string>("instance_id") == "contact-101");
+    CHECK(first_contact.value<std::string>("instance_id")
+          == (codec.is_binary() ? "v1|s:11:contact-101" : "contact-101"));
     auto received_contact = contact;
     received_contact.value<std::string>("source", "Boat30");
     CHECK(codec.unpack(first_contact).data == received_contact);
@@ -238,10 +249,20 @@ static void check_codec(dds::core::QosProvider types, bool common_type) {
     rejected([&] { codec.unpack_key(other_origin); });
     contact.value<std::string>("contact_id", "contact-102");
     const auto second_contact = codec.pack("ContactReport", contact, contact_metadata);
-    CHECK(second_contact.value<std::string>("instance_id") == "contact-102");
+    CHECK(second_contact.value<std::string>("instance_id")
+          == (codec.is_binary() ? "v1|s:11:contact-102" : "contact-102"));
     CHECK(first_contact.value<std::string>("source_id")
             == second_contact.value<std::string>("source_id"));
-    {
+    if (codec.is_binary()) {
+        frame.set_values<uint8_t>("payload", std::vector<uint8_t>{0xde, 0xad, 0xbe, 0xef});
+        for (const auto* bad_id : {
+                "v1|s:18446744073709551615:x", "v1|s:-1:x", "v1|s:5abc:hello",
+                "v1|s:99:short", "v1|i:1:1", "v1|s:1:a|extra", "v2|s:1:a"}) {
+            auto bad_key = first_contact;
+            bad_key.value<std::string>("instance_id", bad_id);
+            rejected([&] { codec.unpack_key(bad_key); });
+        }
+    } else {
         auto payload = frame.loan_value("payload");
         payload.get().value<Data>("health", Data(types->type("RouterHealth")));
     }
