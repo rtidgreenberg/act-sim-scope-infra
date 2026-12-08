@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_dds_profiles.xsd">
+  <types>
+    <!-- Fixed schema-agnostic binary WAN envelope (no application types/enums). -->
+    <struct name="BinaryWanFrame">
+      <member name="source_id" type="string" stringMaxLength="128" key="true"/>
+      <member name="original_topic" type="string" stringMaxLength="128" key="true"/>
+      <member name="instance_id" type="string" stringMaxLength="512" key="true"/>
+      <member name="audience" type="string" stringMaxLength="64"/>
+      <member name="payload" type="byte" sequenceMaxLength="65536"/>
+    </struct>
+
+    <!-- Application LAN types covering 5 distinct key shapes. -->
+    <enum name="TrackKind">
+      <enumerator name="UNKNOWN" value="0"/>
+      <enumerator name="SURFACE" value="1"/>
+      <enumerator name="AIR" value="2"/>
+      <enumerator name="SUBSURFACE" value="3"/>
+    </enum>
+
+    <struct name="SimpleStringKey">
+      <member name="contact_id" type="string" stringMaxLength="64" key="true"/>
+      <member name="range_m" type="float32"/>
+      <member name="note" type="string" stringMaxLength="256"/>
+    </struct>
+
+    <struct name="CompoundMixedKey">
+      <member name="source" type="string" stringMaxLength="64" key="true"/>
+      <member name="track_id" type="int32" key="true"/>
+      <member name="kind" type="nonBasic" nonBasicTypeName="TrackKind" key="true"/>
+      <member name="speed_kts" type="float32"/>
+    </struct>
+
+    <struct name="NumericKey">
+      <member name="sensor_uid" type="int64" key="true"/>
+      <member name="channel" type="uint16" key="true"/>
+      <member name="reading" type="float64"/>
+    </struct>
+
+    <struct name="AssetId">
+      <member name="domain" type="string" stringMaxLength="32"/>
+      <member name="unit" type="int32"/>
+    </struct>
+
+    <struct name="NestedStructKey">
+      <member name="id" type="nonBasic" nonBasicTypeName="AssetId" key="true"/>
+      <member name="battery_pct" type="float32"/>
+    </struct>
+
+    <struct name="UnkeyedTelemetry">
+      <member name="seq" type="uint32"/>
+      <member name="text" type="string" stringMaxLength="128"/>
+    </struct>
+  </types>
+</dds>

@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_dds_qos_profiles.xsd">
+  <qos_library name="SPIKE_QOS">
+    <qos_profile name="disable_o11y" is_default_participant_factory_profile="true">
+      <participant_factory_qos>
+        <monitoring><enable>false</enable></monitoring>
+      </participant_factory_qos>
+    </qos_profile>
+
+    <qos_profile name="lan_participant" base_name="BuiltinQosLib::Generic.Common">
+      <domain_participant_qos>
+        <transport_builtin><mask>UDPv4</mask></transport_builtin>
+        <discovery>
+          <initial_peers><element>builtin.udpv4://127.0.0.1</element></initial_peers>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_participant_default" base_name="BuiltinQosLib::Generic.Common">
+      <domain_participant_qos>
+        <transport_builtin><mask>UDPv4</mask></transport_builtin>
+        <discovery>
+          <initial_peers><element>builtin.udpv4://127.0.0.1</element></initial_peers>
+        </discovery>
+        <discovery_config>
+          <default_domain_announcement_period>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </default_domain_announcement_period>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_participant_mask_none" base_name="SPIKE_QOS::wan_participant_default">
+      <domain_participant_qos>
+        <discovery_config>
+          <!-- Disable both SERVICE_REQUEST_CHANNEL and TYPE_LOOKUP_SERVICE_CHANNEL on WAN. -->
+          <enabled_builtin_channels>MASK_NONE</enabled_builtin_channels>
+        </discovery_config>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_state_tl_zlib" base_name="BuiltinQosLib::Generic.Common">
+      <datawriter_qos>
+        <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+        <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+        <representation>
+          <compression_settings>
+            <compression_ids>ZLIB</compression_ids>
+            <writer_compression_level>BEST_SPEED</writer_compression_level>
+            <writer_compression_threshold>0</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+        <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+        <reader_data_lifecycle>
+          <autopurge_nowriter_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_nowriter_instances_delay>
+          <autopurge_disposed_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_disposed_instances_delay>
+        </reader_data_lifecycle>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="lan_reliable" base_name="BuiltinQosLib::Generic.Common">
+      <datawriter_qos>
+        <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+        <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+        <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+        <reader_data_lifecycle>
+          <autopurge_nowriter_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_nowriter_instances_delay>
+          <autopurge_disposed_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_disposed_instances_delay>
+        </reader_data_lifecycle>
+      </datareader_qos>
+    </qos_profile>
+  </qos_library>
+</dds>
