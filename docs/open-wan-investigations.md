@@ -12,7 +12,7 @@ full-type unions.
 | ID | Investigation | Status |
 |---|---|---|
 | WAN-01 | Compression in the existing router with asynchronous publishing and its shared flow controller | Partial: full union comparison and effective post-compression pacing passed; binary, lifecycle/load/recovery gates remain |
-| WAN-02 | Disable RTPX default-domain announcements throughout the runtime | Open audit: shared LAN/WAN profiles already disable them |
+| WAN-02 | Disable RTPX default-domain announcements throughout the runtime | **Closed (2026-12-07)**: Monitoring Library 2.0 disabled in XML + container entrypoint; 20 s `emane0` capture verified `0` IPv4 / Domain 0 / Domain 101 packets |
 | WAN-03 | Disable the WAN built-in ServiceRequest channel when its dependencies are unnecessary | Open: establish dependencies and qualify a disabled-channel control |
 | WAN-04 | Automatically derive envelope DDS keys from original topic key values | Open: limited string-key spike exists; generic key mapping unqualified |
 
@@ -89,6 +89,20 @@ base inherit it in the [shared QoS source](../harness_v2/qos/act_qos_profiles.xm
 The historical [independent MAC/RTPS audit](../spikes/mac_rtps_accounting/README.md)
 observed zero RTPX and other-domain RTPS frames in a 45-second seven-radio capture
 after the isolation changes.
+
+**2026-12-07 live `emane0` audit & fix (Run 3):** a bounded `dumpcap`/`tshark`
+capture on `Control_20` `emane0` (6-platform `six_topic_union` mesh) observed
+**7.9 kbps of IPv4 multicast SPDP (`239.255.0.1`)** leaking from all 7 nodes on
+**Domain 0 (port `7400`)** and **Domain 101 (port `32650`)**, identified via
+`rtps.param.entityName` as **`Observability Domain Participant`** (Monitoring
+Library 2.0, enabled by default in Connext 7.7.0). Added default
+`participant_factory_qos` `<monitoring><enable>false</enable></monitoring>` in
+[act_qos_profiles.xml](../harness_v2/qos/act_qos_profiles.xml) and
+`RTI_MONITORING2_ENABLE=false` in
+[node-entrypoint.sh](../docker/connext-7.7/node-entrypoint.sh). After an owned
+mesh restart, a 20-second `Control_20` `emane0` capture (835 packets, 0 drops)
+verified **0 IPv4 packets** and **0 Domain 0 (`7400`) / Domain 101 (`32650`)
+packets**. See [ddil-test-results-log.md](ddil-test-results-log.md) Run 3.
 
 **Investigation and acceptance checks:**
 
@@ -195,5 +209,7 @@ Use `debug/test_reports/<test_id>.*` for compact local evidence and `/tmp` for
 disposable state. Do not combine separate spike results into a claimed integration
 pass.
 
-Related synthesis: [Bandwidth Optimization slides](slides/bandwidth-optimization.md)
-and [current Routing Service guide](../router/routing_service/README.md).
+Related synthesis: [Bandwidth Optimization slides](slides/bandwidth-optimization.md),
+[current Routing Service guide](../router/routing_service/README.md), and the broader
+[DDIL requirements and next-steps roadmap](ddil-requirements-and-roadmap.md)
+(`DDIL-01`–`DDIL-06`).

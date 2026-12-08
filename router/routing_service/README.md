@@ -57,14 +57,14 @@ supplies private IPv6 node addresses for passive wire-delivery attribution.
 The canonical six-topic source configuration now uses **one DDS type,
 `WanFrame`, on all six names**:
 
-| WAN topic | DDS type | Retention |
+| WAN topic | DDS type | Retention & Role |
 | --- | --- | --- |
-| P1_Event | WanFrame | Reliable, volatile, KEEP_ALL |
-| P1_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1) |
-| P2_Event | WanFrame | Reliable, volatile, KEEP_ALL |
-| P2_State | WanFrame | Reliable, transient local, writer KEEP_LAST(1) / reader KEEP_ALL |
-| P2_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1) |
-| P3_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1) |
+| High_Event | WanFrame | Reliable, volatile, KEEP_ALL (`0.5 s` fast HB, `600` retries, `600 s` lifespan) — C2 commands (`Mission`, `Team`), `PlatformCommandAck` |
+| High_State | WanFrame | Reliable, transient local, writer KEEP_LAST(1) / reader KEEP_ALL — change-only `RouterConfig` (includes `routes` & `wan_writer_filters`) |
+| High_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1), 10 s deadline — `RouterHealth` (5 s cadence), `PlatformStatus` |
+| Low_Event | WanFrame | Reliable, volatile, KEEP_ALL (`0.5 s` fast HB, `600` retries, `600 s` lifespan) — low-priority discrete events |
+| Low_State | WanFrame | Reliable, transient local, writer KEEP_LAST(1) / reader KEEP_ALL — `ContactReport` |
+| Low_Periodic | WanFrame | Best effort, volatile, KEEP_LAST(1), 10 s deadline — `PlatformMissionStatus`, `PlatformData`, `Detail`, `Debug`, `Thruster`, `Power`, `Waypoint`, `ActRouterDiagnostics` |
 
 `WanFramePayload` is one flat, typed union containing all sixteen original ACT
 payload structures. Its discriminator has unique labels: 1-6 for the former

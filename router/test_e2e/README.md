@@ -167,7 +167,8 @@ LAN mission state, motion, team behavior and recovery assertions are unchanged.
 Without that flag the same tests retain legacy wire-topic expectations.
 For a six-platform native Routing Service run, set `MISSION_PLATFORM_COUNT=6`,
 `MISSION_ROUTER_BACKEND=routing_service` and `MISSION_WAN_CONTRACT=six_topic_union`.
-Mission and ACK use `P2_Event`; navigation uses `P2_Periodic`. Always-on platform
+Mission and ACK use `High_Event`; navigation uses `High_Periodic`; `RouterConfig`
+uses `High_State`; `ContactReport` uses `Low_State`. Always-on platform
 publication does not imply C2 subscribes to every report: verify fresh selected
 originals in Idle and Mission, and restore pre-test idle selections on cleanup.
 
