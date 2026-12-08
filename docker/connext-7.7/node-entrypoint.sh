@@ -24,6 +24,7 @@ LOG_DIR="${NODE_DEBUG_DIR}/logs"
 PIDS=()
 RUN_ID="${ACT_RUN_ID:-}"
 export PYTHONUNBUFFERED=1
+export RTI_MONITORING2_ENABLE="${RTI_MONITORING2_ENABLE:-false}"
 
 if [[ -z "$RUN_ID" && -f "$NODE_DEBUG_DIR/run_id" ]]; then
     RUN_ID="$(<"$NODE_DEBUG_DIR/run_id")"

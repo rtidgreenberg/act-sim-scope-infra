@@ -1517,6 +1517,16 @@ class DdsBridge:
                               if now_ms - plan["created_at"] < MISSION_PLAN_TTL_MS}
         self._bound_history(self.mission_plans, MISSION_PLAN_LIMIT)
 
+    @staticmethod
+    def _can_queue_mission_command(boat):
+        """Allow DDS store-and-forward queueing to ALIVE or STALE peers with a known position."""
+        if not boat:
+            return False
+        if boat.get("presence") not in {"PRESENCE_ALIVE", "PRESENCE_STALE"}:
+            return False
+        pos = boat.get("position") or {}
+        return pos.get("latitude") is not None and pos.get("longitude") is not None
+
     def _plan_targets(self, targets, waypoints, operation="route"):
         inventory = {row["platform"]: row for row in self.mission_inventory_snapshot()["platforms"]}
         plans = []
@@ -1524,9 +1534,9 @@ class DdsBridge:
             boat = inventory.get(target)
             if boat is None:
                 raise MissionConflict(f"{target}: platform is missing from the current mesh inventory.")
-            if not boat["available"]:
+            if not self._can_queue_mission_command(boat):
                 raise MissionConflict(
-                    f"{target}: unavailable, stale or missing position/presence "
+                    f"{target}: unavailable, dead or missing position "
                     f"(presence={boat['presence']}, position age={boat['position_age_ms']} ms).")
             if operation in {"cancel", "set_time_scale"}:
                 route = []
@@ -1580,7 +1590,7 @@ class DdsBridge:
                 inventory = {row["platform"]: row for row in self.mission_inventory_snapshot()["platforms"]}
                 for node in request["targets"]:
                     boat = inventory.get(node)
-                    if not boat or not boat["available"]:
+                    if not self._can_queue_mission_command(boat):
                         raise MissionConflict(f"{node}: unavailable or missing from the current inventory.")
                     position = boat["position"]
                     angle = math.atan2(
@@ -1670,7 +1680,7 @@ class DdsBridge:
         plans = []
         for node in targets:
             boat = inventory.get(node)
-            if not boat or not boat["available"]:
+            if not self._can_queue_mission_command(boat):
                 raise MissionConflict(f"{node}: unavailable or missing from the current inventory.")
             start = [boat["position"]["latitude"], boat["position"]["longitude"]]
             planned = ({"waypoints": self.mission_planner.plan(start, [launch_position_for(node)])}
@@ -2096,6 +2106,15 @@ class DdsBridge:
                     }
         return self.emane_controller_status()
 
+    @staticmethod
+    def _commeffect_args(latency_ms, jitter_ms, loss_percent, duplicate_percent,
+                         unicast_bps, broadcast_bps):
+        return [
+            f"latency={latency_ms / 1000.0}", f"jitter={jitter_ms / 1000.0}",
+            f"loss={loss_percent}", f"duplicate={duplicate_percent}",
+            f"unicast={unicast_bps}", f"broadcast={broadcast_bps}",
+        ]
+
     def _set_emane_commeffect(self, source, destination, direction, pairs, node_pairs, values):
         latency_ms = float(values.get("latency_ms", 0))
         jitter_ms = float(values.get("jitter_ms", 0))
@@ -2113,25 +2132,53 @@ class DdsBridge:
         for name, value in (("unicast_bps", unicast_bps), ("broadcast_bps", broadcast_bps)):
             if value < 0 or value > EMANE_COMMEFFECT_MAX_BANDWIDTH_BPS:
                 raise ValueError(f"{name} must be between 0 and {EMANE_COMMEFFECT_MAX_BANDWIDTH_BPS}")
-        effects = [
-            f"latency={latency_ms / 1000.0}", f"jitter={jitter_ms / 1000.0}",
-            f"loss={loss_percent}", f"duplicate={duplicate_percent}",
-            f"unicast={unicast_bps}", f"broadcast={broadcast_bps}",
-        ]
+        effects = self._commeffect_args(
+            latency_ms, jitter_ms, loss_percent, duplicate_percent, unicast_bps, broadcast_bps)
         reset_effects = ["latency=0", "jitter=0", "loss=0", "duplicate=0", "unicast=0", "broadcast=0"]
         known_nems = self._known_emane_nems(source, destination)
         affected_receivers = {receiver_nem for _, receiver_nem in pairs}
-        for receiver_nem in affected_receivers:
-            for transmitter_nem in known_nems:
-                if transmitter_nem != receiver_nem:
+        active = any((latency_ms, jitter_ms, loss_percent, duplicate_percent, unicast_bps, broadcast_bps))
+        # Preserve existing active CommEffect profiles on affected receivers instead of wiping them
+        # when seeding zero-effect defaults for unimpaired transmitters.
+        active_overlay = {}
+        with self.cache_lock:
+            existing = list(self.emane_impairments.values())
+        for record in existing:
+            if record.get("kind") != "commeffect":
+                continue
+            try:
+                tx_nem = self._nem_id(record["source"])
+                rx_nem = self._nem_id(record["destination"])
+            except (KeyError, ValueError):
+                continue
+            if rx_nem in affected_receivers:
+                active_overlay[(tx_nem, rx_nem)] = self._commeffect_args(
+                    float(record.get("latency_ms", 0)),
+                    float(record.get("jitter_ms", 0)),
+                    float(record.get("loss_percent", 0)),
+                    float(record.get("duplicate_percent", 0)),
+                    int(record.get("unicast_bps", 0)),
+                    int(record.get("broadcast_bps", 0)),
+                )
+        for pair in pairs:
+            if active:
+                active_overlay[pair] = effects
+            else:
+                active_overlay.pop(pair, None)
+        for receiver_nem in sorted(affected_receivers):
+            tx_nems = sorted(set(known_nems) | {tx for tx, rx in active_overlay if rx == receiver_nem})
+            for transmitter_nem in tx_nems:
+                if transmitter_nem == receiver_nem:
+                    continue
+                overlay = active_overlay.get((transmitter_nem, receiver_nem))
+                if overlay is not None:
+                    self._run_emane_event("emaneevent-commeffect",
+                                          [str(transmitter_nem), *overlay,
+                                           "-t", str(receiver_nem), "-r", str(transmitter_nem)])
+                else:
                     self._run_emane_event("emaneevent-commeffect",
                                           [str(transmitter_nem), *reset_effects,
                                            "-t", str(receiver_nem)])
-        for transmitter_nem, receiver_nem in pairs:
-            self._run_emane_event("emaneevent-commeffect",
-                                  [str(transmitter_nem), *effects,
-                                   "-t", str(receiver_nem), "-r", str(transmitter_nem)])
-        active = any((latency_ms, jitter_ms, loss_percent, duplicate_percent, unicast_bps, broadcast_bps))
         updated_at = int(time.time() * 1000)
         with self.cache_lock:
             for transmitter_node, receiver_node in node_pairs:

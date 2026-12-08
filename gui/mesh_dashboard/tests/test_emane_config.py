@@ -256,5 +256,50 @@ class ConfigurationBrowserTests(unittest.TestCase):
                 browser.close()
 
 
+class CommEffectOverlayTests(unittest.TestCase):
+    def test_multiple_pairs_on_shared_receiver_preserve_existing_impairments(self):
+        module = http_bridge_module()
+        bridge = object.__new__(module.DdsBridge)
+        bridge.cache_lock = threading.Lock()
+        bridge.cache = {}
+        bridge.latest_emane_aggregate = {
+            "contributors": ["Control_20", "Platform_30", "Platform_31", "Platform_32"]
+        }
+        bridge.emane_impairments = {}
+        emitted = []
+        bridge._run_emane_event = lambda exe, args: emitted.append((exe, list(args)))
+        bridge.emane_controller_status = lambda: {"impairments": list(bridge.emane_impairments.values())}
+
+        with patch.object(module, "EMANE_CONTROLLER_ENABLED", True):
+            bridge.set_emane_impairment(
+                "Control_20", "Platform_30", "bidirectional", "commeffect",
+                {"loss_percent": 100})
+            emitted.clear()
+            bridge.set_emane_impairment(
+                "Control_20", "Platform_31", "bidirectional", "commeffect",
+                {"loss_percent": 50, "latency_ms": 20})
+
+            nem1_events = {
+                args[0]: args for exe, args in emitted
+                if exe == "emaneevent-commeffect" and "-t" in args and args[args.index("-t") + 1] == "1"
+            }
+            self.assertIn("loss=100.0", nem1_events["2"])
+            self.assertIn("loss=50.0", nem1_events["3"])
+            self.assertIn("latency=0.02", nem1_events["3"])
+            self.assertIn("loss=0", nem1_events["4"])
+
+            emitted.clear()
+            bridge.set_emane_impairment(
+                "Control_20", "Platform_31", "bidirectional", "commeffect",
+                {"loss_percent": 0, "latency_ms": 0})
+            nem1_after_reset = {
+                args[0]: args for exe, args in emitted
+                if exe == "emaneevent-commeffect" and "-t" in args and args[args.index("-t") + 1] == "1"
+            }
+            self.assertIn("loss=100.0", nem1_after_reset["2"])
+            self.assertIn("loss=0", nem1_after_reset["3"])
+            self.assertIn("loss=0", nem1_after_reset["4"])
+
+
 if __name__ == "__main__":
     unittest.main()
