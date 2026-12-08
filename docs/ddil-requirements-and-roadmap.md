@@ -9,6 +9,7 @@ architecture baseline, and proposes a phased roadmap starting with full end-to-e
 multi-platform mission and link-outage testing.
 
 Related documents:
+- [Public deliverable usability & control plan](public-deliverable-usability-plan.md)
 - [DDIL end-to-end test results log](ddil-test-results-log.md)
 - [Open WAN investigations](open-wan-investigations.md) (`WAN-01`–`WAN-04`)
 - [Two-topic WAN migration plan](two-topic-wan-migration-plan.md)
@@ -219,6 +220,19 @@ investigations (`WAN-01`–`WAN-04`).
   dependencies).
 - Evaluate **delta sync / digest reconciliation** vs. compressed full snapshots for
   large or high-churn state objects during reconnection storms.
+
+### Public Deliverable Track (Parallel / Ahead of Stage 3)
+See [public-deliverable-usability-plan.md](public-deliverable-usability-plan.md) for the
+clean-sheet (zero-backward-compatibility) packaging plan for the public legacy-harness
+repo:
+- **U1:** Unlock `monitoring=true` for arbitrary custom binary-`WanFrame` topics.
+- **U2:** Clean LAN-only Request/Reply (`GatewayControlRequest`/`Reply`: `SET_TEAMS`,
+  `SET_SUBSCRIPTIONS`, `SET_TOPIC_PRIORITY`) + C2 desired `TeamAssignment` on `High_State`
+  + thin optional local reconciler.
+- **U3:** Web Config GUI (XML `$(VAR)` / `.env` editor, visual 2×3 Topic Matrix,
+  `--doctor` diagnostics, named Radio Presets, bundle export — no extra YAML layer).
+- **U4:** Neutral naming (`gateway.*`), safe `INFO` log rotation, 2-minute loopback
+  Quickstart, and clean drop into the public legacy-harness repo.
 
 ### Stage 3 — Restart-Resilient Store-and-Forward & Clock-Skew / Conflict Resolution
 **Goal:** Move from "survives link drops" to true "offline-first across restarts and
