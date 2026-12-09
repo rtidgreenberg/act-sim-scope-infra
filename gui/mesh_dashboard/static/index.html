@@ -2,19 +2,22 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>ACT Router Mesh — Node Graph</title>
+<title>Connext MESH</title>
 <style>
   html, body { margin: 0; padding: 0; min-height: 900px; height: 100%; background: #14181f; color: #e6e8eb;
                font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
-  #title { position: fixed; top: 0; left: 0; z-index: 10; padding: 8px 14px;
+  #title { position: fixed; top: 0; left: 0; z-index: 12; width: 240px; height: 52px; box-sizing: border-box;
+           padding: 0 18px; display: flex; align-items: center; justify-content: center; gap: 6px;
            background: #1c222c; border-bottom: 1px solid #2c3542; border-right: 1px solid #2c3542;
-           font-size: 15px; font-weight: 600; white-space: nowrap; }
-  #app-tabs { position: fixed; top: 0; left: 230px; z-index: 12; display: flex; height: 37px;
-               max-width: calc(100vw - 230px); overflow-x: auto;
+           font-size: 20px; font-weight: 700; white-space: nowrap; }
+  #title .brand-connext { color: #2b8cee; }
+  #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; }
+  #app-tabs { position: fixed; top: 0; left: 240px; z-index: 12; display: flex; height: 52px;
+               max-width: calc(100vw - 240px); overflow-x: auto; box-sizing: border-box;
                background: #1c222c; border-bottom: 1px solid #2c3542; }
   #app-tabs button { border: 0; border-right: 1px solid #2c3542; background: transparent;
-                     color: #8a94a6; cursor: pointer; font: 600 12px -apple-system, "Segoe UI", sans-serif;
-                     letter-spacing: 0; padding: 0 16px; flex-shrink: 0; }
+                     color: #8a94a6; cursor: pointer; font: 600 13px -apple-system, "Segoe UI", sans-serif;
+                     letter-spacing: 0; padding: 0 18px; flex-shrink: 0; }
   #app-tabs button:hover, #app-tabs button[aria-selected="true"] { color: #e6e8eb; background: #252c37; }
   #app-tabs button[aria-selected="true"] { box-shadow: inset 0 -2px 0 #3aa1e6; }
   #statusbar { position: fixed; bottom: 0; left: 0; right: 0; z-index: 10; padding: 6px 14px;
@@ -33,15 +36,20 @@
   #legend { padding: 8px 14px;
             background: #1c222c; border-bottom: 1px solid #2c3542; border-left: 1px solid #2c3542;
             font-size: 12px; display: flex; flex: none; gap: 14px; flex-wrap: wrap; max-width: 40vw; pointer-events: auto; }
+  #legend .legend-line { display: inline-block; width: 16px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+  #legend .legend-line.dashed { height: 0; background: transparent; border-top: 2px dashed; border-radius: 0; }
   #team-legend { padding: 0;
             background: #1c222c; border-left: 1px solid #2c3542;
             font-size: 12px; display: flex; flex: none; flex-direction: column; gap: 0; min-width: 120px; pointer-events: auto; }
   #team-legend:empty { display: none; }
-  #activity-panel { width: 360px; max-width: 42vw; margin-top: 8px; flex: 1; min-height: 0;
-            display: flex; flex-direction: column;
-            background: #1c222c; border: 1px solid #2c3542; border-right: 0;
-            border-radius: 6px 0 0 6px; font-size: 12px;
-            box-shadow: 0 4px 16px rgba(0,0,0,0.24); pointer-events: auto; }
+  #edge-detail-panel .ed-tabs { display: flex; border-bottom: 1px solid #2c3542; background: #161c25; }
+  #edge-detail-panel .ed-tab { flex: 1; border: 0; background: transparent; color: #94a3b8; padding: 8px 10px; font-size: 12px; font-weight: 600; cursor: pointer; border-bottom: 2px solid transparent; }
+  #edge-detail-panel .ed-tab:hover { color: #f8fafc; }
+  #edge-detail-panel .ed-tab[aria-selected="true"] { color: #7dd3fc; border-bottom-color: #38bdf8; background: #1c222c; }
+  #edge-detail-panel .ed-activity-pane { display: flex; flex-direction: column; max-height: var(--edge-detail-height, 60vh); overflow: hidden; }
+  #edge-detail-panel .ed-activity-pane[hidden] { display: none; }
+  #edge-detail-panel .activity-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px 12px; border-bottom: 1px solid #2c3542; }
+  #edge-detail-panel #activity-log { flex: 1; overflow-y: auto; max-height: calc(var(--edge-detail-height, 60vh) - 44px); }
   #activity-panel .activity-header { padding: 8px 12px; display: flex; flex: none; justify-content: space-between;
             align-items: center; gap: 10px; color: #e6e8eb; font-weight: 600; border-bottom: 1px solid #2c3542; }
   #activity-panel.collapsed { width: 36px; flex: none; }
@@ -68,7 +76,7 @@
   .activity-entry.warn .activity-value { color: #e0b84d; }
   .activity-entry.bad .activity-value { color: #e6553a; }
   .activity-entry .activity-meta { margin-top: 3px; color: #8a94a6; font-size: 11px; }
-  #edge-detail-panel { position: fixed; top: 84px; left: 12px; z-index: 11; width: 340px;
+  #edge-detail-panel { position: fixed; top: 98px; left: 12px; z-index: 11; width: 340px;
             max-width: calc(100vw - 24px); box-sizing: border-box; display: none;
             background: #1c222c; border: 1px solid #2c3542; border-radius: 6px;
             font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
@@ -103,8 +111,8 @@
   .edge-detail-table th:last-child { width: 140px; }
   .edge-detail-table th:nth-last-child(2) { width: 110px; }
   .edge-detail-table th { color: #8a94a6; font-size: 11px; font-weight: 600; }
-  #topology-controls { position: fixed; left: 0; top: 38px; z-index: 10; padding: 8px 14px;
-            background: #1c222c; border-right: 1px solid #2c3542; border-bottom: 1px solid #2c3542;
+  #topology-controls { position: fixed; left: 240px; top: 52px; z-index: 10; padding: 8px 14px;
+            background: #1c222c; border-left: 1px solid #2c3542; border-right: 1px solid #2c3542; border-bottom: 1px solid #2c3542;
             font-size: 12px; display: flex; gap: 14px; align-items: center; }
   #legend span { display: inline-flex; align-items: center; gap: 6px; }
   #team-legend span { display: flex; align-items: center; gap: 6px; padding: 5px 14px;
@@ -123,9 +131,9 @@
   /* Fixed team legend entries are clickable filters. */
   #team-legend span:hover { color: #fff; }
   #team-legend span.active { background: #2c3542; font-weight: 600; }
-  #graph { position: absolute; top: 76px; left: 0; right: var(--mesh-right-inset, 0px); bottom: 0; min-height: 0; }
+  #graph { position: absolute; top: 90px; left: 0; right: var(--mesh-right-inset, 0px); bottom: 0; min-height: 0; }
   /* node detail panel (click a node) */
-  #detail { position: fixed; top: 84px; left: 12px; z-index: 11; width: 300px;
+  #detail { position: fixed; top: 98px; left: 12px; z-index: 11; width: 300px;
             max-height: calc(100vh - var(--mesh-bottom-inset, 27px) - 116px); overflow-y: auto; display: none;
             background: #1c222c; border: 1px solid #2c3542; border-radius: 6px;
             padding: 12px 14px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
@@ -198,7 +206,7 @@
   #traffic-panel .tp-subplot-average { font-size: 16px; font-weight: 700; }
   #traffic-panel canvas { width: 100%; height: 132px; min-height: 132px; flex: none; display: block; border-radius: 3px;
             background: #181c24; }
-  .workspace-panel { display: none; position: absolute; inset: 37px 0 28px; overflow: auto;
+  .workspace-panel { display: none; position: absolute; inset: 52px 0 28px; overflow: auto;
                      background: #14181f; padding: 24px; box-sizing: border-box; }
   body[data-active-tab="delivery"] #graph, body[data-active-tab="delivery"] #traffic-panel,
   body[data-active-tab="delivery"] #detail, body[data-active-tab="delivery"] #topology-controls,
@@ -215,27 +223,30 @@
   body[data-active-tab="config"] #config-panel { display: block; }
   .config-content { max-width: 1384px; margin: 0 auto; }
   .config-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
-  .config-heading h1 { font-size: 22px; margin: 0 0 8px; }
-  .config-heading p, #config-status, .config-section p { color: #a7b0c0; font-size: 13px; line-height: 1.6; }
-  #config-refresh { background: #173c59; color: #d7efff; border: 1px solid #3676a0;
-                    padding: 8px 14px; border-radius: 4px; cursor: pointer; }
+  .config-heading h1 { font-size: 22px; margin: 0 0 8px; color: #f4f8ff; }
+  .config-heading p, #config-status, .config-section p { color: #c4d0e0; font-size: 13px; line-height: 1.6; }
+  #config-refresh { background: #1e4b6e; color: #f0f9ff; border: 1px solid #4ea6e0;
+                    padding: 8px 14px; border-radius: 4px; cursor: pointer; font-weight: 600; }
+  #config-refresh:hover { background: #26608c; }
   #config-refresh:disabled { opacity: 0.6; cursor: wait; }
-  #config-status[data-error="true"] { color: #efb3a5; }
+  #config-status[data-error="true"] { color: #fca5a5; }
   .config-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
                     gap: 12px; margin: 20px 0; }
-  .config-summary article, .config-section { background: #1c222c; border: 1px solid #2c3542;
+  .config-summary article, .config-section { background: #19212e; border: 1px solid #3a4a61;
                                            border-radius: 6px; padding: 18px; }
-  .config-summary h2 { font-size: 12px; color: #a7b0c0; margin: 0 0 10px; font-weight: 500; }
-  .config-summary strong { display: block; color: #8ed4f3; font-size: 22px; }
+  .config-summary article { border-top: 3px solid #38bdf8; }
+  .config-summary h2 { font-size: 12px; color: #cbd5e1; margin: 0 0 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+  .config-summary strong { display: block; color: #7dd3fc; font-size: 22px; }
   .config-section { margin: 16px 0; }
-  .config-section h2 { font-size: 16px; margin: 0; }
+  .config-section h2 { font-size: 16px; margin: 0 0 4px; color: #f1f5f9; }
   .config-table-wrap { overflow-x: auto; }
   .config-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  .config-table th, .config-table td { text-align: left; vertical-align: top; padding: 12px;
-                                     border-bottom: 1px solid #2c3542; }
-  .config-table th { color: #a7b0c0; font-size: 12px; }
-  .config-table td { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.5; }
-  .config-table td:first-child { color: #d7efff; font-weight: 500; }
+  .config-table th, .config-table td { text-align: left; vertical-align: top; padding: 11px 12px;
+                                     border-bottom: 1px solid #313f54; }
+  .config-table th { color: #cbd5e1; font-size: 12px; background: #131924; text-transform: uppercase; letter-spacing: 0.03em; }
+  .config-table tbody tr:nth-child(even) { background: rgba(255, 255, 255, 0.025); }
+  .config-table td { overflow-wrap: anywhere; white-space: pre-line; line-height: 1.5; color: #e2e8f0; }
+  .config-table td:first-child { color: #93c5fd; font-weight: 600; }
   .config-table.simple { table-layout: fixed; }
   .config-table.simple th:first-child { width: 25%; }
   .config-table.simple th:nth-child(2) { width: 27%; }
@@ -245,6 +256,79 @@
     #config-panel { padding: 16px; }
     .config-table.simple { min-width: 650px; }
   }
+  .gw-builder { background: #19212e; border: 1px solid #3e526e; border-top: 3px solid #38bdf8; border-radius: 8px; padding: 20px; margin: 16px 0 24px; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  .gw-builder-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid #2e3d52; }
+  .gw-builder-head h2 { margin: 0; font-size: 17px; color: #f8fafc; letter-spacing: 0.01em; }
+  .gw-role-tabs { display: inline-flex; gap: 6px; background: #101723; border: 1px solid #354760; border-radius: 6px; padding: 4px; margin: 14px 0 12px; }
+  .gw-role-tab { background: transparent; color: #b6c4d8; border: 1px solid transparent; border-radius: 4px; padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer; }
+  .gw-role-tab:hover { color: #f8fafc; background: rgba(56, 189, 248, 0.1); }
+  .gw-role-tab[aria-selected="true"] { background: #0369a1; color: #ffffff; border-color: #38bdf8; box-shadow: 0 2px 8px rgba(3, 105, 161, 0.35); }
+  .gw-sys-band { background: #121a27; border: 1px solid #354760; border-left: 3px solid #38bdf8; border-radius: 6px; padding: 12px 14px; margin-bottom: 6px; }
+  .gw-band-title { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: #7dd3fc; margin: 0 0 8px; }
+  .gw-role-band { background: #121a27; border: 1px solid #354760; border-radius: 6px; padding: 12px 14px; }
+  .gw-ref-details { margin-top: 18px; background: #161d29; border: 1px solid #2e3d52; border-radius: 6px; padding: 12px 16px; }
+  .gw-ref-details > summary { cursor: pointer; color: #93c5fd; font-size: 14px; font-weight: 600; }
+  .gw-builder-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .gw-btn { background: #0369a1; color: #f0f9ff; border: 1px solid #38bdf8; padding: 7px 13px; border-radius: 5px; cursor: pointer; font-size: 12px; font-weight: 600; }
+  .gw-btn:hover { background: #0284c7; }
+  .gw-btn.primary { background: #15803d; border-color: #4ade80; color: #ffffff; }
+  .gw-btn.primary:hover { background: #16a34a; }
+  .gw-btn.subtle { background: #273449; border-color: #546b8c; color: #e2e8f0; }
+  .gw-btn.subtle:hover { background: #33445f; }
+  .gw-btn:disabled { opacity: 0.55; cursor: wait; }
+  .gw-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin: 14px 0; }
+  .gw-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; color: #cbd5e1; }
+  .gw-field input, .gw-field select, .gw-field textarea { background: #0f1520; color: #f8fafc; border: 1px solid #445670; border-radius: 5px; padding: 7px 9px; font-size: 13px; font-family: inherit; }
+  .gw-field input:focus, .gw-field select:focus, .gw-field textarea:focus { outline: none; border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25); }
+  .gw-matrix { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  @media (max-width: 900px) { .gw-matrix { grid-template-columns: 1fr; } }
+  .gw-cell { background: #111824; border: 1px solid #33435a; border-top: 3px solid #64748b; border-radius: 6px; padding: 11px; min-height: 120px; display: flex; flex-direction: column; gap: 8px; transition: border-color 0.12s, box-shadow 0.12s, background-color 0.12s; }
+  .gw-cell.drag-over { border-color: #38bdf8; box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.45), inset 0 0 18px rgba(56, 189, 248, 0.14); }
+  .gw-pool { background: #111824; border: 1px dashed #4ea6e0; border-radius: 6px; padding: 11px 12px; margin-top: 12px; transition: border-color 0.12s, box-shadow 0.12s; }
+  .gw-pool.drag-over { border-style: solid; border-color: #f87171; box-shadow: 0 0 0 2px rgba(248, 113, 113, 0.35); }
+  .gw-pool-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .gw-pool-head strong { font-size: 13px; color: #7dd3fc; }
+  .gw-pool-head span { font-size: 11px; color: #94a3b8; }
+  .gw-pool-items { display: flex; flex-wrap: wrap; gap: 8px; min-height: 36px; align-items: center; }
+  .gw-pool-chip { background: #1d293d; border: 1px solid #4c6c94; border-radius: 5px; padding: 6px 10px; display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: #f8fafc; cursor: grab; user-select: none; }
+  .gw-pool-chip:hover { border-color: #38bdf8; background: #23334c; }
+  .gw-pool-chip:active, .gw-chip[draggable="true"]:active { cursor: grabbing; opacity: 0.7; }
+  .gw-chip[draggable="true"] { cursor: grab; }
+  .gw-pool-chip code { font-size: 11px; color: #93c5fd; }
+  .gw-cell[data-cell^="high:"] { border-top-color: #f97316; border-color: rgba(249, 115, 22, 0.45); background: linear-gradient(180deg, rgba(249, 115, 22, 0.14) 0%, #111824 62px); }
+  .gw-cell[data-cell^="high:"] .gw-cell-head strong { color: #fb923c; }
+  .gw-cell[data-cell^="high:"] .gw-chip { border-left: 3px solid #f97316; }
+  .gw-cell[data-cell^="low:"] { border-top-color: #3b82f6; border-color: rgba(59, 130, 246, 0.45); background: linear-gradient(180deg, rgba(59, 130, 246, 0.14) 0%, #111824 62px); }
+  .gw-cell[data-cell^="low:"] .gw-cell-head strong { color: #60a5fa; }
+  .gw-cell[data-cell^="low:"] .gw-chip { border-left: 3px solid #3b82f6; }
+  .gw-cell-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; border-bottom: 1px solid #2b3a4f; padding-bottom: 6px; }
+  .gw-cell-head strong { font-size: 13px; letter-spacing: 0.02em; }
+  .gw-cell-head span { font-size: 11px; color: #b6c4d8; }
+  .gw-chip { position: relative; background: #1d2738; border: 1px solid #3c4f6b; border-radius: 5px; padding: 8px 9px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+  .gw-chip:hover { border-color: #60a5fa; }
+  .gw-chip-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; padding-right: 22px; }
+  .gw-chip-close { position: absolute; top: 5px; right: 5px; width: 20px; height: 20px; line-height: 17px; text-align: center; padding: 0; border-radius: 4px; background: rgba(185, 28, 28, 0.25); border: 1px solid #ef4444; color: #fca5a5; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .gw-chip-close:hover { background: #dc2626; color: #ffffff; }
+  .gw-chip-top strong { color: #ffffff; font-size: 13px; overflow-wrap: anywhere; }
+  .gw-chip-top span { color: #94a3b8; font-size: 11px; font-family: monospace; }
+  .gw-chip-meta { display: flex; gap: 6px; flex-wrap: wrap; font-size: 11px; }
+  .gw-badge { background: #26354d; color: #e0f2fe; border: 1px solid #3b5375; border-radius: 3px; padding: 2px 6px; font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+  .gw-badge.dir { background: #173a54; color: #bae6fd; border-color: #38bdf8; }
+  .gw-badge.aud { background: #2e244d; color: #ddd6fe; border-color: #8b5cf6; }
+  .gw-badge.key { background: #3b2d16; color: #fde68a; border-color: #d97706; text-transform: none; }
+  .gw-chip-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  .gw-chip-actions button { background: #263449; color: #e2e8f0; border: 1px solid #4b607d; border-radius: 4px; padding: 3px 8px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  .gw-chip-actions button:hover { background: #344763; color: #fff; }
+  .gw-chip-actions button.live { background: #14532d; border-color: #22c55e; color: #dcfce7; }
+  .gw-chip-actions button.live:hover { background: #166534; }
+  .gw-chip-actions button.remove { background: #3b1d24; border-color: #ef4444; color: #fecaca; }
+  .gw-chip-actions button.remove:hover { background: #7f1d1d; color: #fff; }
+  .gw-add-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; background: #121a27; border: 1px solid #3a4d68; border-radius: 6px; padding: 12px; margin-top: 12px; align-items: end; }
+  .gw-discover-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding: 10px; background: #121a27; border: 1px solid #38bdf8; border-radius: 6px; }
+  .gw-status-box { margin-top: 12px; padding: 10px 13px; border-radius: 5px; font-size: 13px; font-weight: 500; border: 1px solid #3b4f6b; background: #111824; color: #e2e8f0; }
+  .gw-status-box[data-state="ok"] { border-color: #22c55e; background: rgba(21, 128, 61, 0.2); color: #bbf7d0; }
+  .gw-status-box[data-state="error"] { border-color: #ef4444; background: rgba(153, 27, 27, 0.25); color: #fecaca; }
+  .gw-preview pre { background: #0b1018; border: 1px solid #34465f; border-radius: 5px; padding: 11px; overflow: auto; max-height: 260px; font-size: 11px; color: #dbeafe; }
   body[data-active-tab="mission"] #graph, body[data-active-tab="mission"] #traffic-panel,
   body[data-active-tab="mission"] #detail, body[data-active-tab="mission"] #topology-controls,
   body[data-active-tab="mission"] #right-panel, body[data-active-tab="mission"] #edge-detail-panel { display: none; }
@@ -472,7 +556,7 @@
 </style>
 </head>
 <body>
-<div id="title">Connext Mesh Network</div>
+<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh">MESH</span></div>
 <nav id="app-tabs" aria-label="Operator workspace">
   <button type="button" data-tab="mesh" aria-selected="true">Graph</button>
   <button type="button" data-tab="mission" aria-selected="false">Mission</button>
@@ -489,32 +573,30 @@
 </div>
 <div id="right-panel">
 <div id="legend">
-  <span><i style="background:#e0b84d"></i> observer</span>
-  <span><i style="background:#75c991"></i> receiving</span>
-  <span><i style="background:#e0b84d"></i> drops / loss</span>
-  <span><i style="background:#ff9138"></i> reliable delivery issue</span>
-  <span><i style="background:#e6553a"></i> timed out</span>
-  <span><span class="arrow solid" style="border-color:#8a94a6;"></span> direct roster</span>
-  <span><span class="arrow dashed" style="border-color:#8a94a6;"></span> peers_seen</span>
-  <span><i style="background:transparent;border:2px solid #3aa655;width:6px;height:6px;"></i> green ring = direct peer</span>
+  <span><span class="legend-line" style="background:#75c991"></span> Healthy</span>
+  <span><span class="legend-line" style="background:#e0b84d"></span> Drops / Loss</span>
+  <span><span class="legend-line" style="background:#ff9138"></span> Retry / Backlog</span>
+  <span><span class="legend-line" style="background:#e6553a"></span> Timed out</span>
+  <span><span class="legend-line" style="background:#8a94a6"></span> Direct</span>
+  <span><span class="legend-line dashed" style="border-color:#8a94a6"></span> Relayed</span>
 </div>
-<div id="team-legend">
-  <span data-team="A"><i style="background:#3aa1e6"></i> Team A</span>
-  <span data-team="B"><i style="background:#e6c53a"></i> Team B</span>
-  <span data-team="C"><i style="background:#8a4ae6"></i> Team C</span>
-</div>
-<section id="activity-panel" class="collapsed" aria-label="Link activity drawer" aria-live="polite">
-  <div class="activity-header"><span class="activity-title"><button id="activity-toggle" type="button" title="Expand link activity drawer" aria-expanded="false" aria-controls="activity-body"><span class="activity-toggle-icon" aria-hidden="true">◂</span><span>Link activity</span></button></span><span id="activity-count" class="activity-count">0</span></div>
-  <div id="activity-body">
-    <div class="activity-controls"><select id="activity-link-select" aria-label="Inspect link"><option value="">Inspect link</option></select><select id="activity-filter" aria-label="Activity type"><option value="all">All</option><option value="sample">Samples</option><option value="hb">Heartbeats</option><option value="nack">NACKs</option><option value="repair">Repair</option><option value="duplicate">Duplicates</option><option value="issue">Issues</option></select><select id="activity-topic-filter" aria-label="Activity topic"><option value="all">All topics</option></select><select id="activity-platform-filter" aria-label="Activity platform"><option value="all">All platforms</option></select></div>
-    <div id="activity-log"><div class="activity-empty">Waiting for link activity.</div></div>
-  </div>
-</section>
+<div id="team-legend"></div>
 </div>
 <div id="detail"></div>
 <section id="edge-detail-panel" aria-live="polite">
-  <div class="ed-header"><span>Link detail</span><span class="ed-close" title="close">×</span></div>
+  <div class="ed-header"><span id="ed-title">Link inspector</span><span class="ed-close" title="close">×</span></div>
+  <div class="ed-tabs" role="tablist" aria-label="Link inspector view">
+    <button type="button" class="ed-tab" data-ed-tab="stats" role="tab" aria-selected="true">Stats</button>
+    <button type="button" class="ed-tab" data-ed-tab="activity" role="tab" aria-selected="false">Activity (<span id="activity-count">0</span>)</button>
+  </div>
   <div id="edge-detail"></div>
+  <div id="edge-activity-pane" class="ed-activity-pane" hidden>
+    <div class="activity-controls">
+      <select id="activity-filter" aria-label="Activity type"><option value="all">All types</option><option value="sample">Samples</option><option value="hb">Heartbeats</option><option value="nack">NACKs</option><option value="repair">Repair</option><option value="duplicate">Duplicates</option><option value="issue">Issues</option></select>
+      <select id="activity-topic-filter" aria-label="Activity topic"><option value="all">All topics</option></select>
+    </div>
+    <div id="activity-log"><div class="activity-empty">Click a link to inspect its activity.</div></div>
+  </div>
 </section>
 <div id="traffic-panel" hidden></div>
 <div id="graph"></div>
@@ -523,13 +605,105 @@
     <header class="config-heading">
       <div>
         <h1 id="config-title">System configuration</h1>
-        <p>Read-only reference. No settings can be changed here.</p>
+        <p>Edit XML <code>$(VAR)</code> gateway settings, assign topics in the 2×3 WAN matrix, validate inline, export a runnable bundle, or inspect the active node snapshot below.</p>
       </div>
       <button type="button" id="config-refresh">Refresh view</button>
     </header>
-    <p id="config-status" role="status" aria-live="polite">Open Config to load the configuration snapshot.</p>
-    <div id="config-summary" class="config-summary"></div>
-    <div id="config-sections"></div>
+    <section id="gw-builder" class="gw-builder" aria-label="Gateway configuration builder">
+      <div class="gw-builder-head">
+        <div>
+          <h2>Gateway Builder &amp; 2×3 Topic Matrix (Binary WanFrame)</h2>
+        </div>
+        <div class="gw-builder-actions">
+          <button type="button" id="gw-discover-btn" class="gw-btn subtle">Discover LAN Topics</button>
+          <button type="button" id="gw-validate-btn" class="gw-btn">Validate XML &amp; QoS</button>
+          <button type="button" id="gw-apply-live-btn" class="gw-btn primary">Apply Live</button>
+          <button type="button" id="gw-export-btn" class="gw-btn subtle">Export Bundle (.tar.gz)</button>
+        </div>
+      </div>
+      <div class="gw-sys-band" aria-label="Shared system and WAN settings">
+        <div class="gw-band-title">System / WAN Settings (shared across Platform &amp; C2)</div>
+        <div class="gw-grid" style="margin:0;">
+          <label class="gw-field">Radio Preset
+            <select id="gw-preset"></select>
+          </label>
+          <label class="gw-field">WAN Domain (0–232)
+            <input id="gw-wan-domain" type="number" min="0" max="232">
+          </label>
+          <label class="gw-field">WAN Bandwidth (bps)
+            <input id="gw-wan-bw" type="number" min="2000000" step="800">
+          </label>
+          <label class="gw-field">Blackout Timeout (s)
+            <input id="gw-wan-timeout" type="number" min="5" max="3600">
+          </label>
+          <label class="gw-field">Heartbeat Period (s)
+            <input id="gw-wan-hb" type="number" min="1" max="60">
+          </label>
+          <label class="gw-field" style="grid-column: span 2;">WAN Peers (bare IPv6 addresses, comma-separated)
+            <input id="gw-wan-peers" type="text" placeholder="fd42:88::1, fd42:88::2">
+          </label>
+        </div>
+      </div>
+      <div class="gw-role-tabs" role="tablist" aria-label="Gateway role configuration">
+        <button type="button" id="gw-role-tab-platform" class="gw-role-tab" role="tab" aria-selected="true" data-role="platform">1. Platform Gateway</button>
+        <button type="button" id="gw-role-tab-control" class="gw-role-tab" role="tab" aria-selected="false" data-role="control">2. C2 (Control) Gateway</button>
+      </div>
+      <div class="gw-role-band">
+        <div class="gw-grid" style="margin:0;">
+          <label class="gw-field">Node Name (NODE_NAME)
+            <input id="gw-node-name" type="text" placeholder="Platform_30">
+          </label>
+          <label class="gw-field">LAN Domain (0–232)
+            <input id="gw-lan-domain" type="number" min="0" max="232">
+          </label>
+          <label id="gw-teams-wrap" class="gw-field">Initial Teams (comma-separated)
+            <input id="gw-teams" type="text" placeholder="TEAM_A">
+          </label>
+        </div>
+      </div>
+      <div id="gw-topic-pool" class="gw-pool" aria-label="Discovered LAN topics pool">
+        <div class="gw-pool-head">
+          <strong>Discovered LAN Topics Pool</strong>
+          <span>Drag any topic into a High / Low data-pattern cell below (or drag a matrix chip back here to remove)</span>
+        </div>
+        <div id="gw-discover-results" class="gw-pool-items"></div>
+      </div>
+      <div id="gw-matrix" class="gw-matrix"></div>
+      <details style="margin-top:10px;">
+        <summary style="cursor:pointer;color:#93c5fd;font-size:12px;font-weight:600;">+ Add custom topic manually (not yet on LAN)</summary>
+        <form id="gw-add-form" class="gw-add-form">
+          <label class="gw-field">Topic Name <input id="gw-add-topic" type="text" required placeholder="SensorReadings"></label>
+          <label class="gw-field">DDS Type <input id="gw-add-type" type="text" required placeholder="SensorReading"></label>
+          <label class="gw-field">Key Field (instance_id) <input id="gw-add-key" type="text" required placeholder="device_id"></label>
+          <label class="gw-field">Family
+            <select id="gw-add-family"><option value="event">Event (Reliable)</option><option value="state">State (Transient Local)</option><option value="periodic" selected>Periodic (Best Effort)</option></select>
+          </label>
+          <label class="gw-field">Priority
+            <select id="gw-add-priority"><option value="high">High</option><option value="low" selected>Low</option></select>
+          </label>
+          <label class="gw-field">Flow Direction
+            <select id="gw-add-direction"><option value="both">LAN ↔ WAN (Both)</option><option value="tx">LAN → WAN (Outbound)</option><option value="rx">WAN → LAN (Inbound)</option></select>
+          </label>
+          <label class="gw-field">Audience
+            <select id="gw-add-audience"><option value="global">Global</option><option value="control">Control</option><option value="team">Team</option><option value="addressed">Addressed</option></select>
+          </label>
+          <button type="submit" class="gw-btn">Add to Matrix</button>
+        </form>
+      </details>
+      <div id="gw-builder-status" class="gw-status-box" role="status" aria-live="polite">Loading gateway builder draft…</div>
+      <details id="gw-preview" class="gw-preview" hidden>
+        <summary style="cursor:pointer;color:#8ed4f3;margin-top:8px;font-size:12px;">Preview validated Routing Service XML &amp; .env</summary>
+        <p id="gw-launch-cmd" style="font-size:12px;color:#9be8b8;"></p>
+        <pre id="gw-env-preview"></pre>
+        <pre id="gw-xml-preview"></pre>
+      </details>
+    </section>
+    <details class="gw-ref-details">
+      <summary>Active node read-only reference (QoS, presence &amp; discovery tables)</summary>
+      <p id="config-status" role="status" aria-live="polite" style="margin-top:10px;">Open Config to load the configuration snapshot.</p>
+      <div id="config-summary" class="config-summary"></div>
+      <div id="config-sections"></div>
+    </details>
   </div>
 </main>
 
@@ -738,10 +912,10 @@
 <script src="vendor/vis-network.min.js"></script>
 <script src="traffic_rates.js?v=20261203-tx-validity"></script>
 <script src="platform_restart.js?v=20261203-shared-restarts"></script>
-<script src="mesh_graph.js?v=20261208-gw-topics-v1"></script>
+<script src="mesh_graph.js?v=20261208-link-inspector-v2"></script>
 <script src="traffic_chart.js?v=20261208-no-accounting-banner"></script>
   <script src="operator_tabs.js?v=20261208-gw-topics-v1"></script>
-<script src="config_tab.js?v=20261208-high-low-six-topic-v1"></script>
+<script src="config_tab.js?v=20261208-gw-shared-sys-v2"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>
 <script src="mission.js?v=20261112-boat-selection-v1"></script>
 </body>

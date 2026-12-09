@@ -225,9 +225,7 @@
     TEAM_A: "#3aa1e6", TEAM_B: "#d2bd65", TEAM_C: "#a481d5" };
   const teamColors = new Map(); // team name -> assigned palette color
   const teamLegendEl = document.getElementById("team-legend");
-  const teamChips = new Map(
-    [...teamLegendEl.querySelectorAll("[data-team]")].map((element) => [element.dataset.team, element])
-  );
+  let lastTeamLegendSignature = "";
   const directLinksToggle = document.getElementById("toggle-direct-links");
   const relayedLinksToggle = document.getElementById("toggle-relayed-links");
   const infrastructureStatsToggle = document.getElementById("toggle-infrastructure-stats");
@@ -296,18 +294,51 @@
     return color;
   }
 
-  teamChips.forEach((span, team) => {
-    span.addEventListener("click", () => {
-      if (activeTeamFilter.has(team)) {
-        activeTeamFilter.delete(team);
-        span.classList.remove("active");
-      } else {
-        activeTeamFilter.add(team);
-        span.classList.add("active");
-      }
-      applyViewFilters();
+  function formatTeamLabel(team) {
+    if (team === "TEAM_A") return "Team A";
+    if (team === "TEAM_B") return "Team B";
+    if (team === "TEAM_C") return "Team C";
+    return team.replace(/^TEAM_/, "Team ");
+  }
+
+  function syncTeamLegend() {
+    if (!teamLegendEl) return;
+    const counts = new Map();
+    nodes.get().forEach((n) => {
+      if (n.kind === "observer") return;
+      (n.teamNames || []).forEach((team) => {
+        counts.set(team, (counts.get(team) || 0) + 1);
+      });
     });
-  });
+    const activeTeams = [...counts.keys()].sort();
+    for (const filtered of [...activeTeamFilter]) {
+      if (!counts.has(filtered)) activeTeamFilter.delete(filtered);
+    }
+    const sig = activeTeams.map((t) => `${t}:${counts.get(t)}:${activeTeamFilter.has(t) ? 1 : 0}`).join("|");
+    if (sig === lastTeamLegendSignature) return;
+    lastTeamLegendSignature = sig;
+    teamLegendEl.replaceChildren();
+    activeTeams.forEach((team) => {
+      const span = document.createElement("span");
+      span.dataset.team = team;
+      if (activeTeamFilter.has(team)) span.classList.add("active");
+      const dot = document.createElement("i");
+      dot.style.background = colorForTeam(team);
+      span.append(dot, document.createTextNode(` ${formatTeamLabel(team)} (${counts.get(team)})`));
+      span.addEventListener("click", () => {
+        if (activeTeamFilter.has(team)) {
+          activeTeamFilter.delete(team);
+          span.classList.remove("active");
+        } else {
+          activeTeamFilter.add(team);
+          span.classList.add("active");
+        }
+        lastTeamLegendSignature = "";
+        applyViewFilters();
+      });
+      teamLegendEl.append(span);
+    });
+  }
 
   // Dim every node whose team set doesn't intersect the active filter. The observer node
   // (this vantage point) is always kept full — it's "you", relevant regardless of filter.
@@ -1039,16 +1070,33 @@
 
   const edgeDetailPanelEl = document.getElementById("edge-detail-panel");
   const edgeDetailEl = document.getElementById("edge-detail");
-  const activityPanelEl = document.getElementById("activity-panel");
+  const edgeDetailTitleEl = document.getElementById("ed-title");
+  const edgeActivityPaneEl = document.getElementById("edge-activity-pane");
+  const edgeInspectorTabs = Array.from(edgeDetailPanelEl.querySelectorAll(".ed-tab"));
+  let activeEdgeInspectorTab = "stats";
+  const activityPanelEl = null;
   const activityLogEl = document.getElementById("activity-log");
-  const activityToggleEl = document.getElementById("activity-toggle");
-  const activityLinkSelectEl = document.getElementById("activity-link-select");
+  const activityToggleEl = null;
+  const activityLinkSelectEl = null;
   const activityFilterEl = document.getElementById("activity-filter");
   const activityTopicFilterEl = document.getElementById("activity-topic-filter");
-  const activityPlatformFilterEl = document.getElementById("activity-platform-filter");
+  const activityPlatformFilterEl = null;
   const activityCountEl = document.getElementById("activity-count");
   const trafficPanelEl = document.getElementById("traffic-panel");
   const statusbarEl = document.getElementById("statusbar");
+
+  function setEdgeInspectorTab(name) {
+    activeEdgeInspectorTab = name === "activity" ? "activity" : "stats";
+    edgeInspectorTabs.forEach((btn) => {
+      btn.setAttribute("aria-selected", String(btn.dataset.edTab === activeEdgeInspectorTab));
+    });
+    if (edgeDetailEl) edgeDetailEl.hidden = activeEdgeInspectorTab !== "stats";
+    if (edgeActivityPaneEl) edgeActivityPaneEl.hidden = activeEdgeInspectorTab !== "activity";
+    if (activeEdgeInspectorTab === "activity") renderActivityLog();
+  }
+  edgeInspectorTabs.forEach((btn) => {
+    btn.addEventListener("click", () => setEdgeInspectorTab(btn.dataset.edTab));
+  });
 
   function linkPairKey(a, b) {
     const left = String(a);
@@ -1068,13 +1116,15 @@
   }
 
   function syncEdgeDetailHeight() {
-    if (!edgeDetailEl) return;
-    const detailTop = edgeDetailEl.getBoundingClientRect().top;
+    if (!edgeDetailPanelEl || edgeDetailPanelEl.style.display === "none") return;
+    const panelTop = edgeDetailPanelEl.getBoundingClientRect().top;
+    const headerH = (edgeDetailPanelEl.querySelector(".ed-header")?.getBoundingClientRect().height || 34) +
+      (edgeDetailPanelEl.querySelector(".ed-tabs")?.getBoundingClientRect().height || 34);
     const trafficRect = trafficPanelEl?.getBoundingClientRect();
     const trafficTop = trafficRect?.height ? trafficRect.top
       : window.innerHeight - (statusbarEl?.getBoundingClientRect().height || 0);
-    const height = Math.max(180, Math.floor(trafficTop - detailTop - 8));
-    edgeDetailEl.style.setProperty("--edge-detail-height", `${height}px`);
+    const height = Math.max(180, Math.floor(trafficTop - panelTop - headerH - 12));
+    edgeDetailPanelEl.style.setProperty("--edge-detail-height", `${height}px`);
   }
 
   function syncActivityLayout() {
@@ -1356,13 +1406,18 @@
   function renderActivityLog() {
     if (!activityLogEl) return;
     syncActivityFilterOptions();
+    const selectedPair = selectedLinkKey ? knownLinkPairs.get(selectedLinkKey) : null;
     const matching = activityEntries.filter((entry) => {
+      if (selectedPair) {
+        const pairMatch = (entry.source === selectedPair.a && entry.destination === selectedPair.b) ||
+          (entry.source === selectedPair.b && entry.destination === selectedPair.a);
+        if (!pairMatch) return false;
+      }
       if (activityFilter === "all") return true;
       if (activityFilter === "issue") return entry.state === "bad" || entry.state === "warn";
       return entry.filterGroup === activityFilter;
     }).filter((entry) => {
       if (activityTopicFilter !== "all" && entry.topicName !== activityTopicFilter) return false;
-      if (activityPlatformFilter !== "all" && entry.source !== activityPlatformFilter && entry.destination !== activityPlatformFilter) return false;
       return true;
     });
     const filtered = matching.slice(0, MAX_ACTIVITY_ENTRIES);
@@ -1456,8 +1511,10 @@
         renderTopicStatsTable(rows) +
       `</section>` + renderProtocolDetails(rows, openProtocols);
     edgeDetailPanelEl.style.display = "block";
+    if (edgeDetailTitleEl) edgeDetailTitleEl.textContent = `${pair.a} ↔ ${pair.b}`;
     syncLinkInspectorOptions();
     syncEdgeDetailHeight();
+    renderActivityLog();
     edgeDetailEl.scrollTop = scrollTop;
     const tableScroll = edgeDetailEl.querySelector(".edge-detail-table-scroll");
     if (tableScroll) {
@@ -1677,6 +1734,7 @@
       hidden: opts.source ? !edgeVisibleBySource({ source: opts.source }) : false,
       baseColor, asOfMs,
       currentOpacity: opacity,
+      prunedDead: false,
     });
     refreshParallelEdges(subjectId, reporterId);
   }
@@ -1703,11 +1761,24 @@
   function pruneStaleEdgesFrom(reporterId, currentTargets) {
     edges.get({ filter: (e) => e.to === reporterId }).forEach((e) => {
       if (!currentTargets.has(e.from)) {
+        // Keep direct observer-to-platform links as permanent clickable red lines when dead/timed out
+        // so operators can always click the link to inspect its Stats & Activity.
+        if (e.source === "mesh_status") {
+          edges.update({
+            id: e.id,
+            prunedDead: true,
+            healthState: "impaired",
+            healthLabel: "link dead / timed out",
+            baseColor: EDGE_HEALTH_COLOR.impaired,
+            color: { color: EDGE_HEALTH_COLOR.impaired, opacity: 0.85 },
+            currentOpacity: 0.85,
+            width: widthForHealth("impaired"),
+            title: `${e.from} ↔ ${e.to}: link dead / timed out (click to inspect)`,
+          });
+          return;
+        }
         const other = e.from;
         edges.remove(e.id);
-        // Reflow whatever's left in that pair back toward straight (refreshParallelEdges'
-        // n<=1 case) instead of leaving a lone survivor still bowed from when it had a
-        // sibling.
         refreshParallelEdges(other, reporterId);
       }
     });
@@ -1721,7 +1792,7 @@
     const now = Date.now();
     const updates = [];
     edges.get().forEach((e) => {
-      if (e.asOfMs == null || !e.baseColor) return;
+      if (e.prunedDead || e.asOfMs == null || !e.baseColor) return;
       const health = healthForPair(e.from, e.to);
       const opacity = edgeOpacityFor(e.asOfMs, health.state, now);
       const width = widthForHealth(health.state);
@@ -1835,6 +1906,7 @@
       pruneStaleEdgesFrom(peerId, subPeers);
     });
     pruneStaleEdgesFrom(observerId, directPeers);
+    syncTeamLegend();
     relayoutPlatformRow();
     updateTopologyStatus(data);
   }

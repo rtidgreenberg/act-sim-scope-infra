@@ -66,6 +66,20 @@ except ModuleNotFoundError as exc:
     if exc.name != "traffic_metrics":
         raise
     from gui.mesh_dashboard.server.traffic_metrics import aggregate as aggregate_metrics, chart_record, fresh_until_ms, validate_sample
+try:
+    from gateway_config import (
+        draft_from_router_xml,
+        discover_lan_topics,
+        validate_draft,
+        export_bundle_tar_gz,
+    )
+except ModuleNotFoundError:
+    from gui.mesh_dashboard.server.gateway_config import (
+        draft_from_router_xml,
+        discover_lan_topics,
+        validate_draft,
+        export_bundle_tar_gz,
+    )
 import rti.connextdds as dds
 import rti.rpc as rpc
 try:
@@ -251,6 +265,7 @@ class DdsBridge:
         self._stop = threading.Event()
 
         qp = _qos_provider_for(types_xml)
+        self.router_config_path = router_config
         self.delivery_config = load_delivery_config(router_config, dds.QosProvider, dds.Duration.infinite)
         self.system_config = load_system_config(router_config, dds.QosProvider, dds.Duration.infinite)
         self.system_config["sections"].append({
@@ -285,6 +300,9 @@ class DdsBridge:
         pqos = qp.participant_qos_from_profile(
             participant_qos_profile or "ACT_QOS_LIB::lan_participant_base")
         self.participant = dds.DomainParticipant(domain_id, pqos)
+        # Touch built-in discovery readers at startup so SEDP samples are retained for /api/gateway_config/discover.
+        self._builtin_pub_reader = self.participant.publication_reader
+        self._builtin_sub_reader = self.participant.subscription_reader
 
         mesh_topic = dds.DynamicData.Topic(self.participant, MESH_STATUS_TOPIC, mesh_type)
         subscriber = dds.Subscriber(self.participant)
@@ -606,6 +624,57 @@ class DdsBridge:
         if self._report_run(node) != run:
             raise MissionConflict("C2 audit run changed; refresh the selection")
         return snapshot
+
+    def send_gateway_control(self, body):
+        """Invoke local GatewayControl Request-Reply service (set_teams, set_subscriptions, set_topic_priority)."""
+        if not isinstance(body, dict):
+            raise ValueError("Expected JSON object")
+        op_map = {
+            "set_teams": GW_SET_TEAMS,
+            "set_subscriptions": GW_SET_SUBSCRIPTIONS,
+            "set_topic_priority": GW_SET_TOPIC_PRIORITY,
+        }
+        op_name = str(body.get("operation", "")).strip().lower()
+        if op_name not in op_map:
+            raise ValueError("operation must be set_teams, set_subscriptions, or set_topic_priority")
+        req = dds.DynamicData(self.control_request_type)
+        req["request_id"] = uuid.uuid4().hex
+        req["target_node"] = str(body.get("target_node") or "Control_20")
+        req["operation"] = op_map[op_name]
+        if op_name == "set_teams":
+            teams = body.get("teams")
+            if not isinstance(teams, list):
+                raise ValueError("teams must be a list of strings")
+            req["teams"] = [str(t) for t in teams]
+        elif op_name == "set_subscriptions":
+            topics = body.get("topics")
+            if not isinstance(topics, list):
+                raise ValueError("topics must be a list of strings")
+            req["topics"] = [str(t) for t in topics]
+        elif op_name == "set_topic_priority":
+            topic_name = str(body.get("topic_name", "")).strip()
+            priority = str(body.get("priority", "")).strip().lower()
+            if not topic_name or priority not in ("high", "low"):
+                raise ValueError("set_topic_priority requires topic_name and priority ('high' or 'low')")
+            req["topic_name"] = topic_name
+            req["priority"] = priority
+        with self.control_lock:
+            self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
+            req_id = self.control_requester.send_request(req)
+            replies = self.control_requester.receive_replies(
+                dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT),
+                min_count=1,
+                related_request_id=req_id,
+            )
+            for sample in replies:
+                if sample.info.valid:
+                    return {
+                        "accepted": bool(sample.data["accepted"]),
+                        "source_node": str(sample.data["source_node"]),
+                        "state_revision": int(sample.data["state_revision"]),
+                        "message": str(sample.data["message"]),
+                    }
+        raise RuntimeError("Timed out waiting for GatewayControlReply")
 
     def traffic_snapshot(self, history=False):
         with self.cache_lock:
@@ -2433,6 +2502,58 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     async def get_system_config(_request):
         return web.json_response(bridge.system_config)
 
+    async def get_gateway_config_draft(request):
+        role = request.query.get("role")
+        try:
+            draft = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: draft_from_router_xml(getattr(bridge, "router_config_path", None), role=role))
+            return web.json_response(draft, headers={"Cache-Control": "no-store"})
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=500)
+
+    async def get_gateway_config_discover(_request):
+        topics = await asyncio.get_running_loop().run_in_executor(
+            None, discover_lan_topics, getattr(bridge, "participant", None))
+        return web.json_response({"topics": topics}, headers={"Cache-Control": "no-store"})
+
+    async def post_gateway_config_validate(request):
+        try:
+            draft = await request.json()
+        except json.JSONDecodeError:
+            return web.json_response({"valid": False, "errors": ["Expected JSON draft"]}, status=400)
+        qp_cls = getattr(dds, "QosProvider", None)
+        result = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: validate_draft(draft, qos_provider_cls=qp_cls))
+        return web.json_response(result, status=200 if result["valid"] else 400)
+
+    async def post_gateway_config_export(request):
+        try:
+            draft = await request.json()
+        except json.JSONDecodeError:
+            return web.json_response({"error": "Expected JSON draft"}, status=400)
+        qp_cls = getattr(dds, "QosProvider", None)
+        try:
+            filename, payload = await asyncio.get_running_loop().run_in_executor(
+                None, lambda: export_bundle_tar_gz(draft, qos_provider_cls=qp_cls))
+        except ValueError as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        return web.Response(
+            body=payload,
+            content_type="application/gzip",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+
+    async def post_gateway_config_live_control(request):
+        try:
+            body = await request.json()
+            result = await asyncio.get_running_loop().run_in_executor(
+                None, bridge.send_gateway_control, body)
+            return web.json_response(result, status=200 if result["accepted"] else 409)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except (dds.Exception, OSError, RuntimeError) as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+
     async def post_traffic_stats(request):
         """Ingest per-node capture summaries and broadcast network-wide aggregates."""
         try:
@@ -2495,6 +2616,11 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     app.router.add_get("/api/delivery_stats", get_delivery_stats)
     app.router.add_get("/api/delivery_config", get_delivery_config)
     app.router.add_get("/api/system_config", get_system_config)
+    app.router.add_get("/api/gateway_config/draft", get_gateway_config_draft)
+    app.router.add_get("/api/gateway_config/discover", get_gateway_config_discover)
+    app.router.add_post("/api/gateway_config/validate", post_gateway_config_validate)
+    app.router.add_post("/api/gateway_config/export", post_gateway_config_export)
+    app.router.add_post("/api/gateway_config/live_control", post_gateway_config_live_control)
     app.router.add_post("/api/traffic_stats", post_traffic_stats)
     app.router.add_post("/api/emane_stats", post_emane_stats)
     app.router.add_post("/api/team_assignment", team_assignment)

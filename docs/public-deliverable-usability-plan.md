@@ -178,7 +178,7 @@ truth:
      `platform_mesh_control.py` with `platform_gw_control.py` (subscribing to `Team`,
      `GwLinkStats`, `GwMeshStatus`, `GwStatus` and sending `GatewayControlRequest` via
      `rti.rpc.Requester`).
-3. **Milestone U3 — Web Config GUI (Config Tab Env/XML Editor + 2×3 Topic Matrix + Bundle Export):**
+3. **Milestone U3 — Web Config GUI (Config Tab Env/XML Editor + 2×3 Topic Matrix + Bundle Export) (Done):**
    - Extend the dashboard's **Config** tab to edit XML `$(VAR)` / `.env` + topic
      bindings, auto-discover LAN topics, run `preflight` + `QosProvider` checks, and
      export a runnable bundle.
