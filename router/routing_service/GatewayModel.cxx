@@ -806,6 +806,25 @@ void GatewayModel::set_bandwidth_bps(uint32_t bps) {
     async_bandwidth_bps = bps;
 }
 
+void GatewayModel::set_topic_min_separation_ms(const std::string& topic, uint32_t min_separation_ms) {
+    if (!sources.count(topic)) {
+        throw std::runtime_error("unknown TX topic for TimeBasedFilter: " + topic);
+    }
+    if (is_event_family(transport_mapping(topic).family)) {
+        throw std::runtime_error("TimeBasedFilter is not supported on Event topic: " + topic);
+    }
+    if (min_separation_ms == 0) {
+        tx_min_separation_ms_.erase(topic);
+    } else {
+        tx_min_separation_ms_[topic] = min_separation_ms;
+    }
+}
+
+uint32_t GatewayModel::tx_min_separation_ms(const std::string& topic) const {
+    const auto found = tx_min_separation_ms_.find(topic);
+    return found == tx_min_separation_ms_.end() ? 0 : found->second;
+}
+
 std::vector<std::string> GatewayModel::active_teams() const {
     std::vector<std::string> teams;
     for (const auto& name : wan.team_partition) {

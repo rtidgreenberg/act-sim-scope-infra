@@ -58,7 +58,7 @@ Every topic you send across a radio link falls into one of **three plain-English
 
 # The Channel Concept (2/2): Data Pattern × Priority
 
-Combining the **3 data patterns** with **2 priority tiers** gives **6 shared WAN channels** (`High` in RTI Orange, `Low` in RTI Blue):
+Combining the **3 data patterns** with **2 priority tiers** gives **6 shared WAN channels**:
 
 | Priority Tier | **Event** (Reliable · All) | **State** (Reliable · Latest + Replay) | **Periodic** (Best Effort · Freshest) |
 |---|---|---|---|

@@ -179,6 +179,11 @@ int main(int argc, char** argv) {
             check(dyn.async_bandwidth_bps == 256000);
             rejected([&] { dyn.set_bandwidth_bps(0); });
             rejected([&] { dyn.set_bandwidth_bps(1000); });
+            dyn.set_topic_min_separation_ms("DeviceUpdates", 500);
+            check(dyn.tx_min_separation_ms("DeviceUpdates") == 500);
+            dyn.set_topic_min_separation_ms("DeviceUpdates", 0);
+            check(dyn.tx_min_separation_ms("DeviceUpdates") == 0);
+            rejected([&] { dyn.set_topic_min_separation_ms("DeviceCommands", 500); });
         }
         auto mappings = model.codec_mappings();
         mappings.front().discriminator += 1;

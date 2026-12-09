@@ -61,6 +61,8 @@ public:
     void set_publications(const std::vector<std::string>& topics);
     void set_topic_priority(const std::string& topic, const std::string& priority);
     void set_bandwidth_bps(uint32_t bps);
+    void set_topic_min_separation_ms(const std::string& topic, uint32_t min_separation_ms);
+    uint32_t tx_min_separation_ms(const std::string& topic) const;
     std::vector<std::string> active_teams() const;
     std::map<std::string, SourceSubscription> active_subscriptions() const;
     std::vector<std::string> active_publications() const;
@@ -82,6 +84,7 @@ public:
 private:
     bool explicit_ = false;
     std::map<std::string, SourceSubscription> source_filters_;
+    std::map<std::string, uint32_t> tx_min_separation_ms_;
     std::map<std::string, std::string> input_ports_, output_ports_;
     std::map<std::string, std::string> binding_ids_;
     std::map<std::string, std::string> source_recipients_, destination_recipients_;

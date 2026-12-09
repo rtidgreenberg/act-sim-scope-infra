@@ -20,6 +20,7 @@ GW_SET_SOURCE_SUBSCRIPTIONS = 3
 GW_GET_AVAILABLE_TOPICS = 4
 GW_SET_PUBLICATIONS = 5
 GW_SET_BANDWIDTH_BPS = 6
+GW_SET_TOPIC_MIN_SEPARATION = 7
 
 DEFAULT_POLICY_PATH = (
     Path(__file__).resolve().parent.parent / "config" / "mission_policy.yaml"
@@ -323,3 +324,10 @@ class GatewayControlClient:
 
     def set_bandwidth_bps(self, bandwidth_bps: int):
         return self._call(GW_SET_BANDWIDTH_BPS, bandwidth_bps=int(bandwidth_bps))
+
+    def set_topic_min_separation(self, topic_name: str, min_separation_ms: int):
+        return self._call(
+            GW_SET_TOPIC_MIN_SEPARATION,
+            topic_name=topic_name,
+            min_separation_ms=int(min_separation_ms),
+        )

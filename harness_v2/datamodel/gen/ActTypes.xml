@@ -195,6 +195,7 @@
   <enumerator name="GW_GET_AVAILABLE_TOPICS"/>
   <enumerator name="GW_SET_PUBLICATIONS"/>
   <enumerator name="GW_SET_BANDWIDTH_BPS"/>
+  <enumerator name="GW_SET_TOPIC_MIN_SEPARATION"/>
 </enum> 
 <struct name= "GatewayTopicSubscription">
   <member name="topic_name" stringMaxLength="255" type="string"/>
@@ -210,6 +211,7 @@
   <member name="lan_matched" type="boolean"/>
   <member name="all_sources" type="boolean"/>
   <member name="source_nodes" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
+  <member name="min_separation_ms" type="uint32"/>
 </struct>
 <struct name= "GatewayControlRequest">
   <member name="request_id" stringMaxLength="255" type="string"/>
@@ -223,6 +225,7 @@
   <member name="enabled" type="boolean"/>
   <member name="source_subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayTopicSubscription"/>
   <member name="bandwidth_bps" type="uint32"/>
+  <member name="min_separation_ms" type="uint32"/>
 </struct>
 <struct name= "GatewayControlReply">
   <member name="request_id" stringMaxLength="255" type="string"/>

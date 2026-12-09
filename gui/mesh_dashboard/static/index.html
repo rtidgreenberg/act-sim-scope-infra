@@ -112,9 +112,10 @@
   .edge-detail-table th:last-child { width: 140px; }
   .edge-detail-table th:nth-last-child(2) { width: 110px; }
   .edge-detail-table th { color: #8a94a6; font-size: 11px; font-weight: 600; }
-  #topology-controls { position: fixed; left: 240px; top: 52px; z-index: 10; padding: 8px 14px;
+  #topology-controls { position: fixed; left: 240px; top: 52px; z-index: 10; padding: 6px 12px;
+            box-sizing: border-box;
             background: #1c222c; border-left: 1px solid #2c3542; border-right: 1px solid #2c3542; border-bottom: 1px solid #2c3542;
-            font-size: 12px; display: flex; gap: 14px; align-items: center; }
+            font-size: 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; white-space: nowrap; }
   #legend span { display: inline-flex; align-items: center; gap: 6px; }
   #team-legend span { display: flex; align-items: center; gap: 6px; padding: 5px 14px;
             border-bottom: 1px solid #2c3542; }
@@ -580,9 +581,9 @@
 </nav>
 <div id="statusbar" role="status" aria-live="polite"><span id="status-text">connecting…</span></div>
 <div id="topology-controls">
-  <label><input id="toggle-direct-links" type="checkbox" checked> direct links</label>
-  <label><input id="toggle-relayed-links" type="checkbox" checked> relayed links</label>
-  <label style="margin-left:4px;">Bottom chart:
+  <label><input id="toggle-direct-links" type="checkbox" checked> Direct</label>
+  <label><input id="toggle-relayed-links" type="checkbox" checked> Relayed</label>
+  <label>Chart:
     <select id="bottom-chart-select" aria-label="Bottom chart view">
       <option value="none" selected>Hidden</option>
       <option value="delivery">Channel Delivery (%)</option>
@@ -590,9 +591,23 @@
       <option value="traffic">WAN Traffic (kbps)</option>
     </select>
   </label>
-  <button id="restart-all-platforms" type="button" style="margin-left:6px;padding:3px 9px;border-radius:4px;border:1px solid #6b3b34;background:#2a1b19;color:#f3a698;font-size:11px;font-weight:600;cursor:pointer;" title="Restart all active platform nodes simultaneously">Restart All</button>
+  <button id="restart-all-platforms" type="button" style="padding:3px 8px;border-radius:4px;border:1px solid #6b3b34;background:#2a1b19;color:#f3a698;font-size:11px;font-weight:600;cursor:pointer;" title="Restart all active platform nodes simultaneously">Restart All</button>
   <input id="toggle-infrastructure-stats" type="checkbox" hidden>
 </div>
+<script>
+(() => {
+  const tabs = document.getElementById("app-tabs");
+  const bar = document.getElementById("topology-controls");
+  if (!tabs || !bar) return;
+  const syncWidth = () => {
+    const w = Math.ceil(tabs.getBoundingClientRect().width);
+    if (w > 0) bar.style.width = `${w}px`;
+  };
+  syncWidth();
+  window.addEventListener("resize", syncWidth);
+  if (typeof ResizeObserver === "function") new ResizeObserver(syncWidth).observe(tabs);
+})();
+</script>
 <div id="right-panel">
 <div id="legend">
   <span><span class="legend-line" style="background:#75c991"></span> Healthy</span>

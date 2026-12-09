@@ -93,6 +93,13 @@ public:
                 throw std::runtime_error("LAN input type mismatch: " + topic);
             if (!ports.inputs.emplace(topic, reader).second)
                 throw std::runtime_error("duplicate active LAN input: " + topic);
+            const uint32_t sep_ms = model_.tx_min_separation_ms(topic);
+            if (sep_ms > 0) {
+                auto qos = reader.qos();
+                qos << dds::core::policy::TimeBasedFilter(
+                        dds::core::Duration::from_millisecs(sep_ms));
+                reader.qos(qos);
+            }
         } else {
             if (!model_.destinations.count(topic)) throw std::runtime_error("undeclared LAN output: " + topic);
             auto output = route.output<Data>(model_.output_port(topic));

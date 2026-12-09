@@ -624,6 +624,22 @@ class FullTypeConfigurationTests(unittest.TestCase):
                 self.assertTrue(bw_rep["accepted"], bw_rep["message"])
                 self.assertEqual(int(bw_rep["async_bandwidth_bps"]), 256000)
 
+                # 6. Verify live LAN DataReader TimeBasedFilter (GW_SET_TOPIC_MIN_SEPARATION)
+                tbf_rep = send_ctrl_b(
+                    "b-tbf-500", 7, topic_name="DeviceUpdates", min_separation_ms=500
+                )
+                self.assertTrue(tbf_rep["accepted"], tbf_rep["message"])
+                b_tx_tbf = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-tbf", 4)["available_topics"]
+                    if t["direction"] == "tx"
+                }
+                self.assertEqual(int(b_tx_tbf["DeviceUpdates"]["min_separation_ms"]), 500)
+                tbf_reset = send_ctrl_b(
+                    "b-tbf-0", 7, topic_name="DeviceUpdates", min_separation_ms=0
+                )
+                self.assertTrue(tbf_reset["accepted"], tbf_reset["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -46,6 +46,7 @@ from harness_v2.scripts.gw_orchestrator_policy import (
     GW_SET_SOURCE_SUBSCRIPTIONS,
     GW_SET_SUBSCRIPTIONS,
     GW_SET_TEAMS,
+    GW_SET_TOPIC_MIN_SEPARATION,
     GW_SET_TOPIC_PRIORITY,
     MissionPolicy,
     subscription_signature,
@@ -800,6 +801,7 @@ class DdsBridge:
             "get_available_topics": GW_GET_AVAILABLE_TOPICS,
             "set_publications": GW_SET_PUBLICATIONS,
             "set_bandwidth_bps": GW_SET_BANDWIDTH_BPS,
+            "set_topic_min_separation": GW_SET_TOPIC_MIN_SEPARATION,
         }
         op_name = str(body.get("operation", "")).strip().lower()
         if op_name not in op_map:
@@ -845,6 +847,12 @@ class DdsBridge:
             req["priority"] = priority
         elif op_name == "set_bandwidth_bps":
             req["bandwidth_bps"] = int(body.get("bandwidth_bps", 0))
+        elif op_name == "set_topic_min_separation":
+            topic_name = str(body.get("topic_name", "")).strip()
+            if not topic_name:
+                raise ValueError("set_topic_min_separation requires topic_name")
+            req["topic_name"] = topic_name
+            req["min_separation_ms"] = int(body.get("min_separation_ms", 0))
         with self.control_lock:
             self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
             req_id = self.control_requester.send_request(req)
@@ -874,6 +882,7 @@ class DdsBridge:
                                 "lan_matched": bool(t["lan_matched"]),
                                 "all_sources": bool(t["all_sources"]),
                                 "source_nodes": [str(s) for s in (t["source_nodes"] or [])],
+                                "min_separation_ms": int((t.get("min_separation_ms") if isinstance(t, dict) else t["min_separation_ms"]) or 0),
                             }
                             for t in (sample.data["available_topics"] or [])
                         ]

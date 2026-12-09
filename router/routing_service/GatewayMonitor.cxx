@@ -446,6 +446,31 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
             model_ = std::move(next);
             policy_changed();
             reply.message = "bandwidth updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_TOPIC_MIN_SEPARATION) {
+            if (request.topic_name.empty()) {
+                throw std::runtime_error("GW_SET_TOPIC_MIN_SEPARATION requires topic_name");
+            }
+            auto next = model_;
+            next.set_topic_min_separation_ms(request.topic_name, request.min_separation_ms);
+            const auto filter_policy = dds::core::policy::TimeBasedFilter(
+                    dds::core::Duration::from_millisecs(request.min_separation_ms));
+            if (ports_) {
+                std::lock_guard<std::recursive_mutex> lock(ports_->mutex);
+                auto found = ports_->inputs.find(request.topic_name);
+                if (found != ports_->inputs.end()) {
+                    auto qos = found->second.qos();
+                    qos << filter_policy;
+                    found->second.qos(qos);
+                }
+            } else {
+                auto reader = route_.input<Data>(model_.input_port(request.topic_name)).dds_data_reader();
+                auto qos = reader.qos();
+                qos << filter_policy;
+                reader.qos(qos);
+            }
+            model_ = std::move(next);
+            policy_changed();
+            reply.message = "topic min_separation updated";
         } else if (request.operation == GatewayControlOp::GW_GET_AVAILABLE_TOPICS) {
             auto append_topic = [&](const std::string& name, const char* dir,
                                     bool is_enabled, bool is_matched) {
@@ -460,8 +485,10 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
                     const auto sub = model_.subscription_state(name);
                     entry.all_sources = sub.all_sources;
                     for (const auto& src : sub.source_nodes) entry.source_nodes.push_back(src);
+                    entry.min_separation_ms = 0;
                 } else {
                     entry.all_sources = true;
+                    entry.min_separation_ms = model_.tx_min_separation_ms(name);
                 }
                 reply.available_topics.push_back(entry);
             };
