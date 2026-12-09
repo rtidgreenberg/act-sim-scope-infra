@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">How the 6 Connext ACT WAN Channels Work</title>
+  <desc id="desc">Block diagram showing local LAN topics entering a Connext ACT Gateway, being rate-filtered, packed into ZLIB-compressed WanFrame envelopes, and paced through a shared High-Priority-First token bucket across 6 shared WAN channels (High and Low Event, State, and Periodic) with sender-side CFT filtering before reaching a remote gateway that unpacks them back into native LAN topics.</desc>
+  <defs>
+    <marker id="arrow-o" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 15px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .white { fill: #ffffff; font-weight: bold; }
+      .white-sub { fill: #e2e8f0; font-size: 13.5px; }
+      .heading-b { fill: #004c97; font-weight: bold; font-size: 16px; }
+      .heading-o { fill: #b85d00; font-weight: bold; font-size: 15px; }
+      .small { font-size: 13px; fill: #55595c; }
+      .mono-o { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13.5px; font-weight: bold; fill: #b85d00; }
+      .mono-b { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13.5px; font-weight: bold; fill: #004c97; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .pill { fill: #ffffff; stroke: #004c97; stroke-width: 1.5; }
+      .gw { fill: #004c97; }
+      .wan-bg { fill: #fafbfc; stroke: #bbbcbc; stroke-width: 2; }
+      .hi-group { fill: #fff8ee; stroke: #ed8b00; stroke-width: 2; }
+      .lo-group { fill: #eef5fc; stroke: #004c97; stroke-width: 2; }
+      .ch-hi { fill: #ffffff; stroke: #ed8b00; stroke-width: 1.5; }
+      .ch-lo { fill: #ffffff; stroke: #004c97; stroke-width: 1.5; }
+      .line-o { fill: none; stroke: #ed8b00; stroke-width: 2.8; marker-end: url(#arrow-o); }
+      .line-b { fill: none; stroke: #004c97; stroke-width: 2.8; marker-end: url(#arrow-b); }
+    </style>
+  </defs>
+
+  <!-- 1. LEFT: Local LAN Topics -->
+  <rect x="8" y="10" width="224" height="356" rx="10" class="panel"/>
+  <text x="120" y="36" class="center heading-b">Local LAN Topics</text>
+  <text x="120" y="55" class="center small">Any user DDS types</text>
+
+  <rect x="22" y="72" width="196" height="76" rx="8" class="pill"/>
+  <text x="120" y="95" class="center" style="font-weight:bold; fill:#b85d00;">Event Topics</text>
+  <text x="120" y="116" class="center small">Mission, CommandAck,</text>
+  <text x="120" y="135" class="center small">Alerts (every message)</text>
+
+  <rect x="22" y="162" width="196" height="76" rx="8" class="pill"/>
+  <text x="120" y="185" class="center" style="font-weight:bold; fill:#004c97;">State Topics</text>
+  <text x="120" y="206" class="center small">Team, RouterConfig,</text>
+  <text x="120" y="225" class="center small">ContactReport (latest/key)</text>
+
+  <rect x="22" y="252" width="196" height="96" rx="8" class="pill"/>
+  <text x="120" y="275" class="center" style="font-weight:bold; fill:#004c97;">Periodic Topics</text>
+  <text x="120" y="296" class="center small">PlatformStatus, Health,</text>
+  <text x="120" y="315" class="center small">Detail, Power, Thruster,</text>
+  <text x="120" y="334" class="center small">Diagnostics (freshest)</text>
+
+  <!-- Arrow LAN -> Sending GW -->
+  <path d="M 232 188 H 264" class="line-b"/>
+
+  <!-- 2. SENDING GATEWAY -->
+  <rect x="272" y="10" width="188" height="356" rx="10" class="gw"/>
+  <text x="366" y="40" class="center white" style="font-size:17px;">Sending ACT</text>
+  <text x="366" y="61" class="center white" style="font-size:17px;">Gateway</text>
+  <line x1="292" y1="74" x2="440" y2="74" stroke="#4d82b8" stroke-width="1.5"/>
+
+  <rect x="286" y="88" width="160" height="58" rx="6" fill="#0d5ca8" stroke="#6aa0d6" stroke-width="1.2"/>
+  <text x="366" y="110" class="center white" style="font-size:13.5px;">1. LAN TX Filter</text>
+  <text x="366" y="130" class="center white-sub">TimeBasedFilter (rate)</text>
+
+  <rect x="286" y="158" width="160" height="68" rx="6" fill="#0d5ca8" stroke="#6aa0d6" stroke-width="1.2"/>
+  <text x="366" y="180" class="center white" style="font-size:13.5px;">2. Pack WanFrame</text>
+  <text x="366" y="200" class="center white-sub">ZLIB payload + typed</text>
+  <text x="366" y="216" class="center white-sub">topic/audience header</text>
+
+  <rect x="286" y="238" width="160" height="58" rx="6" fill="#0d5ca8" stroke="#6aa0d6" stroke-width="1.2"/>
+  <text x="366" y="260" class="center white" style="font-size:13.5px;">3. Sender CFT</text>
+  <text x="366" y="280" class="center white-sub">Drop unneeded peers</text>
+
+  <rect x="286" y="306" width="160" height="48" rx="6" fill="#ed8b00"/>
+  <text x="366" y="327" class="center white" style="font-size:13.5px;">4. Shared Pacer</text>
+  <text x="366" y="344" class="center" style="fill:#fff7eb; font-size:12.5px;">HPF Token Bucket</text>
+
+  <!-- Arrows Sending GW -> High & Low Channel Groups -->
+  <path d="M 460 112 H 494" class="line-o"/>
+  <path d="M 460 278 H 494" class="line-b"/>
+
+  <!-- 3. CENTER: 6 Shared WAN Channels -->
+  <rect x="502" y="10" width="406" height="356" rx="10" class="wan-bg"/>
+  <text x="705" y="35" class="center heading-b">6 Shared WAN Channels (Domain 200)</text>
+
+  <!-- HIGH PRIORITY GROUP -->
+  <rect x="516" y="48" width="378" height="148" rx="8" class="hi-group"/>
+  <text x="530" y="69" class="left heading-o">HIGH PRIORITY · DSCP 48 · Always Sent First</text>
+
+  <rect x="528" y="78" width="354" height="34" rx="5" class="ch-hi"/>
+  <text x="538" y="100" class="left"><tspan class="mono-o">High_Event</tspan><tspan class="small">     Reliable · KEEP_ALL · Retried in order</tspan></text>
+
+  <rect x="528" y="117" width="354" height="34" rx="5" class="ch-hi"/>
+  <text x="538" y="139" class="left"><tspan class="mono-o">High_State</tspan><tspan class="small">     Reliable · KEEP_LAST(1) · Replay</tspan></text>
+
+  <rect x="528" y="156" width="354" height="34" rx="5" class="ch-hi"/>
+  <text x="538" y="178" class="left"><tspan class="mono-o">High_Periodic</tspan><tspan class="small">  Best Effort · Freshest · No retries</tspan></text>
+
+  <!-- LOW PRIORITY GROUP -->
+  <rect x="516" y="208" width="378" height="148" rx="8" class="lo-group"/>
+  <text x="530" y="229" class="left heading-b" style="font-size:15px;">LOW PRIORITY · DSCP 26 · Yields to High</text>
+
+  <rect x="528" y="238" width="354" height="34" rx="5" class="ch-lo"/>
+  <text x="538" y="260" class="left"><tspan class="mono-b">Low_Event</tspan><tspan class="small">      Reliable · KEEP_ALL · Routine events</tspan></text>
+
+  <rect x="528" y="277" width="354" height="34" rx="5" class="ch-lo"/>
+  <text x="538" y="299" class="left"><tspan class="mono-b">Low_State</tspan><tspan class="small">      Reliable · KEEP_LAST(1) · Contacts</tspan></text>
+
+  <rect x="528" y="316" width="354" height="34" rx="5" class="ch-lo"/>
+  <text x="538" y="338" class="left"><tspan class="mono-b">Low_Periodic</tspan><tspan class="small">   Best Effort · Detail &amp; diagnostics</tspan></text>
+
+  <!-- Arrows WAN -> Remote GW -->
+  <path d="M 908 112 H 940" class="line-o"/>
+  <path d="M 908 278 H 924 V 168 H 940" class="line-b"/>
+
+  <!-- 4. RIGHT: Remote Gateway + Remote LAN -->
+  <rect x="948" y="10" width="204" height="196" rx="10" class="gw"/>
+  <text x="1050" y="42" class="center white" style="font-size:17px;">Receiving ACT</text>
+  <text x="1050" y="63" class="center white" style="font-size:17px;">Gateway</text>
+  <line x1="968" y1="78" x2="1132" y2="78" stroke="#4d82b8" stroke-width="1.5"/>
+  <text x="1050" y="105" class="center white-sub">• Decompress ZLIB</text>
+  <text x="1050" y="129" class="center white-sub">• Unpack WanFrame</text>
+  <text x="1050" y="153" class="center white-sub">• Restore original</text>
+  <text x="1050" y="172" class="center white-sub">  native DDS type</text>
+  <text x="1050" y="196" class="center" style="fill:#ffd699; font-weight:bold; font-size:13px;">Zero WAN schema edits</text>
+
+  <path d="M 1050 206 V 244" class="line-b"/>
+
+  <rect x="948" y="252" width="204" height="114" rx="10" class="panel"/>
+  <text x="1050" y="282" class="center heading-b">Remote LAN Apps</text>
+  <text x="1050" y="306" class="center small">Receive native typed</text>
+  <text x="1050" y="325" class="center small">topics untouched on</text>
+  <text x="1050" y="344" class="center small">their local DDS domain</text>
+
+  <!-- BOTTOM SUMMARY BAR -->
+  <rect x="8" y="384" width="1144" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <text x="580" y="413" class="center" style="font-size:17px; font-weight:bold; fill:#333333;">One shared bandwidth budget · High channels always preempt Low · Custom topics need zero WAN schema changes</text>
+</svg>

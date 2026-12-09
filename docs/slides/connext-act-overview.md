@@ -70,6 +70,15 @@ Combining the **3 data patterns** with **2 priority tiers** gives **6 shared WAN
 
 ---
 
+# How the 6 WAN channels work
+
+![width:960px](assets/connext-act-channels.svg)
+
+- **Fixed WAN transport, flexible LAN topics:** Any number of custom LAN topics map onto the same **6 shared WAN channels** — adding a new topic never changes the WAN schema.
+- **End-to-end bandwidth protection:** `TimeBasedFilter` caps LAN TX rates, sender-side CFTs drop unneeded receivers before transmission, and the shared HPF token bucket lets `High_*` preempt `Low_*` under congestion.
+
+---
+
 # Configuring the Connext ACT Gateway
 
 Each node runs a single **Connext ACT Gateway** driven by one declarative XML + QoS profile (generated directly or via the optional Config UI):
