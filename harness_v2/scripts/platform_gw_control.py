@@ -50,7 +50,12 @@ def local_destination_ids(reader, node, current):
         if not sample.info.valid or sample.data["target_node"] != node:
             continue
         current = {node}
-        active_teams = list(sample.data["active_teams"] or [])
+        raw_teams = (
+            sample.data.get("active_teams")
+            if isinstance(sample.data, dict)
+            else sample.data["active_teams"]
+        )
+        active_teams = list(raw_teams or [])
         if active_teams:
             current.update(str(name) for name in active_teams if name not in ("SHARED", "*"))
         else:
