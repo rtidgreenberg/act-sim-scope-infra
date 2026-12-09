@@ -590,6 +590,7 @@
       <option value="traffic">WAN Traffic (kbps)</option>
     </select>
   </label>
+  <button id="restart-all-platforms" type="button" style="margin-left:6px;padding:3px 9px;border-radius:4px;border:1px solid #6b3b34;background:#2a1b19;color:#f3a698;font-size:11px;font-weight:600;cursor:pointer;" title="Restart all active platform nodes simultaneously">Restart All</button>
   <input id="toggle-infrastructure-stats" type="checkbox" hidden>
 </div>
 <div id="right-panel">
@@ -951,10 +952,10 @@
   <div id="mission-context" role="menu" hidden></div>
 </main>
 <script src="vendor/vis-network.min.js"></script>
-<script src="traffic_rates.js?v=20261203-tx-validity"></script>
-<script src="platform_restart.js?v=20261203-shared-restarts"></script>
+<script src="traffic_rates.js?v=20261209-10s-avg"></script>
+<script src="platform_restart.js?v=20261209-concurrent-restart-all-v3"></script>
 <script src="mesh_graph.js?v=20261209-link-thresholds-v2"></script>
-<script src="traffic_chart.js?v=20261209-channel-delivery-v2"></script>
+<script src="traffic_chart.js?v=20261209-10s-smooth-v3"></script>
   <script src="operator_tabs.js?v=20261208-gw-topics-v1"></script>
 <script src="config_tab.js?v=20261209-link-thresholds-v1"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>

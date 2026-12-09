@@ -136,7 +136,7 @@ class RestartExperiments:
         self.debug_root = debug_root
         self.records = {}
         self._retries = {}
-        self.task = None
+        self.tasks = {}
         self.on_change = on_change
 
     def _target(self, node):
@@ -189,8 +189,9 @@ class RestartExperiments:
         run, path, available = self._target(node)
         if not available:
             raise RuntimeError("Platform restart is unavailable for this run")
-        if self.task and not self.task.done():
-            raise RestartBusy("Another platform restart experiment is in progress")
+        existing = self.tasks.get(node)
+        if existing and not existing.done():
+            raise RestartBusy(f"{node} restart is already in progress")
         retry = self._retries.get(node)
         if retry and retry[0] == run:
             _, session, overrides, token, prior_stamp = retry
@@ -205,9 +206,32 @@ class RestartExperiments:
             record = self.records[node] = dict(platform_node=node, run_id=run, requested_at_ms=now,
                                               started_at_ms=None, state="restarting", retryable=False,
                                               message="Waiting for the platform lifecycle owner")
-        self.task = asyncio.create_task(self._run(record, path, run, node, session, overrides, token, prior_stamp))
+        self.tasks[node] = asyncio.create_task(
+            self._run(record, path, run, node, session, overrides, token, prior_stamp)
+        )
         self._changed(record)
         return self.status(node)
+
+    def start_all(self):
+        with self.bridge.cache_lock:
+            observers = list(self.bridge.traffic_observers)
+        candidates = sorted(
+            node for node in observers
+            if node.startswith("Platform_") and self._target(node)[2]
+        )
+        if not candidates:
+            raise RuntimeError("No restartable platforms are available for this run")
+        started = []
+        skipped = {}
+        for node in candidates:
+            try:
+                self.start(node)
+                started.append(node)
+            except (RestartBusy, RuntimeError) as exc:
+                skipped[node] = str(exc)
+        if not started:
+            raise RestartBusy("All available platforms are already restarting or not ready")
+        return {"started": started, "skipped": skipped, "experiments": self.snapshot()}
 
     async def _run(self, record, path, run, node, previous, original_overrides, token, prior_stamp):
         def confirm(stamp, **changes):
@@ -249,11 +273,16 @@ class RestartExperiments:
         except (OSError, ValueError, RuntimeError, asyncio.TimeoutError) as exc:
             record.update(state="failed", message=str(exc) or "Platform lifecycle request timed out")
             self._changed(record)
+        finally:
+            if self.tasks.get(node) is asyncio.current_task():
+                self.tasks.pop(node, None)
 
     async def close(self):
-        if self.task and not self.task.done():
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
+        active = [task for task in self.tasks.values() if task and not task.done()]
+        for task in active:
+            task.cancel()
+        if active:
+            await asyncio.gather(*active, return_exceptions=True)
 
 
 class RestartBusy(RuntimeError):

@@ -2495,8 +2495,11 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
                 if request.content_type != "application/json":
                     raise web.HTTPUnsupportedMediaType(text="Expected application/json")
                 body = await request.json()
+                if isinstance(body, dict) and body == {"all": True}:
+                    result = restarts.start_all()
+                    return web.json_response(dict(result, **restart_version()), status=202)
                 if not isinstance(body, dict) or set(body) != {"platform_node"}:
-                    raise ValueError("Expected platform_node only")
+                    raise ValueError("Expected platform_node or {\"all\": true}")
                 result = restarts.start(body["platform_node"])
                 return web.json_response(dict(result, **restart_version()), status=202)
             result = restarts.status(request.query.get("platform_node"))

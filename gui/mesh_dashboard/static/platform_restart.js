@@ -182,8 +182,89 @@
     render(view);
     if (!view.timer) request(view);
   }
+  const restartAllBtn = document.getElementById("restart-all-platforms");
+  let restartAllArmed = false;
+  let restartAllArmTimer = null;
+  let restartAllBusy = false;
+  let restartAllErrTimer = null;
+  let restartAllErr = "";
+
+  function renderRestartAllBtn() {
+    if (!restartAllBtn) return;
+    const activeCount = Array.from(records.values()).filter(pending).length;
+    if (restartAllBusy || activeCount > 0) {
+      if (restartAllArmed) {
+        restartAllArmed = false;
+        if (restartAllArmTimer) { clearTimeout(restartAllArmTimer); restartAllArmTimer = null; }
+      }
+      restartAllBtn.textContent = activeCount > 0 ? `Restarting (${activeCount})…` : "Restarting…";
+      restartAllBtn.disabled = true;
+    } else if (restartAllArmed) {
+      restartAllBtn.textContent = "Confirm Restart All?";
+      restartAllBtn.style.background = "#7f1d1d";
+      restartAllBtn.style.color = "#fff";
+      restartAllBtn.disabled = false;
+      return;
+    } else if (restartAllErr) {
+      restartAllBtn.textContent = "Restart failed";
+      restartAllBtn.style.background = "#4c1d1d";
+      restartAllBtn.style.color = "#fca5a5";
+      restartAllBtn.disabled = false;
+      return;
+    } else {
+      restartAllBtn.textContent = "Restart All";
+      restartAllBtn.disabled = false;
+    }
+    restartAllBtn.style.background = "#2a1b19";
+    restartAllBtn.style.color = "#f3a698";
+  }
+
+  function disarmRestartAll() {
+    restartAllArmed = false;
+    if (restartAllArmTimer) { clearTimeout(restartAllArmTimer); restartAllArmTimer = null; }
+    renderRestartAllBtn();
+  }
+
+  if (restartAllBtn) {
+    restartAllBtn.addEventListener("click", async () => {
+      if (restartAllBusy || restartAllBtn.disabled) return;
+      if (restartAllErrTimer) { clearTimeout(restartAllErrTimer); restartAllErrTimer = null; restartAllErr = ""; }
+      if (!restartAllArmed) {
+        restartAllArmed = true;
+        renderRestartAllBtn();
+        restartAllArmTimer = setTimeout(disarmRestartAll, 8000);
+        return;
+      }
+      restartAllArmed = false;
+      if (restartAllArmTimer) { clearTimeout(restartAllArmTimer); restartAllArmTimer = null; }
+      restartAllBusy = true;
+      renderRestartAllBtn();
+      try {
+        const resp = await fetch(endpoint, {
+          method: "POST",
+          cache: "no-store",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ all: true }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok) throw new Error(data?.error || `HTTP ${resp.status}`);
+        restartAllBtn.title = "Restart all active platform nodes simultaneously";
+        if (data) applySnapshot(data, epoch);
+      } catch (err) {
+        restartAllErr = err.message;
+        restartAllBtn.title = `Restart All failed: ${err.message}`;
+        restartAllErrTimer = setTimeout(() => { restartAllErr = ""; restartAllErrTimer = null; renderRestartAllBtn(); }, 3000);
+      } finally {
+        restartAllBusy = false;
+        renderRestartAllBtn();
+      }
+    });
+  }
+
   window.ACTPlatformRestart = {open, close, isRestarting: id => Boolean(pending(records.get(id))),
     snapshot: () => ({runId, records: Array.from(records.values())})};
+  window.addEventListener("act-platform-restart", renderRestartAllBtn);
   window.addEventListener("act-dashboard-message", ({detail}) => {
     if (detail.type === "platform_restarts") applySnapshot(detail.data, epoch);
   });
