@@ -670,8 +670,9 @@ class DdsBridge:
             raise ValueError("Expected platform_node, topic, boolean enabled and mission_state Idle or Mission")
         node, topic, enabled, expected = (body[k] for k in ("platform_node", "topic", "enabled", "mission_state"))
         run = self._report_run(node)
+        gateway_topics = self._live_c2_topics()
         with self.cache_lock:
-            snapshot = self._report_snapshot_locked(run, node)
+            snapshot = self._report_snapshot_locked(run, node, gateway_topics=gateway_topics)
             row = next((r for r in snapshot["topics"] if r["name"] == topic), None)
             if row is None:
                 raise ValueError("Unknown report topic")
@@ -713,6 +714,15 @@ class DdsBridge:
                     self.c2_tracker.set_override(node, topic, enabled)
                 except ValueError:
                     pass
+        if gateway_topics is not None:
+            fresh_topics = self._live_c2_topics()
+            if fresh_topics is not None:
+                with self.cache_lock:
+                    snapshot = self._report_snapshot_locked(run, node, gateway_topics=fresh_topics)
+                if snapshot["mission_state"] != expected:
+                    raise MissionConflict("Platform mission state changed; refresh the selection")
+                if any(r["name"] == topic and r["selected"] == enabled for r in snapshot["topics"]):
+                    return snapshot
         deadline = time.monotonic() + REPORT_COMMAND_TIMEOUT
         with self.report_changed:
             while True:

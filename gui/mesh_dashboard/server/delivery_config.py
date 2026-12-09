@@ -269,15 +269,11 @@ def _load_native_xml(path, text, provider_factory):
         if channel not in priorities or (contract == "two_topic_union" and channel.startswith("state_")):
             raise ValueError(f"{path}: unsupported channel: {channel}")
         if contract == "six_topic_union":
-            topic_name = binding["topic_name"]
-            if topic_name == "Team":
-                family = "High_State"
-            else:
-                family = {
-                    "event": "Low_Event" if channel == "event_low" else "High_Event",
-                    "state": "High_State" if channel == "state_high" else "Low_State",
-                    "periodic": "High_Periodic" if (channel == "periodic_high" or topic_name == "PlatformStatus") else "Low_Periodic",
-                }[channel.split("_")[0]]
+            family = {
+                "event": "Low_Event" if channel == "event_low" else "High_Event",
+                "state": "High_State" if channel == "state_high" else "Low_State",
+                "periodic": "High_Periodic" if channel == "periodic_high" else "Low_Periodic",
+            }[channel.split("_")[0]]
         else:
             family = {"event": "Event", "state": "State", "periodic":
                       "Periodic" if contract == "three_topic_union" else "Status"}[channel.split("_")[0]]
