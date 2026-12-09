@@ -136,6 +136,10 @@ class C2MissionTracker:
     def set_available_rx_topics(self, topics: Sequence[str]) -> None:
         self.available_rx_topics = set(topics)
 
+    def peer_selected(self, source: str) -> Optional[bool]:
+        peer = self._peers.get(source)
+        return None if peer is None else bool(peer.selected)
+
     def observe_report(self, *, topic: str, source: str, run_id: str,
                        mission_id: str, mission_phase: str,
                        timestamp: int, sequence: int) -> bool:
