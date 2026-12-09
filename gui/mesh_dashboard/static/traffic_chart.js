@@ -8,6 +8,7 @@
   "use strict";
 
   const MAX_POINTS = 300;  // rolling visual history
+  const RAW_HISTORY_LIMIT = MAX_POINTS + 15;  // extra raw seconds to seed 10s moving average at left edge
   const SERIES = [
     {key: "tx", label: "Total DDS/RTPS TX", color: "#e0ce64"},
     {key: "discovery_payload_tx", label: "Discovery TX", color: "#3aa655"},
@@ -302,15 +303,78 @@
     }
     const t = entry.cursorTime ?? entry.pin;
     if (t != null) {
+      let nearestIdx = -1;
+      let nearestDist = Infinity;
+      for (let i = 0; i < times.length; i++) {
+        if (times[i] == null) continue;
+        const dist = Math.abs(times[i] - t);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestIdx = i;
+        }
+      }
+      const hasPoint = nearestIdx >= 0 && nearestDist <= 5000;
+      const yOfVal = (value) => h - (value / scaleMax) * (h - topPad);
+      const valueRows = [];
+      if (hasPoint) {
+        const px = xAt(times[nearestIdx]);
+        for (const s of series) {
+          const val = s.points[nearestIdx];
+          if (Number.isFinite(val)) {
+            const py = yOfVal(val);
+            ctx.save();
+            ctx.fillStyle = s.color;
+            ctx.strokeStyle = "#171d25";
+            ctx.lineWidth = 1.5 * dpr;
+            ctx.beginPath();
+            ctx.arc(px, py, 3 * dpr, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+            valueRows.push({ color: s.color, text: `${s.label}: ${formatRate(val)}` });
+          } else {
+            valueRows.push({ color: s.color, text: `${s.label}: —` });
+          }
+        }
+      }
       const clock = new Date(t).toISOString().slice(11, 19);
       const delta = entry.pin == null ? "" : ` · Δt: ${+(Math.abs(t - entry.pin) / 1000).toFixed(1)} s`;
-      const text = `${clock} UTC${delta}`;
-      ctx.font = `bold ${11 * dpr}px sans-serif`;
-      const width = ctx.measureText(text).width + 8 * dpr;
-      const left = Math.max(0, Math.min(w - width, xAt(t) + 4 * dpr));
-      ctx.fillStyle = "#171d25"; ctx.fillRect(left, topPad, width, 16 * dpr);
-      ctx.textAlign = "left"; ctx.fillStyle = "#d7efff";
-      ctx.fillText(text, left + 4 * dpr, topPad + 12 * dpr);
+      const headerText = `${clock} UTC${delta}`;
+      ctx.font = `bold ${10 * dpr}px sans-serif`;
+      let boxW = ctx.measureText(headerText).width;
+      ctx.font = `${9.5 * dpr}px sans-serif`;
+      for (const row of valueRows) {
+        boxW = Math.max(boxW, ctx.measureText(row.text).width + 10 * dpr);
+      }
+      const padX = 6 * dpr;
+      const padY = 4 * dpr;
+      const lineH = 12 * dpr;
+      const width = boxW + padX * 2;
+      const boxH = padY * 2 + lineH * (1 + valueRows.length);
+      const preferRight = xAt(t) + 6 * dpr;
+      const left = preferRight + width <= w
+        ? Math.max(0, preferRight)
+        : Math.max(0, xAt(t) - width - 6 * dpr);
+      const top = Math.max(2 * dpr, Math.min(h - boxH - 2 * dpr, topPad));
+      ctx.save();
+      ctx.fillStyle = "rgba(23, 29, 37, 0.94)";
+      ctx.strokeStyle = "#3a4658";
+      ctx.lineWidth = 1 * dpr;
+      ctx.fillRect(left, top, width, boxH);
+      ctx.strokeRect(left, top, width, boxH);
+      ctx.textAlign = "left";
+      ctx.font = `bold ${10 * dpr}px sans-serif`;
+      ctx.fillStyle = "#d7efff";
+      ctx.fillText(headerText, left + padX, top + padY + 9 * dpr);
+      ctx.font = `${9.5 * dpr}px sans-serif`;
+      valueRows.forEach((row, idx) => {
+        const ry = top + padY + lineH * (idx + 1) + 9 * dpr;
+        ctx.fillStyle = row.color;
+        ctx.fillRect(left + padX, ry - 6 * dpr, 6 * dpr, 6 * dpr);
+        ctx.fillStyle = "#e6edf5";
+        ctx.fillText(row.text, left + padX + 10 * dpr, ry);
+      });
+      ctx.restore();
     }
   }
 
@@ -322,6 +386,7 @@
   }
 
   const REST_URL = "/api/traffic_stats?history=1";
+  const TRAFFIC_AVG_WINDOW_MS = 10000;
   function redraw(entry) {
     const visible = SERIES.filter(s => showInfrastructure || s.key === "tx");
     for (const spec of SERIES) {
@@ -334,25 +399,85 @@
     const series = visible.map(spec => ({...spec, points: [], peakRate: 0}));
     const markers = !entry.runId || entry.runId === markerRun ? [...restartMarkers.values()] : [];
     const pointTimes = [];
-    const rates = new window.ACTTrafficRates.History();
+    const pointCovered = [];
+    const rates = new window.ACTTrafficRates.History(TRAFFIC_AVG_WINDOW_MS, 3000);
+    let recentValid = [];
+    let prevRestarts = null;
     let previousEnd = null;
+    let fullWindowPoints = 0;
     for (const end of times) {
       const {sample, values, valid, captureProblem, labels} = entry.windows.get(end);
       const gap = previousEnd !== null && previousEnd !== sample.capture_window_start_ms;
-      if (gap) pointTimes.push(null);
+      if (gap) {
+        pointTimes.push(null);
+        pointCovered.push(0);
+        recentValid = [];
+      }
       pointTimes.push(end);
+      let coveredDur = 0;
+      if (valid) {
+        if (sample.capture_restarts !== prevRestarts) recentValid = [];
+        prevRestarts = sample.capture_restarts;
+        const winStart = Number.isFinite(sample.capture_window_start_ms)
+          ? sample.capture_window_start_ms : (end - (sample.interval_ms || 1000));
+        recentValid.push({ start: winStart, end, values });
+        const cutoff = end - TRAFFIC_AVG_WINDOW_MS;
+        recentValid = recentValid.filter(w => w.end > cutoff);
+        for (const w of recentValid) {
+          const dur = w.end - Math.max(cutoff, w.start);
+          if (dur > 0) coveredDur += dur;
+        }
+        if (coveredDur >= TRAFFIC_AVG_WINDOW_MS) fullWindowPoints++;
+      } else {
+        recentValid = [];
+        prevRestarts = null;
+      }
+      pointCovered.push(coveredDur);
       for (const line of series) {
         if (gap) line.points.push(null);
-        line.points.push(valid ? values[line.key] : null);
-        if (valid) line.peakRate = Math.max(line.peakRate, values[line.key]);
+        if (!valid) {
+          line.points.push(null);
+          continue;
+        }
+        const cutoff = end - TRAFFIC_AVG_WINDOW_MS;
+        let totalDur = 0;
+        let weighted = 0;
+        for (const w of recentValid) {
+          const dur = w.end - Math.max(cutoff, w.start);
+          if (dur > 0) {
+            totalDur += dur;
+            weighted += w.values[line.key] * dur;
+          }
+        }
+        const smoothed = totalDur > 0 ? weighted / totalDur : values[line.key];
+        line.points.push(smoothed);
       }
       for (const label of labels) markers.push({label, time: end});
-      if (end > s.capture_timestamp - 3000) rates.add(sample, values, captureProblem);
+      if (end > s.capture_timestamp - TRAFFIC_AVG_WINDOW_MS) rates.add(sample, values, captureProblem);
       previousEnd = end;
     }
-    const first = entry.windows.get(times[0]).sample;
-    drawCombinedSparkline(entry, series, pointTimes,
-      first.capture_window_start_ms ?? times[0], markers);
+    // Once full 10s-averaged points exist, trim the under-averaged left warm-up prefix
+    // so a raw 1s burst at the left edge never spikes the Y-axis scale.
+    let plotTimes = pointTimes;
+    let plotStartTime = entry.windows.get(times[0]).sample.capture_window_start_ms ?? times[0];
+    if (fullWindowPoints >= 2) {
+      const firstFullIdx = pointCovered.findIndex(d => d >= TRAFFIC_AVG_WINDOW_MS);
+      if (firstFullIdx > 0) {
+        plotTimes = pointTimes.slice(firstFullIdx);
+        for (const line of series) line.points = line.points.slice(firstFullIdx);
+        const firstPlotted = plotTimes.find(t => t != null);
+        if (firstPlotted != null) {
+          const firstSample = entry.windows.get(firstPlotted)?.sample;
+          plotStartTime = firstSample?.capture_window_start_ms ?? firstPlotted;
+        }
+      }
+    }
+    for (const line of series) {
+      for (const v of line.points) {
+        if (Number.isFinite(v)) line.peakRate = Math.max(line.peakRate, v);
+      }
+    }
+    drawCombinedSparkline(entry, series, plotTimes, plotStartTime, markers);
     const problem = window.ACTTrafficRates.issue(s, true) || rates.problem;
     const coverage = s.expected_observer_count == null ? "" :
       `${s.observer_count}/${s.expected_observer_count} nodes`;
@@ -361,7 +486,7 @@
     entry.labels.tx.title = [coverage, drops].filter(Boolean).join(" | ");
     for (const spec of SERIES) {
       entry.labels[spec.key].querySelector(".tp-subplot-average").textContent = problem
-        ? "unavailable" : `3s avg ${formatRate(rates.rate(spec.key))}`;
+        ? "unavailable" : `10s avg ${formatRate(rates.rate(spec.key))}`;
     }
   }
 
@@ -420,7 +545,7 @@
       const labels = old?.labels || (end > latest ? entry.pendingMarkers.splice(0) : []);
       entry.windows.set(end, {sample, values, valid, captureProblem, labels});
       entry.latestEnd = Math.max(latest, end);
-      if (entry.windows.size > MAX_POINTS) entry.windows.delete(Math.min(...entry.windows.keys()));
+      if (entry.windows.size > RAW_HISTORY_LIMIT) entry.windows.delete(Math.min(...entry.windows.keys()));
       changed.add(entry);
     }
     changed.forEach(redraw);

@@ -795,10 +795,10 @@ class TrafficDashboardTests(unittest.TestCase):
             chart_select.select_option("traffic")
             self.assertTrue(panel.is_visible())
             self.assertTrue(page.locator('[data-series="tx"]').is_visible())
-            self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
+            self.assertIn("10s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
             self.assertEqual(panel.locator(".tp-frame-accounting").count(), 0)
             send(dict(sample, capture_complete=False, tx_capture_complete=True))
-            self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
+            self.assertIn("10s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
             send(sample)
             self.assertIn("Capture drops: unknown", page.locator('[data-series="tx"]').get_attribute("title"))
             assert_stacked_stats(4)
@@ -832,20 +832,20 @@ class TrafficDashboardTests(unittest.TestCase):
             page.evaluate("window.drawn = []")
             send(sample)
             data_label = page.locator('[data-series="tx"] .tp-subplot-average')
-            self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 827.2 kb/s")
             assert_panel_hidden()
-            self.assertIn("shared scale 900.0 kb/s", page.evaluate("window.drawn"))
+            self.assertIn("shared scale 850.0 kb/s", page.evaluate("window.drawn"))
             send(dict(sample, aggregated_at_ms=sample["aggregated_at_ms"] - 1,
                       tx_bytes_per_second=1))
-            self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 827.2 kb/s")
             for _ in range(10):
                 sample["aggregated_at_ms"] += 1
                 send(sample)
-            self.assertEqual(data_label.inner_text(), "3s avg 827.2 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 827.2 kb/s")
             sample["capture_timestamp"] += 1000
             sample["aggregated_at_ms"] = sample["capture_timestamp"] + 1
             send(sample)
-            self.assertEqual(data_label.inner_text(), "3s avg 853.6 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 840.4 kb/s")
             mac = dict(sample, mac_tx_bytes_per_second=1000, mac_rx_bytes_per_second=0,
                        mac_tx_packets_per_second=10, mac_tx_drops_per_second=0,
                        mac_rx_drops_per_second=0)
@@ -853,7 +853,7 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertEqual(page.locator("#rf-summary").count(), 0)
             send(dict(mac, aggregated_at_ms=mac["aggregated_at_ms"] - 1,
                       mac_tx_bytes_per_second=10000), "emane_stats")
-            self.assertEqual(data_label.inner_text(), "3s avg 853.6 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 840.4 kb/s")
             sample["capture_timestamp"] += 2000
             sample["aggregated_at_ms"] += 1
             send(sample)
@@ -868,7 +868,7 @@ class TrafficDashboardTests(unittest.TestCase):
                 send(sample)
                 self.assertEqual(page.evaluate("window.applicationPaths.map(path => path.length)"),
                                  [4, length])
-            self.assertEqual(data_label.inner_text(), "3s avg 880.0 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 880.0 kb/s")
             paths = page.evaluate("window.applicationPaths")
             step = paths[0][1][0] - paths[0][0][0]
             self.assertAlmostEqual(paths[1][0][0] - paths[0][-1][0], 2 * step)
@@ -904,7 +904,7 @@ class TrafficDashboardTests(unittest.TestCase):
                 sample["capture_timestamp"] += 1000
                 sample["aggregated_at_ms"] = sample["capture_timestamp"] + 1
                 send(sample)
-            self.assertEqual(data_label.inner_text(), "3s avg 80.0 kb/s")
+            self.assertEqual(data_label.inner_text(), "10s avg 80.0 kb/s")
             self.assertEqual(page.locator('[data-series="unknown_tx"]').count(), 0)
             sample.update(classification_complete=False, unclassified_tx_bytes_per_second=125)
             sample["aggregated_at_ms"] += 1
@@ -924,12 +924,12 @@ class TrafficDashboardTests(unittest.TestCase):
 
             traffic_response = {"windows": [window_at(i) for i in (1, 2, 3)]}
             page.wait_for_function("""() => document.querySelector('[data-series="tx"]')
-                .textContent.includes('3s avg 160.0 kb/s')""")
+                .textContent.includes('10s avg 120.0 kb/s')""")
             send(window_at(5))  # Push skipped a window; REST still has both.
             traffic_response = {"windows": [dict(window_at(i), tx_bytes_per_second=50000)
                                             for i in (4, 5)]}
             page.wait_for_function("""() => document.querySelector('[data-series="tx"]')
-                .textContent.includes('3s avg 320.0 kb/s')""")
+                .textContent.includes('10s avg 190.0 kb/s')""")
             paths = page.evaluate("window.applicationPaths")
             page.evaluate("now => { window.realNow = Date.now; Date.now = () => now; }", end+40000)
             send(dict(window_at(4), tx_bytes_per_second=50000))
@@ -942,7 +942,7 @@ class TrafficDashboardTests(unittest.TestCase):
             traffic_response = {"windows": [window_at(7)]}  # Capture 6 really is missing.
             send(window_at(7))
             self.assertEqual(data_label.inner_text(), "unavailable")
-            for offset, rate, ceiling in [(8, 1674.2, 1750), (9, 2001, 2250)]:
+            for offset, rate, ceiling in [(8, 1674.2, 925), (9, 2001, 1500)]:
                 page.evaluate("window.drawn = []")
                 send(dict(window_at(offset), tx_bytes_per_second=round(rate * 125)))
                 self.assertIn(f"shared scale {ceiling}.0 kb/s", page.evaluate("window.drawn"))

@@ -41,10 +41,12 @@
   }
 
   class History {
-    constructor() {
+    constructor(windowMs = WINDOW_MS, minWindowMs = windowMs) {
+      this.windowMs = windowMs;
+      this.minWindowMs = Math.min(windowMs, minWindowMs);
       this.entries = [];
       this.restart = null;
-      this.problem = "Warming 3s capture window";
+      this.problem = `Warming ${Math.round(this.windowMs / 1000)}s capture window`;
     }
 
     add(sample, values, problem = issue(sample)) {
@@ -63,17 +65,27 @@
       const row = {start: sample.capture_window_start_ms, end: sample.capture_timestamp, values};
       if (replace && this.entries.length) this.entries[this.entries.length - 1] = row;
       else this.entries.push(row);
-      this.entries = this.entries.filter(entry => entry.end > row.end - WINDOW_MS);
+      this.entries = this.entries.filter(entry => entry.end > row.end - this.windowMs);
       this.restart = sample.capture_restarts;
-      this.problem = row.end - this.entries[0].start < WINDOW_MS ? "Warming 3s capture window" : null;
+      this.problem = row.end - this.entries[0].start < this.minWindowMs
+        ? `Warming ${Math.round(this.windowMs / 1000)}s capture window` : null;
       return true;
     }
 
     rate(field) {
       if (this.problem) return null;
-      const cutoff = this.entries.at(-1).end - WINDOW_MS;
-      return this.entries.reduce((total, entry) =>
-        total + entry.values[field] * (entry.end - Math.max(cutoff, entry.start)) / WINDOW_MS, 0);
+      const latestEnd = this.entries.at(-1).end;
+      const cutoff = latestEnd - this.windowMs;
+      let totalDuration = 0;
+      let weighted = 0;
+      for (const entry of this.entries) {
+        const dur = entry.end - Math.max(cutoff, entry.start);
+        if (dur > 0) {
+          totalDuration += dur;
+          weighted += entry.values[field] * dur;
+        }
+      }
+      return totalDuration > 0 ? weighted / totalDuration : null;
     }
   }
 
