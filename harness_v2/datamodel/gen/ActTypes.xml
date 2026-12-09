@@ -192,7 +192,15 @@
   <enumerator name="GW_SET_SUBSCRIPTIONS"/>
   <enumerator name="GW_SET_TOPIC_PRIORITY"/>
   <enumerator name="GW_SET_REPORT_SELECTION"/>
+  <enumerator name="GW_GET_AVAILABLE_TOPICS"/>
 </enum> 
+<struct name= "GatewayTopicInfo">
+  <member name="topic_name" stringMaxLength="255" type="string"/>
+  <member name="direction" stringMaxLength="255" type="string"/>
+  <member name="wan_channel" stringMaxLength="255" type="string"/>
+  <member name="enabled" type="boolean"/>
+  <member name="lan_matched" type="boolean"/>
+</struct>
 <struct name= "GatewayControlRequest">
   <member name="request_id" stringMaxLength="255" type="string"/>
   <member name="target_node" stringMaxLength="255" type="string"/>
@@ -211,6 +219,7 @@
   <member name="accepted" type="boolean"/>
   <member name="state_revision" type="uint64"/>
   <member name="message" stringMaxLength="255" type="string"/>
+  <member name="available_topics" sequenceMaxLength="128" type="nonBasic"  nonBasicTypeName= "GatewayTopicInfo"/>
 </struct>
 <struct name= "LinkDegradationThresholds">
   <member name="scope" stringMaxLength="255" type="string" key="true"/>

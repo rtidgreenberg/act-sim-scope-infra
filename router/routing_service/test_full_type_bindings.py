@@ -314,6 +314,9 @@ class FullTypeConfigurationTests(unittest.TestCase):
                 self.fail("\n".join(path.read_text() for path in logs))
 
             wait(lambda: all("rs.gateway.started" in path.read_text() for path in logs))
+            live_writers = {}
+            live_readers = {}
+            live_topics = {}
             for identifier, topic, type_name, _, key, _ in ACT_CASES if act else CUSTOM_CASES:
                 if dotted:
                     topic = "devices.commands" if identifier == "command" else "devices.updates"
@@ -326,6 +329,9 @@ class FullTypeConfigurationTests(unittest.TestCase):
                     dds.Subscriber(participants[1]), topics[1],
                     qos.datareader_qos_from_profile("ACT_QOS_LIB::lan_event"))
                 cleanup.callback(reader.close)
+                live_writers[topic] = writer
+                live_readers[topic] = reader
+                live_topics[topic] = topics[1]
                 sample = dds.DynamicData(types.type(type_name))
                 sample[key] = "original-instance"
                 if type_name == "DeviceCommand":
@@ -442,8 +448,153 @@ class FullTypeConfigurationTests(unittest.TestCase):
                 self.assertTrue(r3["accepted"], r3["message"])
                 self.assertGreater(r3["state_revision"], r2["state_revision"])
 
+                r4 = send_ctrl("req-topics", 4)
+                self.assertTrue(r4["accepted"], r4["message"])
+                self.assertEqual(r4["state_revision"], r3["state_revision"])
+                by_name = {t["topic_name"]: t for t in r4["available_topics"]}
+                self.assertIn("DeviceUpdates", by_name)
+                self.assertIn("DeviceCommands", by_name)
+                self.assertEqual(by_name["DeviceUpdates"]["wan_channel"], "High_Periodic")
+
                 r_bad = send_ctrl("req-bad", 2, topic_name="DeviceUpdates", priority="bogus")
                 self.assertFalse(r_bad["accepted"])
+
+                # Full E2E on receiver gateway (DeviceB):
+                # 1. Get available topics via GW_GET_AVAILABLE_TOPICS
+                # 2. Unsubscribe DeviceCommands and verify traffic stops
+                # 3. Re-subscribe DeviceCommands and verify traffic resumes
+                # 4. Start a LAN writer on DeviceB and verify ON_DOMAIN_MATCH flips lan_matched to True
+                req_b = rpc.Requester(
+                    request_type=req_type,
+                    reply_type=rep_type,
+                    participant=participants[1],
+                    service_name="GatewayControl",
+                )
+                cleanup.callback(req_b.close)
+                req_b.wait_for_service(dds.Duration.from_seconds(10))
+
+                def send_ctrl_b(request_id, operation, **fields):
+                    req = dds.DynamicData(req_type)
+                    req["request_id"] = request_id
+                    req["target_node"] = "DeviceB"
+                    req["operation"] = operation
+                    for k, v in fields.items():
+                        req[k] = v
+                    rid = req_b.send_request(req)
+                    replies = req_b.receive_replies(
+                        dds.Duration.from_seconds(5), min_count=1, related_request_id=rid)
+                    valid = [s.data for s in replies if s.info.valid]
+                    self.assertEqual(len(valid), 1, request_id)
+                    return valid[0]
+
+                # 1. Initial available topics on DeviceB
+                b_init = send_ctrl_b("b-topics-init", 4)
+                self.assertTrue(b_init["accepted"], b_init["message"])
+                b_rx = {t["topic_name"]: t for t in b_init["available_topics"] if t["direction"] == "rx"}
+                self.assertIn("DeviceCommands", b_rx)
+                self.assertIn("DeviceUpdates", b_rx)
+                self.assertTrue(b_rx["DeviceCommands"]["enabled"])
+
+                # 2. Unsubscribe DeviceCommands (keep only DeviceUpdates) and verify blocked
+                b_unsub = send_ctrl_b("b-unsub", 1, topics=["DeviceUpdates"])
+                self.assertTrue(b_unsub["accepted"], b_unsub["message"])
+                b_after_unsub = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-unsub", 4)["available_topics"]
+                    if t["direction"] == "rx"
+                }
+                self.assertFalse(b_after_unsub["DeviceCommands"]["enabled"])
+                self.assertTrue(b_after_unsub["DeviceUpdates"]["enabled"])
+
+                # Allow WAN CFT update to propagate, drain readers, then write 5 blocked samples
+                # and verify BOTH: (a) DeviceB receives nothing AND (b) DeviceA's WAN High_Event
+                # writer pushes 0 samples onto the WAN link (sender-side CFT suppression).
+                time.sleep(1.2)
+                live_readers["DeviceCommands"].take()
+                links_reader.take()
+                for seq in range(5):
+                    blocked_cmd = dds.DynamicData(types.type("DeviceCommand"))
+                    blocked_cmd["request_id"] = f"unsub-check-{seq}"
+                    blocked_cmd["opcode"] = 111
+                    blocked_cmd["bytes"] = [1, 2, 3]
+                    live_writers["DeviceCommands"].write(blocked_cmd)
+                blocked_deadline = time.monotonic() + 2.2
+                blocked_seen = []
+                high_event_pushed_unsub = 0
+                while time.monotonic() < blocked_deadline:
+                    blocked_seen.extend(
+                        d for d, info in live_readers["DeviceCommands"].take()
+                        if info.valid and d["opcode"] == 111
+                    )
+                    for data, info in links_reader.take():
+                        if info.valid and data["observer_router"] == "DeviceA/rs" and data["peer_router"] == "DeviceB/rs":
+                            for ts in data["topic_stats"]:
+                                if ts["topic_name"] == "High_Event":
+                                    high_event_pushed_unsub += ts["pushed_samples"]
+                    time.sleep(0.05)
+                self.assertEqual(blocked_seen, [], "Unsubscribed DeviceCommands should not be delivered")
+                self.assertEqual(
+                    high_event_pushed_unsub, 0,
+                    f"Sender-side CFT should suppress WAN TX on High_Event (pushed={high_event_pushed_unsub})"
+                )
+
+                # 3. Re-subscribe DeviceCommands and verify delivery + WAN TX resume
+                b_resub = send_ctrl_b("b-resub", 1, topics=["DeviceCommands", "DeviceUpdates"])
+                self.assertTrue(b_resub["accepted"], b_resub["message"])
+                b_after_resub = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-resub", 4)["available_topics"]
+                    if t["direction"] == "rx"
+                }
+                self.assertTrue(b_after_resub["DeviceCommands"]["enabled"])
+
+                links_reader.take()
+                resumed_cmd = dds.DynamicData(types.type("DeviceCommand"))
+                resumed_cmd["request_id"] = "resub-check"
+                resumed_cmd["opcode"] = 222
+                resumed_cmd["bytes"] = [4, 5, 6]
+                resumed_seen = []
+                high_event_pushed_resub = [0]
+
+                def resumed_delivered():
+                    live_writers["DeviceCommands"].write(resumed_cmd)
+                    resumed_seen.extend(
+                        d for d, info in live_readers["DeviceCommands"].take()
+                        if info.valid and d["opcode"] == 222
+                    )
+                    for data, info in links_reader.take():
+                        if info.valid and data["observer_router"] == "DeviceA/rs" and data["peer_router"] == "DeviceB/rs":
+                            for ts in data["topic_stats"]:
+                                if ts["topic_name"] == "High_Event":
+                                    high_event_pushed_resub[0] += ts["pushed_samples"]
+                    return len(resumed_seen) > 0 and high_event_pushed_resub[0] > 0
+
+                wait(resumed_delivered)
+
+                # 4. Verify live LAN endpoint match detection on the single gateway participant:
+                # DeviceB has no LAN writer for DeviceUpdates yet -> tx lan_matched is False.
+                # Creating a LAN writer on DeviceB triggers ON_DOMAIN_MATCH -> tx lan_matched flips to True.
+                b_tx_before = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-tx-before", 4)["available_topics"]
+                    if t["direction"] == "tx"
+                }
+                self.assertIn("DeviceUpdates", b_tx_before)
+                self.assertFalse(b_tx_before["DeviceUpdates"]["lan_matched"])
+
+                b_tx_writer = dds.DynamicData.DataWriter(
+                    dds.Publisher(participants[1]), live_topics["DeviceUpdates"],
+                    qos.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
+                cleanup.callback(b_tx_writer.close)
+
+                def tx_topic_matched():
+                    rep = send_ctrl_b("b-topics-tx-after", 4)
+                    for t in rep["available_topics"]:
+                        if t["topic_name"] == "DeviceUpdates" and t["direction"] == "tx":
+                            return bool(t["lan_matched"])
+                    return False
+
+                wait(tx_topic_matched)
 
 
 if __name__ == "__main__":

@@ -360,6 +360,37 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
             policy_changed();
             policy_applied();
             reply.message = "report selection applied";
+        } else if (request.operation == GatewayControlOp::GW_GET_AVAILABLE_TOPICS) {
+            auto append_topic = [&](const std::string& name, const char* dir,
+                                    bool is_enabled, bool is_matched) {
+                if (reply.available_topics.size() >= 128) return;
+                GatewayTopicInfo entry;
+                entry.topic_name = name;
+                entry.direction = dir;
+                entry.wan_channel = model_.transport_mapping(name).family;
+                entry.enabled = is_enabled;
+                entry.lan_matched = is_matched;
+                reply.available_topics.push_back(entry);
+            };
+            std::unique_lock<std::recursive_mutex> ports_lock;
+            if (ports_) ports_lock = std::unique_lock<std::recursive_mutex>(ports_->mutex);
+            for (const auto& item : model_.sources) {
+                const auto& name = item.first;
+                const bool matched = ports_ && ports_->inputs.count(name) > 0 &&
+                        ports_->inputs.at(name).subscription_matched_status().current_count() > 0;
+                append_topic(name, "tx", active(item.second), matched);
+            }
+            for (const auto& item : model_.destinations) {
+                const auto& name = item.first;
+                const bool matched = ports_ && ports_->outputs.count(name) > 0 &&
+                        ports_->outputs.at(name).publication_matched_status().current_count() > 0;
+                append_topic(name, "rx", active(item.second), matched);
+            }
+            reply.accepted = true;
+            reply.message = "available topics listed";
+            reply.state_revision = revision_;
+            control_replier_->send_reply(reply, request_info);
+            return;
         } else {
             throw std::runtime_error("unsupported gateway control operation");
         }

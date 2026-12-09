@@ -8,11 +8,11 @@
                font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
   #title { position: fixed; top: 0; left: 0; z-index: 12; width: 240px; height: 52px; box-sizing: border-box;
            padding: 0 18px; display: flex; align-items: center; justify-content: center; gap: 6px;
-           background: #1c222c; border-bottom: 1px solid #2c3542; border-right: 1px solid #2c3542;
+           background: #004c97; border-top: 3px solid #ed8b00; border-bottom: 1px solid #003a75; border-right: 1px solid #003a75;
            font-size: 20px; font-weight: 700; white-space: nowrap; }
-  #title .brand-connext { color: #2b8cee; }
-  #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; display: inline-flex; align-items: center; }
-  #title .brand-a { width: 16px; height: 15px; margin-right: 1px; vertical-align: 0; display: inline-block; }
+  #title .brand-connext { color: #ffffff; }
+  #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; display: inline; }
+  #title .brand-a { height: 0.72em; width: 0.80em; margin-right: 0.03em; vertical-align: baseline; display: inline-block; }
   #app-tabs { position: fixed; top: 0; left: 240px; z-index: 12; display: flex; height: 52px;
                max-width: calc(100vw - 240px); overflow-x: auto; box-sizing: border-box;
                background: #1c222c; border-bottom: 1px solid #2c3542; }
@@ -308,12 +308,12 @@
   .gw-pool-chip:active, .gw-chip[draggable="true"]:active { cursor: grabbing; opacity: 0.7; }
   .gw-chip[draggable="true"] { cursor: grab; }
   .gw-pool-chip code { font-size: 11px; color: #93c5fd; }
-  .gw-cell[data-cell^="high:"] { border-top-color: #f97316; border-color: rgba(249, 115, 22, 0.45); background: linear-gradient(180deg, rgba(249, 115, 22, 0.14) 0%, #111824 62px); }
-  .gw-cell[data-cell^="high:"] .gw-cell-head strong { color: #fb923c; }
-  .gw-cell[data-cell^="high:"] .gw-chip { border-left: 3px solid #f97316; }
-  .gw-cell[data-cell^="low:"] { border-top-color: #3b82f6; border-color: rgba(59, 130, 246, 0.45); background: linear-gradient(180deg, rgba(59, 130, 246, 0.14) 0%, #111824 62px); }
-  .gw-cell[data-cell^="low:"] .gw-cell-head strong { color: #60a5fa; }
-  .gw-cell[data-cell^="low:"] .gw-chip { border-left: 3px solid #3b82f6; }
+  .gw-cell[data-cell^="high:"] { border-top-color: #ed8b00; border-color: rgba(237, 139, 0, 0.5); background: linear-gradient(180deg, rgba(237, 139, 0, 0.16) 0%, #111824 62px); }
+  .gw-cell[data-cell^="high:"] .gw-cell-head strong { color: #ed8b00; }
+  .gw-cell[data-cell^="high:"] .gw-chip { border-left: 3px solid #ed8b00; }
+  .gw-cell[data-cell^="low:"] { border-top-color: #004c97; border-color: rgba(0, 76, 151, 0.65); background: linear-gradient(180deg, rgba(0, 76, 151, 0.24) 0%, #111824 62px); }
+  .gw-cell[data-cell^="low:"] .gw-cell-head strong { color: #66a3e0; }
+  .gw-cell[data-cell^="low:"] .gw-chip { border-left: 3px solid #004c97; }
   .gw-cell-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px; border-bottom: 1px solid #2b3a4f; padding-bottom: 6px; }
   .gw-cell-head strong { font-size: 13px; letter-spacing: 0.02em; }
   .gw-cell-head span { font-size: 11px; color: #b6c4d8; }
@@ -569,7 +569,7 @@
 </style>
 </head>
 <body>
-<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh" aria-label="ACT"><svg class="brand-a" viewBox="0 0 18 16" aria-hidden="true"><polygon points="7.3,0.5 10.7,0.5 17.5,15.5 13.9,15.5 9,4.3 4.1,15.5 0.5,15.5" fill="currentColor"/></svg>CT</span></div>
+<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh" aria-label="ACT"><svg class="brand-a" viewBox="0 0 18 16" aria-hidden="true"><polygon points="7.1,0 10.9,0 18,16 14.2,16 9,4.0 3.8,16 0,16" fill="currentColor"/></svg>CT</span></div>
 <nav id="app-tabs" aria-label="Operator workspace">
   <button type="button" data-tab="mesh" aria-selected="true">Graph</button>
   <button type="button" data-tab="mission" aria-selected="false">Mission</button>

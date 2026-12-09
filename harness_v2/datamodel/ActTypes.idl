@@ -257,7 +257,16 @@ enum GatewayControlOp {
     GW_SET_TEAMS,
     GW_SET_SUBSCRIPTIONS,
     GW_SET_TOPIC_PRIORITY,
-    GW_SET_REPORT_SELECTION
+    GW_SET_REPORT_SELECTION,
+    GW_GET_AVAILABLE_TOPICS
+};
+
+struct GatewayTopicInfo {
+    string topic_name;
+    string direction;
+    string wan_channel;
+    boolean enabled;
+    boolean lan_matched;
 };
 
 struct GatewayControlRequest {
@@ -279,6 +288,7 @@ struct GatewayControlReply {
     boolean accepted;
     uint64 state_revision;
     string message;
+    sequence<GatewayTopicInfo, 128> available_topics;
 };
 
 // Fleet-wide calibrated link-degradation thresholds (published on GwLinkThresholds).
