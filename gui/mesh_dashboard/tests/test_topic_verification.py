@@ -123,7 +123,7 @@ class WriterVerificationTests(unittest.TestCase):
 
     def test_bridge_compares_same_committed_request_to_each_platform_writer(self):
         try:
-            from gui.mesh_dashboard.server.mesh_bridge import DdsBridge
+            from gui.mesh_dashboard.server.c2_gw_control import DdsBridge
         except ModuleNotFoundError as e:
             if e.name not in ("rti", "rti.connextdds"):
                 raise

@@ -108,7 +108,7 @@ How we avoid split-brain when C2 and platforms disconnect for minutes at a time:
 2. **Each gateway exposes a LAN-only Connext Request-Reply service (`GatewayControl`):**
    - `GW_SET_TEAMS` / `GW_SET_SUBSCRIPTIONS` / `GW_SET_SOURCE_SUBSCRIPTIONS` — atomically update team tags, node-wide RX topics, and per-source CFT filters.
    - `GW_SET_PUBLICATIONS` / `GW_SET_TOPIC_PRIORITY` / `GW_SET_BANDWIDTH_BPS` — mute/enable TX topics, change `High_*`/`Low_*` priority, and adapt live pacing budget.
-3. **Customer-example local orchestrators (`platform_gw_control.py` on platforms + `mesh_bridge.py` on C2):** Own application mission state (`mission_policy.yaml`), discover routes via `GW_GET_AVAILABLE_TOPICS`, and call `GatewayControl` via `rti.rpc.Requester` — keeping the gateway 100% application-agnostic.
+3. **Customer-example local orchestrators (`platform_gw_control.py` on platforms + `c2_gw_control.py` on C2):** Own application mission state (`mission_policy.yaml`), discover routes via `GW_GET_AVAILABLE_TOPICS`, and call `GatewayControl` via `rti.rpc.Requester` — keeping the gateway 100% application-agnostic.
 
 > **Payoff:** When a platform restarts mid-mission, `High_State` + `lan_state` replay its team automatically — no C2 resend required (verified live across **6/6 simultaneous restarts in 18.0 s**).
 

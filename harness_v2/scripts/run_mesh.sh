@@ -15,7 +15,7 @@
 # recreates it each time, so `down` (with no args) always knows where to look. Override
 # with --workdir <dir> if you need a custom path.
 #
-# --with-dashboard launches gui/mesh_dashboard/server/mesh_bridge.py (a small purpose-built
+# --with-dashboard launches gui/mesh_dashboard/server/c2_gw_control.py (a small purpose-built
 # DDS<->HTTP/WebSocket bridge that replaced RTI Web Integration Service here -- see
 # docs/cpp_router/mesh-dashboard-bridge-implementation-plan.md) serving the mesh dashboard
 # on --dashboard-port (default 8080, http://localhost:<port>/). It's a single Python
@@ -225,12 +225,12 @@ do_up() {
 
     if [[ "$WITH_DASHBOARD" == true ]]; then
         export ACT_RUN_ID="host-$(date -u +%Y%m%dT%H%M%S)-$$"
-        echo "[run_mesh up] launching dashboard (mesh_bridge.py) on port $DASHBOARD_PORT..."
-        nohup python3 "$REPO_ROOT/gui/mesh_dashboard/server/mesh_bridge.py" \
+        echo "[run_mesh up] launching dashboard (c2_gw_control.py) on port $DASHBOARD_PORT..."
+        nohup python3 "$REPO_ROOT/gui/mesh_dashboard/server/c2_gw_control.py" \
             --domain 20 --port "$DASHBOARD_PORT" \
             --router-config "$REPO_ROOT/router/config/control-platform.yaml" \
-            > "$LOG_ROOT/mesh_bridge.log" 2>&1 &
-        echo "mesh_bridge $!" >> "$WORKDIR/pids.txt"
+            > "$LOG_ROOT/c2_gw_control.log" 2>&1 &
+        echo "c2_gw_control $!" >> "$WORKDIR/pids.txt"
         echo "[run_mesh up] dashboard: http://localhost:${DASHBOARD_PORT}/"
 
         # Traffic monitor: capture only the shared WAN domain and split its RTPS traffic

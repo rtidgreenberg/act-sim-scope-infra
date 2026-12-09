@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 def http_bridge_module():
     root = Path(__file__).resolve().parents[1]
-    spec = importlib.util.spec_from_file_location("http_test_bridge", root / "server/mesh_bridge.py")
+    spec = importlib.util.spec_from_file_location("http_test_bridge", root / "server/c2_gw_control.py")
     module = importlib.util.module_from_spec(spec)
     rti = ModuleType("rti")
     rti.connextdds = ModuleType("rti.connextdds")

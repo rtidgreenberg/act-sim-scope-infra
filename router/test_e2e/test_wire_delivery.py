@@ -844,7 +844,7 @@ import sys
 import threading
 import time
 sys.path.insert(0, sys.argv[1])
-from gui.mesh_dashboard.server.mesh_bridge import DdsBridge
+from gui.mesh_dashboard.server.c2_gw_control import DdsBridge
 from gui.mesh_dashboard.server.traffic_metrics import counter_fields
 
 now = int(time.time() * 1000)
@@ -897,7 +897,7 @@ assert aggregate["application_tx_bytes_per_second"] == 100, aggregate
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Connext binding required to import bridge; no DDS entities created")
-        from mesh_bridge import DdsBridge
+        from c2_gw_control import DdsBridge
         bridge = DdsBridge.__new__(DdsBridge)
         bridge.cache_lock = threading.RLock()
         bridge.cache = {}
@@ -919,7 +919,7 @@ assert aggregate["application_tx_bytes_per_second"] == 100, aggregate
     def test_batch_dedup_backfill_run_guard_and_compact_rest_and_ws(self):
         bridge = self.make_bridge()
         bridge._init_traffic(["a", "b"], "run")
-        from mesh_bridge import build_app, DEFAULT_STATIC_DIR
+        from c2_gw_control import build_app, DEFAULT_STATIC_DIR
         app = build_app(bridge, DEFAULT_STATIC_DIR)
         routes = {route.method: route.handler for route in app.router.routes()
                   if route.resource.canonical == "/api/traffic_stats"}
@@ -951,7 +951,7 @@ assert aggregate["application_tx_bytes_per_second"] == 100, aggregate
             self.assertNotIn("mean_tx_bytes", messages[1]["data"])
             self.assertEqual(bridge.traffic_cache["b", 200]["capture_timestamp"], 6000)
             self.assertEqual(bridge.traffic_cache["b", 200]["wire_coverage_since_ms"], 6000)
-            with patch("mesh_bridge.aggregate_metrics", side_effect=AssertionError("not cached")):
+            with patch("c2_gw_control.aggregate_metrics", side_effect=AssertionError("not cached")):
                 history = get({"history": "1"})["windows"]
                 self.assertEqual([row["capture_timestamp"] for row in history], [4000, 6000])
                 self.assertTrue(all(row["application_payload_tx_bytes_per_second"] == 14 for row in history))

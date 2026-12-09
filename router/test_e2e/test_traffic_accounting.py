@@ -1099,7 +1099,7 @@ class AggregateTests(unittest.TestCase):
 class DiagnosticsCacheTests(unittest.TestCase):
     def setUp(self):
         try:
-            from mesh_bridge import DdsBridge
+            from c2_gw_control import DdsBridge
         except ModuleNotFoundError as error:
             if error.name in ("rti", "rti.connextdds"):
                 self.skipTest("Connext binding required for bridge module (no DDS entities created)")

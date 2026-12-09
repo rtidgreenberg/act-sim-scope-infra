@@ -23,7 +23,7 @@ def mission_modules():
     try:
         modules = []
         for name, path in [
-            ("mission_bridge_test", REPO_ROOT / "gui/mesh_dashboard/server/mesh_bridge.py"),
+            ("mission_bridge_test", REPO_ROOT / "gui/mesh_dashboard/server/c2_gw_control.py"),
             ("mission_sim_test", sim_dir / "platform_sim.py"),
         ]:
             spec = importlib.util.spec_from_file_location(name, path)

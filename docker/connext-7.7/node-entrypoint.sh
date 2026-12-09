@@ -238,7 +238,7 @@ if [[ "${MESH_DASHBOARD:-0}" == "1" ]]; then
     ACT_RUN_ID="$RUN_ID" ACT_PARTICIPANT_NAME="${NODE_NAME}/c2_gw_control" \
     ACT_PARTICIPANT_ROLE="gw.c2_control" \
         bash -c 'exec -a "$0" python3 "$@"' "${NODE_NAME}-c2-gw-control" \
-        "$WORKSPACE/gui/mesh_dashboard/server/mesh_bridge.py" --domain 20 \
+        "$WORKSPACE/gui/mesh_dashboard/server/c2_gw_control.py" --domain 20 \
         --port "${MESH_DASHBOARD_PORT:-8080}" \
         --participant-qos-profile ACT_QOS_LIB::lan_control_participant \
         --traffic-observers "${MESH_TRAFFIC_OBSERVERS:-}" \

@@ -15,7 +15,7 @@ from harness_v2.receive_policy import ReceivePolicyHistory
 
 class PassiveRttJsonTests(unittest.TestCase):
     def test_single_wan_health_and_direct_peer_delivery_audiences(self):
-        path = Path(__file__).resolve().parents[1] / "server/mesh_bridge.py"
+        path = Path(__file__).resolve().parents[1] / "server/c2_gw_control.py"
         source = ast.parse(path.read_text())
         bridge_class = next(node for node in source.body
                             if isinstance(node, ast.ClassDef) and node.name == "DdsBridge")
@@ -102,7 +102,7 @@ class PassiveRttJsonTests(unittest.TestCase):
         self.assertEqual(2, len(bridge.audit_policy_errors))
 
     def test_poll_and_snapshots_preserve_session_ack_and_rtt_metadata(self):
-        path = Path(__file__).resolve().parents[1] / "server/mesh_bridge.py"
+        path = Path(__file__).resolve().parents[1] / "server/c2_gw_control.py"
         source = ast.parse(path.read_text())
         bridge_class = next(node for node in source.body
                             if isinstance(node, ast.ClassDef) and node.name == "DdsBridge")

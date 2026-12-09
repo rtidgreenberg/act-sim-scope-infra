@@ -95,7 +95,7 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from aiohttp.test_utils import TestClient, TestServer
         try:
-            from gui.mesh_dashboard.server import mesh_bridge as module
+            from gui.mesh_dashboard.server import c2_gw_control as module
         except ModuleNotFoundError as e:
             if e.name not in ("rti", "rti.connextdds"):
                 raise
