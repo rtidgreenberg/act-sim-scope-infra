@@ -620,20 +620,48 @@ class DdsBridge:
             raise ValueError("Platform is not in the current run")
         return run
 
-    def _report_snapshot_locked(self, run, node, *, since_ns=0):
-        if run != self.audit_run_id or self.audit_policy_record_errors.get(run):
+    def _live_c2_topics(self):
+        if not hasattr(self, "control_requester"):
+            return None
+        try:
+            reply = self.get_gateway_topics("Control_20")
+            if reply and reply.get("accepted"):
+                return reply.get("available_topics")
+        except Exception:
+            return None
+        return None
+
+    def _c2_tracker_state(self, node):
+        if not hasattr(self, "c2_tracker") or not hasattr(self, "c2_lock"):
+            return None, False
+        with self.c2_lock:
+            peer = self.c2_tracker._peers.get(node)
+            if peer is None:
+                return None, False
+            return bool(peer.selected), True
+
+    def _report_snapshot_locked(self, run, node, *, since_ns=0, gateway_topics=None):
+        if gateway_topics is None and (run != self.audit_run_id or self.audit_policy_record_errors.get(run)):
             raise RuntimeError("Current receive policy audit is unavailable or invalid")
         records = self.audit_policy_history.records.get((run, "Control_20"), ())
-        snapshot = self.report_samples.snapshot(run, node, records)
+        mission_active, known_platform = self._c2_tracker_state(node)
+        snapshot = self.report_samples.snapshot(
+            run, node, records,
+            gateway_topics=gateway_topics,
+            mission_active=mission_active,
+            known_platform=known_platform,
+        )
         received = self.mesh_received_at.get("Control_20")
         age_ms = -1 if received is None else (time.monotonic() - received) * 1000
+        last_record_ns = records[-1][0] if records else 0
         return verify_topics(snapshot, self.cache.get("Control_20", {}), age_ms,
-                             self.delivery_config, max(since_ns, records[-1][0]))
+                             self.delivery_config, max(since_ns, last_record_ns))
 
     def platform_topics(self, node):
         run = self._report_run(node)
+        gateway_topics = self._live_c2_topics()
         with self.cache_lock:
-            return self._report_snapshot_locked(run, node)
+            return self._report_snapshot_locked(run, node, gateway_topics=gateway_topics)
 
     def set_platform_topic(self, body):
         if (not isinstance(body, dict) or set(body) != {"platform_node", "topic", "enabled", "mission_state"}

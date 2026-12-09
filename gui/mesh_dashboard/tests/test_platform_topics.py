@@ -241,4 +241,42 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         self.run_id.return_value = "run"
         b.audit_policy_history = ReceivePolicyHistory()
         self.assertEqual((await self.client.post(self.url, json=self.body)).status, 503)
-        b.control_requester.send_request.assert_not_called()
+        mutating_calls = [
+            call for call in b.control_requester.send_request.call_args_list
+            if call.args[0].get("operation") != 4
+        ]
+        self.assertEqual(mutating_calls, [])
+
+    async def test_get_platform_topics_uses_live_gateway_available_topics(self):
+        from types import SimpleNamespace
+        b = self.bridge
+        b.audit_policy_history = ReceivePolicyHistory()
+        b.control_requester.send_request.side_effect = lambda req: "req-topics"
+        b.control_requester.receive_replies.return_value = [
+            SimpleNamespace(
+                info=SimpleNamespace(valid=True),
+                data={
+                    "accepted": True,
+                    "source_node": "Control_20",
+                    "state_revision": 7,
+                    "message": "available topics listed",
+                    "active_teams": [],
+                    "async_bandwidth_bps": 4000000,
+                    "available_topics": [
+                        {"topic_name": "PlatformStatus", "direction": "rx",
+                         "wan_channel": "High_Periodic", "audience_scope": "control",
+                         "enabled": True, "lan_matched": True, "all_sources": True, "source_nodes": []},
+                        {"topic_name": DETAIL, "direction": "rx",
+                         "wan_channel": "Low_Periodic", "audience_scope": "control",
+                         "enabled": True, "lan_matched": True, "all_sources": False, "source_nodes": [NODE]},
+                    ],
+                },
+            )
+        ]
+        response = await self.client.get(self.url, params={"platform_node": NODE})
+        self.assertEqual(response.status, 200, await response.text())
+        payload = await response.json()
+        by_name = {row["name"]: row for row in payload["topics"]}
+        self.assertTrue(by_name[DETAIL]["selected"])
+        self.assertEqual(by_name[DETAIL]["wan_channel"], "Low_Periodic")
+        self.assertTrue(by_name[DETAIL]["lan_matched"])

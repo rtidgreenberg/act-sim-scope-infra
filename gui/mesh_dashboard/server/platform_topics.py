@@ -47,25 +47,61 @@ class ReportSamples:
         if not previous or previous[0] != run or previous[1] <= stamp:
             self.latest[key] = (run, stamp, sample)
 
-    def snapshot(self, run, node, records):
-        if (not records or records[-1][1].get("receive_profile") != "PerPlatformMission"
-                or "PlatformStatus" not in records[-1][1].get("report_topics", ())
-                or "report_overrides" not in records[-1][1]):
+    def snapshot(self, run, node, records, *, gateway_topics=None, mission_active=None,
+                 known_platform=False):
+        rx_by_topic = None
+        if gateway_topics is not None:
+            rx_by_topic = {
+                t["topic_name"]: t
+                for t in gateway_topics
+                if t.get("direction") == "rx"
+            }
+        has_audit = bool(
+            records
+            and records[-1][1].get("receive_profile") in ("PerPlatformMission", "dynamic")
+            and "PlatformStatus" in records[-1][1].get("report_topics", ())
+            and "report_overrides" in records[-1][1]
+        )
+        if rx_by_topic is None and not has_audit:
             raise RuntimeError("Current C2 report selection audit is unavailable")
-        state = records[-1][1]
-        known = node in state.get("observed_sources", ())
-        mission = node in state["detail_sources"]
+        state = records[-1][1] if has_audit else {
+            "receive_profile": "dynamic",
+            "detail_sources": (),
+            "observed_sources": (node,) if known_platform else (),
+            "report_topics": tuple(rx_by_topic.keys()) if rx_by_topic else (),
+            "report_overrides": {},
+        }
+        known = known_platform or (node in state.get("observed_sources", ()))
+        mission = (
+            bool(mission_active) if mission_active is not None
+            else (node in state.get("detail_sources", ()))
+        )
+        available_routes = set(rx_by_topic.keys()) if rx_by_topic is not None else set(state["report_topics"])
         rows = []
         now = time.time_ns()
-        for topic in REPORTS + FIXED_TOPICS:
-            selected = _selected(state, node, topic)
+        ordered_topics = list(REPORTS + FIXED_TOPICS)
+        if rx_by_topic is not None:
+            for extra in sorted(rx_by_topic.keys()):
+                if extra not in ordered_topics:
+                    ordered_topics.append(extra)
+        for topic in ordered_topics:
+            gw_info = rx_by_topic.get(topic) if rx_by_topic is not None else None
+            if gw_info is not None:
+                selected = bool(gw_info.get("enabled")) and (
+                    bool(gw_info.get("all_sources"))
+                    or node in (gw_info.get("source_nodes") or [])
+                )
+            elif topic in ("RouterHealth", "RouterConfig"):
+                selected = True
+            else:
+                selected = _selected(state, node, topic)
             sample_available = topic not in ("RouterHealth", "RouterConfig") and (
-                topic in FIXED_TOPICS or topic in state["report_topics"])
+                topic in FIXED_TOPICS or topic in available_routes)
             if topic in ("RouterHealth", "RouterConfig"):
                 reason = "Required WAN housekeeping; original samples are not published on the control LAN"
             elif topic == "PlatformCommandAck":
                 reason = "Required acknowledgement; a sample arrives only when the platform acknowledges a command"
-            elif topic not in state["report_topics"]:
+            elif topic not in available_routes:
                 reason = "No enabled report route to C2"
             elif topic == "PlatformStatus":
                 reason = "Required to track platform mission state"
@@ -78,16 +114,24 @@ class ReportSamples:
             sample = None
             latest = self.latest.get((node, topic))
             if selected and latest and latest[0] == run and 0 <= now - latest[1] <= FRESH_NS:
-                # Reject queued/replayed data from before the most recent enable,
-                # even if a disable/enable occurred entirely between HTTP requests.
-                for since, previous in reversed(records):
-                    if not _selected(previous, node, topic):
-                        break
-                    if since <= latest[1]:
-                        sample = latest[2]
-                        break
-            rows.append(dict(name=topic, selected=selected, editable=not reason, reason=reason,
-                             sample_available=sample_available, sample=sample,
-                             sample_json=json.dumps(sample, indent=2) if sample is not None else None))
+                if has_audit:
+                    # Reject queued/replayed data from before the most recent enable,
+                    # even if a disable/enable occurred entirely between HTTP requests.
+                    for since, previous in reversed(records):
+                        if not _selected(previous, node, topic):
+                            break
+                        if since <= latest[1]:
+                            sample = latest[2]
+                            break
+                else:
+                    sample = latest[2]
+            row = dict(name=topic, selected=selected, editable=not reason, reason=reason,
+                       sample_available=sample_available, sample=sample,
+                       sample_json=json.dumps(sample, indent=2) if sample is not None else None)
+            if gw_info is not None:
+                row["wan_channel"] = gw_info.get("wan_channel", "")
+                row["audience_scope"] = gw_info.get("audience_scope", "")
+                row["lan_matched"] = bool(gw_info.get("lan_matched"))
+            rows.append(row)
         return dict(platform_node=node, mission_state=("Mission" if mission else "Idle") if known else "Unknown",
                     topics=rows)
