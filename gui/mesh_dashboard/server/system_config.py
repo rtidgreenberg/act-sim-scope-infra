@@ -76,10 +76,9 @@ def load_system_config(path, provider_factory, infinite_duration):
             ["WAN flow controller",
              f"DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY ({native['async_bandwidth_bps'] // 800} B / 10 ms)",
              "act_rs token bucket shared across WAN writers; orders queued samples by publication priority."],
-            ["Platform receive policy",
-             "Mission-state CFT selection" if native["receive_policy"] == "mission" else "Static CFT bindings",
-             "act.receive_policy; applies to platforms only. Live applied profile is shown in node health, "
-             "separately from always-on outgoing reports."],
+            ["Receive filtering",
+             "Orchestrator-driven dynamic CFT" if native["receive_policy"] in ("dynamic", "mission") else "Static CFT bindings",
+             "Driven via GatewayControl RPCs (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_SOURCE_SUBSCRIPTIONS)."],
         ])
     presence = section("presence", "Presence and reachability",
                        "Router reachability is separate from application position freshness and DDS discovery.",

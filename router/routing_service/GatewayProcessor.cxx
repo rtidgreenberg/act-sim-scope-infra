@@ -153,97 +153,6 @@ public:
     void on_stop(Route&) override { stop_hub(); }
 
 private:
-    struct ControlObservation {
-        std::string topic;
-        Data frame;
-        Data data;
-    };
-
-    void observe_control(Route& route, const ControlObservation& observation) {
-        try {
-            const auto source = observation.frame.value<std::string>("source_id");
-            const auto source_node = observation.data.value<std::string>("source_node");
-            const auto run = observation.data.value<std::string>("run_id");
-            const auto sent = observation.data.value<int64_t>("sent_at_ns");
-            const auto micros = observation.data.value<int64_t>("timestamp");
-            if (sent <= 0 && (micros <= 0 || micros > std::numeric_limits<int64_t>::max() / 1000)) {
-                throw std::runtime_error("control mission observation has invalid source timestamp");
-            }
-            const auto timestamp = sent > 0 ? sent : micros * 1000;
-            const auto sequence = observation.data.value<uint64_t>("audit_sequence");
-            if (observation.frame.value<std::string>("source_role") != "platform" ||
-                observation.data.value<std::string>("source") != source ||
-                (!source_node.empty() && source_node != source) ||
-                observation.frame.value<std::string>("run_id") != run ||
-                observation.frame.value<int64_t>("sent_at_ns") != sent ||
-                observation.frame.value<uint64_t>("audit_sequence") != sequence) {
-                throw std::runtime_error("control mission observation identity or audit mismatch");
-            }
-            auto next = model_;
-            next.observe_control_report(observation.topic, source, run,
-                    observation.data.value<std::string>("mission_id"),
-                    observation.data.value<std::string>("mission_phase"), timestamp, sequence);
-            if (next.control_detail_sources() != model_.control_detail_sources() ||
-                next.report_overrides() != model_.report_overrides() ||
-                !model_.receive_filter_error.empty()) {
-                GatewayMonitor::apply_model(route, model_, std::move(next));
-                if (monitor_) {
-                    monitor_->policy_changed();
-                    monitor_->policy_applied();
-                }
-            } else {
-                const bool first_status = !model_.has_control_status(source) && next.has_control_status(source);
-                model_ = std::move(next);
-                if (monitor_ && first_status) monitor_->policy_applied();
-            }
-        } catch (const std::exception& error) {
-            const auto message = diagnostic_message(error.what());
-            if (message != model_.receive_filter_error) {
-                model_.receive_filter_error = message;
-                if (monitor_) monitor_->policy_changed();
-                router::Log::warn("rs.control_receive_policy.rejected", {{"error", error.what()}});
-            }
-        }
-    }
-
-    void observe_mission(Route& route, const Data& data) {
-        if (!model_.mission_policy()) return;
-        try {
-            if (data.value<std::string>("source") != model_.config.node_name ||
-                (!data.value<std::string>("source_node").empty() &&
-                 data.value<std::string>("source_node") != model_.config.node_name)) {
-                throw std::runtime_error("local mission source does not match configured platform");
-            }
-            const auto sent = data.value<int64_t>("sent_at_ns");
-            const auto micros = data.value<int64_t>("timestamp");
-            if (sent <= 0 && (micros <= 0 || micros > std::numeric_limits<int64_t>::max() / 1000)) {
-                throw std::runtime_error("local mission update has invalid source timestamp");
-            }
-            const auto timestamp = sent > 0 ? sent : micros * 1000;
-            const auto sequence = data.value<uint64_t>("audit_sequence");
-            if (timestamp <= 0) throw std::runtime_error("local mission update has no source timestamp");
-            if (timestamp < mission_timestamp_ ||
-                (timestamp == mission_timestamp_ && sequence <= mission_sequence_)) {
-                throw std::runtime_error("stale local mission update");
-            }
-            mission_timestamp_ = timestamp;
-            mission_sequence_ = sequence;
-            auto next = model_;
-            next.update_receive_state(data.value<std::string>("mission_phase"));
-            const bool changed = next.receive_state != model_.receive_state ||
-                                 !model_.receive_filter_error.empty();
-            if (changed) GatewayMonitor::apply_model(route, model_, std::move(next));
-            if (changed && monitor_) monitor_->policy_changed();
-            if (changed && monitor_) monitor_->policy_applied();
-            if (changed) router::Log::info("rs.receive_policy.applied",
-                {{"profile", model_.receive_profile()}, {"state", model_.receive_state}});
-        } catch (const std::exception& error) {
-            model_.receive_filter_error = diagnostic_message(error.what());
-            if (monitor_) monitor_->policy_changed();
-            router::Log::warn("rs.receive_policy.rejected", {{"error", error.what()}});
-        }
-    }
-
     template<typename Forward>
     void consume(Route& route, const std::string& name, Forward forward) {
         auto input = route.input<Data>(name);
@@ -375,7 +284,6 @@ private:
 
     void pump(Route& route) {
         const auto pump_start = std::chrono::steady_clock::now();
-        std::vector<ControlObservation> control_observations;
         if (monitor_) {
             try {
                 monitor_->tick();
@@ -383,15 +291,12 @@ private:
                 router::Log::error("rs.monitor.error", {{"error", error.what()}});
             }
         }
-        // Policy observation commits a replacement model. Keep traversal keys
-        // independent of its containers across that commit and the input loan.
         std::vector<std::string> source_topics;
         for (const auto& source : model_.sources) source_topics.push_back(source.first);
         for (const auto& topic : source_topics) {
             if (independent_ && !ports.inputs.count(topic)) continue;
             const auto forward = [&](const Data& data, const dds::sub::SampleInfo& info, bool valid) {
                 if (!enabled(model_.sources.at(topic))) return;
-                if (valid && topic == "PlatformMissionStatus") observe_mission(route, data);
                 router::WanMetadata metadata;
                 metadata.source_id = model_.config.node_name;
                 if (valid) metadata = model_.metadata(topic, data);
@@ -432,20 +337,13 @@ private:
                     }
                     return lifecycle(writer, decoded.data, info);
                 });
-                if (valid && model_.control_mission_policy() &&
-                    (decoded.topic == "PlatformMissionStatus" ||
-                     (!independent_ && decoded.topic == "PlatformStatus"))) {
-                    control_observations.push_back({decoded.topic, frame, decoded.data});
-                }
             };
             if (!independent_) consume(route, "wan_in_" + family, forward);
             else {
                 auto reader = route.input<Data>("wan_in_" + family).dds_data_reader();
                 observe_admission(reader, family);
                 const bool observe_status = monitor_ && family == model_.health_family();
-                const bool observe_control = model_.control_mission_policy() &&
-                        family == model_.transport_mapping("PlatformStatus").family;
-                if (observe_status || observe_control) {
+                if (observe_status) {
                     // Observe any received status for presence even if its LAN
                     // destination is pending. Only this pass marks Status READ;
                     // forwarding selects READ samples, including lifecycle data.
@@ -455,11 +353,7 @@ private:
                         try {
                             if (sample.info().valid() &&
                                 sample.data().value<std::string>("source_id") != model_.config.node_name) {
-                                const auto decoded = decode(family, sample.data(), true);
-                                if (observe_status) monitor_->received(family, sample.data(), sample.info());
-                                if (observe_control && decoded.topic == "PlatformStatus") {
-                                    control_observations.push_back({decoded.topic, sample.data(), decoded.data});
-                                }
+                                monitor_->received(family, sample.data(), sample.info());
                             }
                         } catch (const std::exception& error) {
                             router::Log::error("rs.sample.error", {{"input", "wan_in_" + family},
@@ -472,13 +366,12 @@ private:
                     if (output != ports.outputs.end() &&
                         output->second.publication_matched_status().current_count() > 0 &&
                         family == model_.transport_mapping(destination.first).family)
-                        consume_native(reader, destination.first, forward, observe_status || observe_control);
+                        consume_native(reader, destination.first, forward, observe_status);
                 }
                 if (family == model_.config_family()) consume_native(reader, "RouterConfig", forward);
                 if (family == model_.health_family())
                     consume_native(reader, "RouterHealth", forward, observe_status);
             }
-            for (const auto& observation : control_observations) observe_control(route, observation);
         }
         if (monitor_) {
             const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -501,8 +394,6 @@ private:
     }
 
     GatewayModel model_;
-    int64_t mission_timestamp_ = 0;
-    uint64_t mission_sequence_ = 0;
     dds::core::QosProvider types_;
     router::WanCodec codec_;
     std::unique_ptr<GatewayMonitor> monitor_;

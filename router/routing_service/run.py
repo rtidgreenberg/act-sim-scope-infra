@@ -103,12 +103,23 @@ def render(model, config, library, data_plane_only):
             root.append(profiles)
     # Routing Service and QosProvider use different configuration-variable wrappers.
     configuration = ET.Element("configuration_variables")
-    variables["RS_FLOW_BYTES_PER_PERIOD"] = str(model["async_bandwidth_bps"] // 800)
+    bps = int(model["async_bandwidth_bps"])
+    bytes_10ms = bps // 800
+    if bytes_10ms >= 1024:
+        variables["RS_FLOW_BYTES_PER_PERIOD"] = str(bytes_10ms)
+        variables["RS_FLOW_PERIOD_SEC"] = "0"
+        variables["RS_FLOW_PERIOD_NANOSEC"] = "10000000"
+    else:
+        period_ns = (1024 * 8 * 1_000_000_000) // bps
+        variables["RS_FLOW_BYTES_PER_PERIOD"] = "1024"
+        variables["RS_FLOW_PERIOD_SEC"] = str(period_ns // 1_000_000_000)
+        variables["RS_FLOW_PERIOD_NANOSEC"] = str(period_ns % 1_000_000_000)
+    flow_vars = {"RS_FLOW_BYTES_PER_PERIOD", "RS_FLOW_PERIOD_SEC", "RS_FLOW_PERIOD_NANOSEC"}
     value = child(configuration, "value")
     for name, default in variables.items():
         entry = child(value, "element")
         child(entry, "name", name)
-        child(entry, "value", default if name == "RS_FLOW_BYTES_PER_PERIOD"
+        child(entry, "value", default if name in flow_vars
               else os.environ.get(name, default))
     root.insert(0, configuration)
     root.append(copy.deepcopy(ET.parse(model["types"]).getroot().find("types")))
@@ -303,8 +314,8 @@ def preflight(path, service_name="ACTGateway"):
         raise ValueError("unsupported act.version (expected 1)")
     if properties["act.monitoring"] not in ("true", "false"):
         raise ValueError("act.monitoring must be true or false")
-    if properties.get("act.receive_policy", "mission") not in ("mission", "static"):
-        raise ValueError("act.receive_policy must be mission or static")
+    if properties.get("act.receive_policy", "static") not in ("static", "dynamic", "mission"):
+        raise ValueError("act.receive_policy must be static or dynamic")
     if properties["act.wan_contract"] not in ("two_topic_union", "three_topic_union", "six_topic_union"):
         raise ValueError("unsupported act.wan_contract")
     participants = service.findall("./domain_route/participant")
@@ -407,16 +418,6 @@ def preflight(path, service_name="ACTGateway"):
         for name in ("status", "mesh", "links", "diagnostics"):
             if "monitor_" + name not in ports:
                 raise ValueError(f"missing service-owned monitoring port: monitor_{name}")
-    if properties["act.role"] == "platform" and properties.get("act.receive_policy", "mission") == "mission":
-        bindings = {binding["topic_name"]: binding for binding in groups.values()}
-        for topic in ("Mission", "Team", "PlatformMissionStatus", "ContactReport", "PlatformStatus"):
-            binding = bindings.get(topic, {})
-            if not binding.get("rx.port") or binding.get("rx.enabled", "true") != "true":
-                raise ValueError(f"mission receive policy requires enabled static LAN output: {topic}")
-        for topic in ("PlatformMissionStatus", "ContactReport"):
-            binding = bindings[topic]
-            if not binding.get("tx.port") or binding.get("tx.enabled", "true") != "true":
-                raise ValueError(f"mission receive policy requires enabled local input: {topic}")
     return properties
 
 

@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
-"""Platform gateway controller — reconciles desired team state & monitors local link/mesh health.
+"""Customer-example Platform gateway orchestrator.
+
+Demonstrates how a platform application uses the application-agnostic Connext ACT
+GatewayControl RPC API to drive dynamic team and mission-state filtering:
 
 Subscribes on the platform LAN domain to:
   - Team (TeamAssignment, delivered from C2 over High_State TRANSIENT_LOCAL)
+  - PlatformMissionStatus (local mission state driving IDLE vs. Active Mission filters)
   - GwLinkStats (RouterLinkStats)
   - GwMeshStatus (RouterMeshStatus)
   - GwStatus (RouterStatus)
+  - GwLinkThresholds (LinkDegradationThresholds)
 
 Controls the local gateway via the RTI Connext Request-Reply API
 (service_name="GatewayControl", GatewayControlRequest / GatewayControlReply).
@@ -29,11 +34,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
 TYPES_XML = REPO_ROOT / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
 
-# GatewayControlOp ordinals (ActTypes.idl declaration order)
-GW_SET_TEAMS = 0
-GW_SET_SUBSCRIPTIONS = 1
-GW_SET_TOPIC_PRIORITY = 2
-GW_SET_REPORT_SELECTION = 3
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from gw_orchestrator_policy import (  # noqa: E402
+    DEFAULT_POLICY_PATH,
+    GatewayControlClient,
+    MissionPolicy,
+    PlatformMissionTracker,
+)
 
 
 def local_destination_ids(reader, node, current):
@@ -41,11 +50,23 @@ def local_destination_ids(reader, node, current):
         if not sample.info.valid or sample.data["target_node"] != node:
             continue
         current = {node}
-        for participant in sample.data["participants"]:
-            if participant["name"] == "platform_wan":
-                names = participant["team_partition"] or participant["participant_partition"]
-                current.update(name for name in names if name != "SHARED" and name != "*")
+        active_teams = list(sample.data["active_teams"] or [])
+        if active_teams:
+            current.update(str(name) for name in active_teams if name not in ("SHARED", "*"))
+        else:
+            for participant in sample.data["participants"]:
+                if participant["name"] == "platform_wan":
+                    names = participant["team_partition"] or participant["participant_partition"]
+                    current.update(name for name in names if name != "SHARED" and name != "*")
     return current
+
+
+def _sample_timestamp_ns(data) -> int:
+    sent = int(data["sent_at_ns"] or 0)
+    if sent > 0:
+        return sent
+    micros = int(data["timestamp"] or 0)
+    return micros * 1000 if micros > 0 else 0
 
 
 def get_types_xml():
@@ -75,7 +96,12 @@ def main():
                         help="Optional router name for logging")
     parser.add_argument("--always-on-reports", action="store_true",
                         help="accepted for launch compatibility")
+    parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY_PATH,
+                        help="Mission policy YAML path")
     args = parser.parse_args()
+
+    policy = MissionPolicy.from_yaml(args.policy)
+    tracker = PlatformMissionTracker(args.node, policy)
 
     types_xml = get_types_xml()
     print(f"[platform_gw_control] types: {types_xml}", flush=True)
@@ -92,6 +118,13 @@ def main():
         subscriber,
         dds.DynamicData.Topic(participant, "Team", provider.type("TeamAssignment")),
         qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
+    )
+    mission_reader = dds.DynamicData.DataReader(
+        subscriber,
+        dds.DynamicData.Topic(
+            participant, "PlatformMissionStatus", provider.type("platform_mission_status")
+        ),
+        qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_status"),
     )
     gw_status_reader = dds.DynamicData.DataReader(
         subscriber,
@@ -114,46 +147,31 @@ def main():
         qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
     )
 
-    request_type = provider.type("GatewayControlRequest")
-    reply_type = provider.type("GatewayControlReply")
-    requester = rpc.Requester(
-        request_type=request_type,
-        reply_type=reply_type,
-        participant=participant,
-        service_name="GatewayControl",
-    )
+    client = GatewayControlClient(participant, provider, args.node)
 
-    req_seq = 0
-    desired_team = None
-    tracked_team = None
+    tracked_teams = None
+    tracked_subs = None
+    last_gw_rev = 0
     next_retry_at = 0.0
     latest_mesh = None
     latest_link_stats = {}
     destination_ids = {args.node}
 
-    def send_control(operation, *, teams=None, topics=None, topic_name="", priority=""):
-        nonlocal req_seq
-        req_seq += 1
-        req = dds.DynamicData(request_type)
-        req["request_id"] = f"gw-ctrl-{args.node}-{req_seq}"
-        req["target_node"] = args.node
-        req["operation"] = operation
-        if teams is not None:
-            req["teams"] = list(teams)
-        if topics is not None:
-            req["topics"] = list(topics)
-        if topic_name:
-            req["topic_name"] = topic_name
-        if priority:
-            req["priority"] = priority
-        requester.wait_for_service(dds.Duration.from_seconds(5))
-        req_id = requester.send_request(req)
-        replies = requester.receive_replies(
-            dds.Duration.from_seconds(5), min_count=1, related_request_id=req_id)
-        for sample in replies:
-            if sample.info.valid:
-                return bool(sample.data["accepted"]), str(sample.data["message"]), int(sample.data["state_revision"])
-        return False, "timed out waiting for GatewayControlReply", 0
+    def discover_rx_topics() -> bool:
+        try:
+            reply = client.get_available_topics()
+            if reply is None or not bool(reply["accepted"]):
+                return False
+            rx_topics = [
+                str(item["topic_name"])
+                for item in reply["available_topics"]
+                if str(item["direction"]) == "rx"
+            ]
+            tracker.set_available_rx_topics(rx_topics)
+            return True
+        except Exception as exc:
+            print(f"[platform_gw_control] GW_GET_AVAILABLE_TOPICS failed: {exc}", flush=True)
+            return False
 
     running = True
 
@@ -166,6 +184,7 @@ def main():
 
     waitset = dds.WaitSet()
     waitset += dds.ReadCondition(team_reader, dds.DataState.any_data)
+    waitset += dds.ReadCondition(mission_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(gw_status_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(mesh_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(link_stats_reader, dds.DataState.any_data)
@@ -173,7 +192,7 @@ def main():
     latest_thresholds = None
 
     print(f"[platform_gw_control] {args.node} domain={args.domain} "
-          f"router={args.router_name} — subscribed to Team, GwMeshStatus, GwLinkStats, GwStatus",
+          f"router={args.router_name} policy={args.policy}",
           flush=True)
 
     while running:
@@ -182,7 +201,19 @@ def main():
         except dds.TimeoutError:
             pass
 
-        destination_ids = local_destination_ids(gw_status_reader, args.node, destination_ids)
+        for sample in gw_status_reader.take():
+            if not sample.info.valid or sample.data["target_node"] != args.node:
+                continue
+            rev = int(sample.data["state_revision"])
+            if rev < last_gw_rev:
+                tracked_teams = None
+                tracked_subs = None
+                next_retry_at = 0.0
+            last_gw_rev = rev
+            destination_ids = {args.node}
+            for name in list(sample.data["active_teams"] or []):
+                if name not in ("SHARED", "*"):
+                    destination_ids.add(str(name))
 
         for sample in mesh_reader.take():
             if sample.info.valid:
@@ -199,28 +230,67 @@ def main():
         for sample in team_reader.take():
             if not sample.info.valid:
                 continue
-            if sample.data["platform_node"] != args.node:
+            if tracker.observe_team(
+                str(sample.data["platform_node"] or ""),
+                str(sample.data["team_name"] or ""),
+            ):
+                next_retry_at = 0.0
+
+        for sample in mission_reader.take():
+            if not sample.info.valid:
                 continue
-            desired_team = str(sample.data["team_name"] or "")
-            next_retry_at = 0.0
+            data = sample.data
+            source = str(data["source_node"] or data["source"] or "")
+            if tracker.observe_mission_status(
+                source=source,
+                mission_phase=str(data["mission_phase"] or ""),
+                timestamp=_sample_timestamp_ns(data),
+                sequence=int(data["audit_sequence"] or 0),
+            ):
+                next_retry_at = 0.0
 
         now = time.monotonic()
-        if desired_team is not None and desired_team != tracked_team and now >= next_retry_at:
-            teams = [desired_team] if desired_team else []
+        if tracker.available_rx_topics is None:
+            if now >= next_retry_at and not discover_rx_topics():
+                next_retry_at = now + 2.0
+            continue
+
+        if tracker.desired_teams is not None and tracker.desired_teams != tracked_teams and now >= next_retry_at:
             try:
-                accepted, message, rev = send_control(GW_SET_TEAMS, teams=teams)
-                print(f"[platform_gw_control] GW_SET_TEAMS teams={teams} "
+                reply = client.set_teams(tracker.desired_teams)
+                accepted = reply is not None and bool(reply["accepted"])
+                rev = int(reply["state_revision"]) if reply is not None else 0
+                message = str(reply["message"]) if reply is not None else "timeout"
+                print(f"[platform_gw_control] GW_SET_TEAMS teams={tracker.desired_teams} "
                       f"accepted={accepted} rev={rev} msg='{message}'", flush=True)
                 if accepted:
-                    tracked_team = desired_team
+                    tracked_teams = list(tracker.desired_teams)
                 else:
                     next_retry_at = now + 2.0
             except Exception as exc:
                 print(f"[platform_gw_control] GW_SET_TEAMS failed (will retry): {exc}", flush=True)
                 next_retry_at = now + 2.0
 
+        desired_subs = tracker.desired_subscriptions()
+        if desired_subs != tracked_subs and now >= next_retry_at:
+            try:
+                reply = client.set_subscriptions(desired_subs)
+                accepted = reply is not None and bool(reply["accepted"])
+                rev = int(reply["state_revision"]) if reply is not None else 0
+                message = str(reply["message"]) if reply is not None else "timeout"
+                print(f"[platform_gw_control] GW_SET_SUBSCRIPTIONS state={tracker.state} "
+                      f"topics={desired_subs} accepted={accepted} rev={rev} msg='{message}'",
+                      flush=True)
+                if accepted:
+                    tracked_subs = list(desired_subs)
+                else:
+                    next_retry_at = now + 2.0
+            except Exception as exc:
+                print(f"[platform_gw_control] GW_SET_SUBSCRIPTIONS failed (will retry): {exc}", flush=True)
+                next_retry_at = now + 2.0
+
     print("[platform_gw_control] shutting down", flush=True)
-    requester.close()
+    client.close()
     participant.close()
 
 

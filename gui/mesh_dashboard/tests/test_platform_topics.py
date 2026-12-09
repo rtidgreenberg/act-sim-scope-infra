@@ -179,9 +179,9 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         b = self.bridge
         def accept(req):
             self.assertEqual([req[k] for k in ("target_node", "source_node",
-                                               "topic_name", "expected_state", "enabled")],
-                             ["Control_20", NODE, DETAIL, "Idle", True])
-            self.assertIn(str(req["operation"]), {"3", "GW_SET_REPORT_SELECTION"})
+                                               "topic_name", "enabled")],
+                             ["Control_20", NODE, DETAIL, True])
+            self.assertIn(str(req["operation"]), {"3", "GW_SET_SOURCE_SUBSCRIPTIONS"})
             with b.report_changed:
                 policy(b.audit_policy_history, self.now + 1, overrides={NODE: {DETAIL: True}})
                 b.report_changed.notify_all()

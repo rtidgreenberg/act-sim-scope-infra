@@ -110,7 +110,7 @@ class NativeXmlConfigurationTests(unittest.TestCase):
         self.assertEqual(path, self.path)
         self.assertEqual(libraries, [self.path])
         self.assertEqual(config["native"]["admin_participant"], "lan")
-        self.assertEqual(config["native"]["receive_policy"], "mission")
+        self.assertEqual(config["native"]["receive_policy"], "static")
         self.assertEqual(set(config["participants"]), {"lan", "wan"})
         self.assertEqual(config["participants"]["wan"]["domain"], 200)
         self.assertTrue(config["routes"])
@@ -127,8 +127,8 @@ class NativeXmlConfigurationTests(unittest.TestCase):
         self.assertEqual({row[0] for row in sections["wan-qos"]["rows"]},
                          {"Event", "State", "Periodic"})
         self.assertIn("lan-qos", sections)
-        self.assertTrue(any(row[0] == "Platform receive policy"
-                            and row[1] == "Mission-state CFT selection"
+        self.assertTrue(any(row[0] == "Receive filtering"
+                            and row[1] == "Static CFT bindings"
                             for row in sections["system"]["rows"]))
         self.assertEqual(len(sections["priorities"]["rows"]), 8)
         self.assertNotIn("Telemetry", str(system))
@@ -314,7 +314,7 @@ class NativeXmlProviderTests(unittest.TestCase):
             "wan_contacts": "ACT_QOS_LIB::wan_union_contacts",
             "wan_periodic": "ACT_QOS_LIB::wan_union_periodic",
         })
-        config["routing_service"] = {"topic_priorities": {"PlatformDetailStatus": "low"}}
+        config["routing_service"] = {"topic_priorities": {"Mission": "high", "PlatformDetailStatus": "low"}}
         with tempfile.TemporaryDirectory(dir=WORKDIR) as directory:
             yaml_path = Path(directory) / "config.yaml"
             xml_path = Path(directory) / "gateway.xml"

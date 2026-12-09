@@ -893,7 +893,7 @@ void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
         output << '"' << json_escape(members[i]) << '"';
     }
     output << "]";
-    if (profile == "PerPlatformMission") {
+    if (profile == "PerPlatformMission" || profile == "dynamic") {
         output << ",\"observed_sources\":[";
         for (size_t i = 0; i < observed_sources.size(); ++i) {
             if (i) output << ',';

@@ -596,6 +596,34 @@ class FullTypeConfigurationTests(unittest.TestCase):
 
                 wait(tx_topic_matched)
 
+                # 5. Verify generic per-source subscription, TX publication gating, and live bandwidth_bps (256 kbps)
+                src_rep = send_ctrl_b(
+                    "b-src-sub", 3, topic_name="DeviceCommands", source_node="DeviceA", enabled=True
+                )
+                self.assertTrue(src_rep["accepted"], src_rep["message"])
+                b_after_src = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-src", 4)["available_topics"]
+                    if t["direction"] == "rx"
+                }
+                self.assertFalse(bool(b_after_src["DeviceCommands"]["all_sources"]))
+                self.assertEqual(list(b_after_src["DeviceCommands"]["source_nodes"]), ["DeviceA"])
+
+                b_mute_tx = send_ctrl_b("b-mute-tx", 5, topics=[])
+                self.assertTrue(b_mute_tx["accepted"], b_mute_tx["message"])
+                b_tx_muted = {
+                    t["topic_name"]: t
+                    for t in send_ctrl_b("b-topics-tx-muted", 4)["available_topics"]
+                    if t["direction"] == "tx"
+                }
+                self.assertFalse(bool(b_tx_muted["DeviceUpdates"]["enabled"]))
+                b_unmute_tx = send_ctrl_b("b-unmute-tx", 5, topics=["DeviceUpdates"])
+                self.assertTrue(b_unmute_tx["accepted"], b_unmute_tx["message"])
+
+                bw_rep = send_ctrl_b("b-bw-256k", 6, bandwidth_bps=256000)
+                self.assertTrue(bw_rep["accepted"], bw_rep["message"])
+                self.assertEqual(int(bw_rep["async_bandwidth_bps"]), 256000)
+
 
 if __name__ == "__main__":
     unittest.main()

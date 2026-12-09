@@ -2,6 +2,7 @@
 #include "core/Log.hpp"
 #include "core/WanWriterObservations.hpp"
 
+#include <rti/pub/FlowController.hpp>
 #include <rti/pub/WriteParams.hpp>
 
 #include <algorithm>
@@ -241,6 +242,20 @@ RouterStatus GatewayMonitor::snapshot() const {
         if (!any_enabled) route.state = RouterRouteOperationalState::ROUTE_DISABLED;
         result.routes.push_back(route);
     }
+    for (const auto& team : model_.active_teams()) {
+        result.active_teams.push_back(team);
+    }
+    for (const auto& entry : model_.active_subscriptions()) {
+        GatewayTopicSubscription sub;
+        sub.topic_name = entry.first;
+        sub.all_sources = entry.second.all_sources;
+        for (const auto& src : entry.second.source_nodes) sub.source_nodes.push_back(src);
+        result.active_subscriptions.push_back(sub);
+    }
+    for (const auto& topic : model_.active_publications()) {
+        result.active_publications.push_back(topic);
+    }
+    result.async_bandwidth_bps = model_.async_bandwidth_bps;
     return result;
 }
 
@@ -297,24 +312,32 @@ void GatewayMonitor::policy_changed() {
 }
 
 void GatewayMonitor::policy_applied() {
-    if (!model_.mission_policy() && !model_.control_mission_policy()) return;
-    auto teams = model_.wan.team_partition;
-    teams.erase(std::remove(teams.begin(), teams.end(), model_.config.node_name), teams.end());
-    if (model_.control_mission_policy()) {
-        const auto& sources = model_.control_detail_sources();
-        teams.assign(sources.begin(), sources.end());
+    auto teams = model_.active_teams();
+    auto subs = model_.active_subscriptions();
+    auto pubs = model_.active_publications();
+    if (policy_audited_ && audited_profile_ == model_.receive_profile() &&
+        audited_teams_ == teams && audited_subscriptions_ == subs &&
+        audited_publications_ == pubs) return;
+    std::vector<std::string> subscribed_topics;
+    std::map<std::string, std::map<std::string, bool>> source_map;
+    std::set<std::string> all_sources_seen;
+    for (const auto& entry : subs) {
+        subscribed_topics.push_back(entry.first);
+        if (!entry.second.all_sources) {
+            for (const auto& src : entry.second.source_nodes) {
+                source_map[src][entry.first] = true;
+                all_sources_seen.insert(src);
+            }
+        }
     }
-    auto observed_sources = model_.observed_control_sources();
-    if (policy_audited_ && audited_profile_ == model_.receive_profile() && audited_teams_ == teams &&
-        audited_sources_ == observed_sources &&
-        audited_overrides_ == model_.report_overrides()) return;
+    std::vector<std::string> observed_sources(all_sources_seen.begin(), all_sources_seen.end());
     presence_->log_receive_policy_audit(model_.receive_profile(), teams,
-                                        model_.control_report_topics(), model_.report_overrides(), observed_sources);
+                                        subscribed_topics, source_map, observed_sources);
     policy_audited_ = true;
     audited_profile_ = model_.receive_profile();
     audited_teams_ = std::move(teams);
-    audited_sources_ = std::move(observed_sources);
-    audited_overrides_ = model_.report_overrides();
+    audited_subscriptions_ = std::move(subs);
+    audited_publications_ = std::move(pubs);
 }
 
 void GatewayMonitor::control_request(const GatewayControlRequest& request,
@@ -324,6 +347,11 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
     reply.request_id = request.request_id;
     reply.source_node = model_.config.node_name;
     reply.accepted = false;
+    auto populate_reply_state = [&]() {
+        reply.active_teams.clear();
+        for (const auto& team : model_.active_teams()) reply.active_teams.push_back(team);
+        reply.async_bandwidth_bps = model_.async_bandwidth_bps;
+    };
     try {
         if (request.operation == GatewayControlOp::GW_SET_TEAMS) {
             if (!model_.wan.team_scoped) {
@@ -333,9 +361,20 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
             update_teams(teams);
             reply.message = "teams updated";
         } else if (request.operation == GatewayControlOp::GW_SET_SUBSCRIPTIONS) {
-            std::vector<std::string> topics(request.topics.begin(), request.topics.end());
             auto next = model_;
-            next.set_subscriptions(topics);
+            if (!request.source_subscriptions.empty()) {
+                std::map<std::string, SourceSubscription> subs;
+                for (const auto& item : request.source_subscriptions) {
+                    SourceSubscription sub;
+                    sub.all_sources = item.all_sources;
+                    for (const auto& src : item.source_nodes) sub.source_nodes.insert(src);
+                    subs[item.topic_name] = std::move(sub);
+                }
+                next.set_source_subscriptions(subs, true);
+            } else {
+                std::vector<std::string> topics(request.topics.begin(), request.topics.end());
+                next.set_subscriptions(topics);
+            }
             apply_model(route_, model_, std::move(next));
             policy_changed();
             policy_applied();
@@ -347,29 +386,83 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
             policy_changed();
             policy_applied();
             reply.message = "topic priority updated";
-        } else if (request.operation == GatewayControlOp::GW_SET_REPORT_SELECTION) {
-            if (request.target_node.empty() || request.source_node.empty() ||
-                request.topic_name.empty()) {
-                throw std::runtime_error(
-                    "GW_SET_REPORT_SELECTION requires target_node, source_node and topic_name");
-            }
+        } else if (request.operation == GatewayControlOp::GW_SET_SOURCE_SUBSCRIPTIONS) {
             auto next = model_;
-            next.set_report_selection(request.source_node, request.topic_name,
-                                      request.expected_state, request.enabled);
+            if (!request.source_subscriptions.empty()) {
+                std::map<std::string, SourceSubscription> subs;
+                for (const auto& item : request.source_subscriptions) {
+                    SourceSubscription sub;
+                    sub.all_sources = item.all_sources;
+                    for (const auto& src : item.source_nodes) sub.source_nodes.insert(src);
+                    subs[item.topic_name] = std::move(sub);
+                }
+                next.set_source_subscriptions(subs, false);
+            } else {
+                if (request.source_node.empty() || request.topic_name.empty()) {
+                    throw std::runtime_error(
+                        "GW_SET_SOURCE_SUBSCRIPTIONS requires source_subscriptions or source_node and topic_name");
+                }
+                next.set_source_subscription(request.topic_name, request.source_node, request.enabled);
+            }
             apply_model(route_, model_, std::move(next));
             policy_changed();
             policy_applied();
-            reply.message = "report selection applied";
+            reply.message = "source subscriptions updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_PUBLICATIONS) {
+            std::vector<std::string> topics(request.topics.begin(), request.topics.end());
+            auto next = model_;
+            next.set_publications(topics);
+            model_ = std::move(next);
+            policy_changed();
+            policy_applied();
+            reply.message = "publications updated";
+        } else if (request.operation == GatewayControlOp::GW_SET_BANDWIDTH_BPS) {
+            auto next = model_;
+            next.set_bandwidth_bps(request.bandwidth_bps);
+            auto participant = route_.output<Data>("wan_out_" + model_.health_family())
+                    .dds_data_writer().publisher().participant();
+            auto fc = rti::pub::find_flow_controller(
+                    participant, "dds.flow_controller.token_bucket.act_rs");
+            if (fc != dds::core::null) {
+                auto prop = fc.property();
+                auto& tb = prop.token_bucket();
+                // Connext requires bytes_per_token >= 1024. Keep 10ms period at >= 819.2 kbps,
+                // and scale period dynamically at lower rates (e.g. 32ms at 256 kbps).
+                constexpr uint64_t kMinBytesPerToken = 1024;
+                const uint64_t bps = next.async_bandwidth_bps;
+                const uint64_t bytes_10ms = bps / 800;
+                if (bytes_10ms >= kMinBytesPerToken) {
+                    tb.bytes_per_token(static_cast<int32_t>(bytes_10ms));
+                    tb.period(dds::core::Duration::from_millisecs(10));
+                } else {
+                    const uint64_t period_ns = (kMinBytesPerToken * 8ULL * 1000000000ULL) / bps;
+                    tb.bytes_per_token(static_cast<int32_t>(kMinBytesPerToken));
+                    tb.period(dds::core::Duration(
+                            static_cast<int32_t>(period_ns / 1000000000ULL),
+                            static_cast<uint32_t>(period_ns % 1000000000ULL)));
+                }
+                fc.property(prop);
+            }
+            model_ = std::move(next);
+            policy_changed();
+            reply.message = "bandwidth updated";
         } else if (request.operation == GatewayControlOp::GW_GET_AVAILABLE_TOPICS) {
             auto append_topic = [&](const std::string& name, const char* dir,
                                     bool is_enabled, bool is_matched) {
-                if (reply.available_topics.size() >= 128) return;
                 GatewayTopicInfo entry;
                 entry.topic_name = name;
                 entry.direction = dir;
                 entry.wan_channel = model_.transport_mapping(name).family;
+                entry.audience_scope = model_.audience_scope(name, std::string(dir) == "tx");
                 entry.enabled = is_enabled;
                 entry.lan_matched = is_matched;
+                if (std::string(dir) == "rx") {
+                    const auto sub = model_.subscription_state(name);
+                    entry.all_sources = sub.all_sources;
+                    for (const auto& src : sub.source_nodes) entry.source_nodes.push_back(src);
+                } else {
+                    entry.all_sources = true;
+                }
                 reply.available_topics.push_back(entry);
             };
             std::unique_lock<std::recursive_mutex> ports_lock;
@@ -389,6 +482,7 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
             reply.accepted = true;
             reply.message = "available topics listed";
             reply.state_revision = revision_;
+            populate_reply_state();
             control_replier_->send_reply(reply, request_info);
             return;
         } else {
@@ -406,6 +500,7 @@ void GatewayMonitor::control_request(const GatewayControlRequest& request,
                           {{"request_id", request.request_id}, {"error", error.what()}});
     }
     reply.state_revision = revision_;
+    populate_reply_state();
     control_replier_->send_reply(reply, request_info);
 }
 
@@ -468,7 +563,7 @@ void GatewayMonitor::tick() {
         health.router_backend = "routing_service";
         health.reporting_policy = "always_on";
         health.receive_profile = model_.receive_profile();
-        health.receive_state = model_.mission_policy() ? model_.receive_state : "";
+        health.receive_state = "";
         health.receive_filter_error = diagnostic_message(model_.receive_filter_error);
         health.config_hash = model_.config.config_hash;
         health.state_revision = revision_;

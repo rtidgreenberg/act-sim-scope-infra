@@ -38,6 +38,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from harness_v2.receive_policy import ReceivePolicyHistory
+from harness_v2.scripts.gw_orchestrator_policy import (
+    C2MissionTracker,
+    GW_GET_AVAILABLE_TOPICS,
+    GW_SET_BANDWIDTH_BPS,
+    GW_SET_PUBLICATIONS,
+    GW_SET_SOURCE_SUBSCRIPTIONS,
+    GW_SET_SUBSCRIPTIONS,
+    GW_SET_TEAMS,
+    GW_SET_TOPIC_PRIORITY,
+    MissionPolicy,
+    subscription_signature,
+)
 from harness_v2.sims.delivery_audit import sample_key
 from gui.mesh_dashboard.server.platform_topics import ReportSamples
 from gui.mesh_dashboard.server.platform_restart import DiscoveryWindows, RestartBusy, RestartExperiments
@@ -133,10 +145,7 @@ MISSION_ACK_TIMEOUT_MS = 15_000
 MISSION_FRESHNESS_MS = 12_000
 MISSION_PLAN_TTL_MS = 300_000
 MISSION_PLAN_LIMIT = 200
-GW_SET_TEAMS = 0
-GW_SET_SUBSCRIPTIONS = 1
-GW_SET_TOPIC_PRIORITY = 2
-GW_SET_REPORT_SELECTION = 3
+# GatewayControlOp ordinals are imported from gw_orchestrator_policy.
 REPORT_COMMAND_TIMEOUT = 5
 TRAFFIC_HISTORY_MS = 8000
 TRAFFIC_INVALIDATION_LIMIT = 300  # chart points; positive replays remain limited to eight
@@ -410,6 +419,11 @@ class DdsBridge:
             service_name="GatewayControl",
         )
         self.control_lock = threading.Lock()
+        self.c2_lock = threading.Lock()
+        self.c2_tracker = C2MissionTracker(MissionPolicy.from_yaml())
+        self._c2_applied_sig = None
+        self._c2_next_retry_at = 0.0
+        self._c2_last_gw_rev = 0
         self.scenario_writer = dds.DynamicData.DataWriter(
             publisher, self.scenario_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
         self.writer = dds.DynamicData.DataWriter(
@@ -446,6 +460,14 @@ class DdsBridge:
                     self.cache[key] = sample
                     self.mesh_received_at[key] = time.monotonic()
                     self.mesh_updated_at[key] = int(time.time() * 1000)
+                if key == "Control_20" and hasattr(self, "c2_lock"):
+                    rev = int(sample.get("state_revision") or 0)
+                    with self.c2_lock:
+                        if rev > 0 and rev < self._c2_last_gw_rev:
+                            self._c2_applied_sig = None
+                            self._c2_next_retry_at = 0.0
+                        if rev > 0:
+                            self._c2_last_gw_rev = rev
 
                 self._broadcast({"type": "mesh_status", "data": sample})
                 self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
@@ -510,6 +532,22 @@ class DdsBridge:
                         }
 
                     self._broadcast(payload)
+                    if hasattr(self, "c2_tracker") and topic_name in {"PlatformStatus", "PlatformMissionStatus"}:
+                        sent_ns = int(sample.get("sent_at_ns") or 0)
+                        if sent_ns <= 0:
+                            micros = int(sample.get("timestamp") or 0)
+                            sent_ns = micros * 1000 if micros > 0 else 0
+                        with self.c2_lock:
+                            if self.c2_tracker.observe_report(
+                                topic=topic_name,
+                                source=str(sample.get("source_node") or platform_node),
+                                run_id=str(sample.get("run_id") or ""),
+                                mission_id=str(sample.get("mission_id") or ""),
+                                mission_phase=str(sample.get("mission_phase") or ""),
+                                timestamp=sent_ns,
+                                sequence=int(sample.get("audit_sequence") or 0),
+                            ):
+                                self._c2_next_retry_at = 0.0
                     if topic_name in {"PlatformStatus", "PlatformMissionStatus",
                                       "PlatformWaypointStatus"}:
                         self._broadcast({
@@ -541,6 +579,8 @@ class DdsBridge:
 
             self.expire_mission_commands()
             self.reconcile_team_missions()
+            if hasattr(self, "_reconcile_c2_subscriptions"):
+                self._reconcile_c2_subscriptions()
             self._stop.wait(self.poll_interval)
 
     def _broadcast(self, payload):
@@ -617,11 +657,10 @@ class DdsBridge:
         req = dds.DynamicData(self.control_request_type)
         req["request_id"] = uuid.uuid4().hex
         req["target_node"] = "Control_20"
-        req["operation"] = GW_SET_REPORT_SELECTION
+        req["operation"] = GW_SET_SOURCE_SUBSCRIPTIONS
         req["source_node"] = node
         req["topic_name"] = topic
         req["enabled"] = enabled
-        req["expected_state"] = expected
         with self.control_lock:
             self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
             req_id = self.control_requester.send_request(req)
@@ -640,6 +679,12 @@ class DdsBridge:
             raise RuntimeError("Timed out waiting for C2 GatewayControlReply")
         if not reply_data["accepted"]:
             raise MissionConflict(reply_data["message"] or "C2 rejected the report selection")
+        if hasattr(self, "c2_tracker") and hasattr(self, "c2_lock"):
+            with self.c2_lock:
+                try:
+                    self.c2_tracker.set_override(node, topic, enabled)
+                except ValueError:
+                    pass
         deadline = time.monotonic() + REPORT_COMMAND_TIMEOUT
         with self.report_changed:
             while True:
@@ -710,13 +755,20 @@ class DdsBridge:
             "set_teams": GW_SET_TEAMS,
             "set_subscriptions": GW_SET_SUBSCRIPTIONS,
             "set_topic_priority": GW_SET_TOPIC_PRIORITY,
+            "set_source_subscriptions": GW_SET_SOURCE_SUBSCRIPTIONS,
+            "get_available_topics": GW_GET_AVAILABLE_TOPICS,
+            "set_publications": GW_SET_PUBLICATIONS,
+            "set_bandwidth_bps": GW_SET_BANDWIDTH_BPS,
         }
         op_name = str(body.get("operation", "")).strip().lower()
         if op_name not in op_map:
-            raise ValueError("operation must be set_teams, set_subscriptions, or set_topic_priority")
+            raise ValueError(
+                "operation must be one of: " + ", ".join(sorted(op_map))
+            )
+        target_node = str(body.get("target_node") or "Control_20")
         req = dds.DynamicData(self.control_request_type)
         req["request_id"] = uuid.uuid4().hex
-        req["target_node"] = str(body.get("target_node") or "Control_20")
+        req["target_node"] = target_node
         req["operation"] = op_map[op_name]
         if op_name == "set_teams":
             teams = body.get("teams")
@@ -724,6 +776,21 @@ class DdsBridge:
                 raise ValueError("teams must be a list of strings")
             req["teams"] = [str(t) for t in teams]
         elif op_name == "set_subscriptions":
+            if "source_subscriptions" in body and body["source_subscriptions"] is not None:
+                req["source_subscriptions"] = list(body["source_subscriptions"])
+            else:
+                topics = body.get("topics")
+                if not isinstance(topics, list):
+                    raise ValueError("topics must be a list of strings")
+                req["topics"] = [str(t) for t in topics]
+        elif op_name == "set_source_subscriptions":
+            if "source_subscriptions" in body and body["source_subscriptions"] is not None:
+                req["source_subscriptions"] = list(body["source_subscriptions"])
+            else:
+                req["topic_name"] = str(body.get("topic_name", "")).strip()
+                req["source_node"] = str(body.get("source_node", "")).strip()
+                req["enabled"] = bool(body.get("enabled", False))
+        elif op_name == "set_publications":
             topics = body.get("topics")
             if not isinstance(topics, list):
                 raise ValueError("topics must be a list of strings")
@@ -735,6 +802,8 @@ class DdsBridge:
                 raise ValueError("set_topic_priority requires topic_name and priority ('high' or 'low')")
             req["topic_name"] = topic_name
             req["priority"] = priority
+        elif op_name == "set_bandwidth_bps":
+            req["bandwidth_bps"] = int(body.get("bandwidth_bps", 0))
         with self.control_lock:
             self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
             req_id = self.control_requester.send_request(req)
@@ -745,13 +814,81 @@ class DdsBridge:
             )
             for sample in replies:
                 if sample.info.valid:
-                    return {
+                    result = {
                         "accepted": bool(sample.data["accepted"]),
                         "source_node": str(sample.data["source_node"]),
                         "state_revision": int(sample.data["state_revision"]),
                         "message": str(sample.data["message"]),
+                        "active_teams": [str(t) for t in (sample.data["active_teams"] or [])],
+                        "async_bandwidth_bps": int(sample.data["async_bandwidth_bps"] or 0),
                     }
+                    if op_name == "get_available_topics":
+                        topics_list = [
+                            {
+                                "topic_name": str(t["topic_name"]),
+                                "direction": str(t["direction"]),
+                                "wan_channel": str(t["wan_channel"]),
+                                "audience_scope": str(t["audience_scope"]),
+                                "enabled": bool(t["enabled"]),
+                                "lan_matched": bool(t["lan_matched"]),
+                                "all_sources": bool(t["all_sources"]),
+                                "source_nodes": [str(s) for s in (t["source_nodes"] or [])],
+                            }
+                            for t in (sample.data["available_topics"] or [])
+                        ]
+                        result["available_topics"] = topics_list
+                        if target_node == "Control_20" and hasattr(self, "c2_tracker") and hasattr(self, "c2_lock"):
+                            with self.c2_lock:
+                                self.c2_tracker.set_available_rx_topics([
+                                    t["topic_name"] for t in topics_list if t["direction"] == "rx"
+                                ])
+                    return result
         raise RuntimeError("Timed out waiting for GatewayControlReply")
+
+    def get_gateway_topics(self, target_node="Control_20"):
+        return self.send_gateway_control({
+            "operation": "get_available_topics",
+            "target_node": target_node,
+        })
+
+    def _reconcile_c2_subscriptions(self):
+        if not hasattr(self, "c2_tracker") or not hasattr(self, "control_requester") or not hasattr(self, "c2_lock"):
+            return
+        now = time.monotonic()
+        with self.c2_lock:
+            if now < self._c2_next_retry_at:
+                return
+            need_discover = self.c2_tracker.available_rx_topics is None
+        if need_discover:
+            try:
+                self.get_gateway_topics("Control_20")
+            except Exception as exc:
+                logger.debug("C2 GW_GET_AVAILABLE_TOPICS pending: %s", exc)
+                with self.c2_lock:
+                    self._c2_next_retry_at = now + 2.0
+                return
+        with self.c2_lock:
+            desired = self.c2_tracker.desired_source_subscriptions()
+            desired_sig = subscription_signature(desired)
+            if desired_sig == self._c2_applied_sig:
+                return
+        try:
+            reply = self.send_gateway_control({
+                "operation": "set_subscriptions",
+                "target_node": "Control_20",
+                "source_subscriptions": desired,
+            })
+            with self.c2_lock:
+                if reply.get("accepted"):
+                    self._c2_applied_sig = desired_sig
+                    logger.info("C2 orchestrator applied %d subscription rules (rev=%s)",
+                                len(desired), reply.get("state_revision"))
+                else:
+                    self._c2_next_retry_at = now + 2.0
+        except Exception as exc:
+            logger.debug("C2 GW_SET_SUBSCRIPTIONS retry scheduled: %s", exc)
+            with self.c2_lock:
+                self._c2_next_retry_at = now + 2.0
 
     def traffic_snapshot(self, history=False):
         with self.cache_lock:
@@ -2686,7 +2823,17 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
             bridge._broadcast({"type": "emane_stats", "data": aggregate})
         return web.Response(status=204)
 
+    async def get_gateway_topics(request):
+        target = request.query.get("target_node", "Control_20")
+        try:
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(None, bridge.get_gateway_topics, target)
+            return web.json_response(result)
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+
     app.router.add_get("/api/mesh_status", get_mesh_status)
+    app.router.add_get("/api/gateway_topics", get_gateway_topics)
     app.router.add_get("/api/platform_status", get_platform_status)
     app.router.add_get("/api/platform_topics", platform_topics)
     app.router.add_post("/api/platform_topics", platform_topics)

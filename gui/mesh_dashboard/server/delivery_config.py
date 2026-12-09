@@ -143,9 +143,9 @@ def _load_native_xml(path, text, provider_factory):
     if required("act.admin_participant") != lan:
         raise ValueError(f"{path}: monitoring must use the declared LAN participant")
     node, role = required("act.node"), required("act.role")
-    receive_policy = properties.get("act.receive_policy", "mission")
-    if receive_policy not in ("mission", "static"):
-        raise ValueError(f"{path}: act.receive_policy must be mission or static")
+    receive_policy = properties.get("act.receive_policy", "static")
+    if receive_policy not in ("mission", "static", "dynamic"):
+        raise ValueError(f"{path}: act.receive_policy must be static or dynamic")
     config = {
         "format": "routing_service_xml",
         "router": {"wan_contract": contract, "default_forwarding_mode": "dynamic_data",

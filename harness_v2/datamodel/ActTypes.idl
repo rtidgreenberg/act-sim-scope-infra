@@ -253,33 +253,46 @@ enum RouterCommandKind {
 };
 
 // Clean LAN-only Request/Reply gateway control interface (Milestone U2).
+// Application-agnostic LAN Request-Reply control operations for Connext ACT Gateways.
 enum GatewayControlOp {
-    GW_SET_TEAMS,
-    GW_SET_SUBSCRIPTIONS,
-    GW_SET_TOPIC_PRIORITY,
-    GW_SET_REPORT_SELECTION,
-    GW_GET_AVAILABLE_TOPICS
+    GW_SET_TEAMS,                 // uses: teams
+    GW_SET_SUBSCRIPTIONS,         // uses: topics (all_sources) OR source_subscriptions (replace_all)
+    GW_SET_TOPIC_PRIORITY,        // uses: topic_name, priority ("high" | "low")
+    GW_SET_SOURCE_SUBSCRIPTIONS,  // uses: (topic_name, source_node, enabled) OR source_subscriptions (merge)
+    GW_GET_AVAILABLE_TOPICS,      // uses: (none) -> returns available_topics, active_teams, async_bandwidth_bps
+    GW_SET_PUBLICATIONS,          // uses: topics (enabled TX topics)
+    GW_SET_BANDWIDTH_BPS          // uses: bandwidth_bps (>= 8000)
+};
+
+struct GatewayTopicSubscription {
+    string topic_name;
+    boolean all_sources;
+    sequence<string> source_nodes;
 };
 
 struct GatewayTopicInfo {
     string topic_name;
     string direction;
     string wan_channel;
+    string audience_scope;
     boolean enabled;
     boolean lan_matched;
+    boolean all_sources;
+    sequence<string> source_nodes;
 };
 
 struct GatewayControlRequest {
     string request_id;
     string target_node;
     GatewayControlOp operation;
-    sequence<string, 16> teams;
-    sequence<string, 64> topics;
+    sequence<string> teams;
+    sequence<string> topics;
     string topic_name;
     string priority;
     string source_node;
     boolean enabled;
-    string expected_state;
+    sequence<GatewayTopicSubscription> source_subscriptions;
+    uint32 bandwidth_bps;
 };
 
 struct GatewayControlReply {
@@ -288,7 +301,9 @@ struct GatewayControlReply {
     boolean accepted;
     uint64 state_revision;
     string message;
-    sequence<GatewayTopicInfo, 128> available_topics;
+    sequence<GatewayTopicInfo> available_topics;
+    sequence<string> active_teams;
+    uint32 async_bandwidth_bps;
 };
 
 // Fleet-wide calibrated link-degradation thresholds (published on GwLinkThresholds).
@@ -439,6 +454,10 @@ struct RouterStatus {
     uint64 state_revision;
     sequence<RouterParticipantStatus> participants;
     sequence<RouterRouteStatus> routes;
+    sequence<string> active_teams;
+    sequence<GatewayTopicSubscription> active_subscriptions;
+    sequence<string> active_publications;
+    uint32 async_bandwidth_bps;
 };
 
 // ============================================================================

@@ -24,17 +24,19 @@ class ReceivePolicyHistory:
         members = event.get(field)
         if (not isinstance(run, str) or not run or not isinstance(node, str) or not node
                 or type(timestamp) is not int or timestamp <= 0
-                or profile not in ("Init", "ActiveMission", "PerPlatformMission")
+                or profile not in ("Init", "ActiveMission", "PerPlatformMission", "dynamic")
                 or not isinstance(members, list) or not all(isinstance(item, str) for item in members)):
             raise ValueError(f"invalid receive-policy audit record for {node}")
         state = {"receive_profile": profile, field: tuple(members)}
-        if profile == "PerPlatformMission" and "observed_sources" in event:
+        if profile == "dynamic":
+            state["detail_sources"] = ()
+        if profile in ("PerPlatformMission", "dynamic") and "observed_sources" in event:
             observed = event["observed_sources"]
             if (not isinstance(observed, list) or not all(isinstance(item, str) for item in observed)
-                    or not set(members).issubset(observed)):
+                    or (profile == "PerPlatformMission" and not set(members).issubset(observed))):
                 raise ValueError(f"invalid observed C2 sources for {node}")
             state["observed_sources"] = tuple(observed)
-        if profile == "PerPlatformMission" and ("report_topics" in event or "report_overrides" in event):
+        if profile in ("PerPlatformMission", "dynamic") and ("report_topics" in event or "report_overrides" in event):
             topics, overrides = event.get("report_topics"), event.get("report_overrides")
             if (not isinstance(topics, list) or not all(isinstance(t, str) for t in topics)
                     or not isinstance(overrides, dict)
@@ -62,7 +64,7 @@ class ReceivePolicyHistory:
                                  "PlatformData", "ContactReport", "GwDiagnostics"}:
             return True
         records = self.records.get((event.get("run_id"), node), [])
-        if not records or records[0][1]["receive_profile"] != "PerPlatformMission":
+        if not records or records[0][1]["receive_profile"] not in ("PerPlatformMission", "dynamic"):
             return True  # Static and older runs used fixed control interests.
         index = bisect_right([item[0] for item in records], event["sent_at_ns"])
         if not index:

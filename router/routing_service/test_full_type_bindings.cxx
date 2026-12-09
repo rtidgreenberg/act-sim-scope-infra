@@ -157,11 +157,29 @@ int main(int argc, char** argv) {
         invalid("act.binding.command.instance_id", "opcode");
         invalid("act.binding.command.topic_name", "DeviceUpdates");
         invalid("act.binding.command.tx.port", "input_status");
-        invalid("act.binding.command.tx.recipients", "addressed");
+        invalid("act.binding.command.tx.recipients", "invalid_scope");
         invalid("act.binding.command.channel", "periodic_high");
-        invalid("act.receive_policy", "mission");
+        invalid("act.receive_policy", "bogus");
         invalid("act.monitoring", "true");
         invalid("act.node", "");
+        // Verify generic per-source subscriptions, TX publication gating, and low-rate bandwidth
+        {
+            auto dyn = model;
+            rejected([&] { dyn.set_source_subscription("DeviceCommands", "Control_20", false); });
+            dyn.set_source_subscription("DeviceCommands", "Control_20", true);
+            const auto expr = dyn.receive_filter("Event").expression;
+            check(expr.find("source_id = %") != std::string::npos);
+            dyn.set_source_subscription("DeviceCommands", "Control_20", false);
+            check(!dyn.active_subscriptions().count("DeviceCommands"));
+            dyn.set_publications({});
+            check(dyn.active_publications().empty());
+            dyn.set_publications({"DeviceCommands", "DeviceUpdates"});
+            check(dyn.active_publications().size() == 2);
+            dyn.set_bandwidth_bps(256000);
+            check(dyn.async_bandwidth_bps == 256000);
+            rejected([&] { dyn.set_bandwidth_bps(0); });
+            rejected([&] { dyn.set_bandwidth_bps(1000); });
+        }
         auto mappings = model.codec_mappings();
         mappings.front().discriminator += 1;
         rejected([&] { router::WanCodec bad(types, mappings); });

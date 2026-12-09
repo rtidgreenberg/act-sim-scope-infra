@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
         result["qos_libraries"] = model.config.qos_library_paths;
         result["presence"] = !model.config.presence_participant.empty();
         result["receive_profile"] = model.receive_profile();
-        result["receive_state"] = model.receive_state;
+        result["receive_state"] = "";
         result["timeout"] = policy.timeout_seconds;
         result["heartbeat"] = policy.heartbeat_seconds;
         result["retries"] = policy.heartbeat_retries;

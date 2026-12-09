@@ -63,8 +63,8 @@ private:
     bool policy_audited_ = false;
     std::string audited_profile_;
     std::vector<std::string> audited_teams_;
-    std::vector<std::string> audited_sources_;
-    GatewayModel::ReportOverrides audited_overrides_;
+    std::map<std::string, SourceSubscription> audited_subscriptions_;
+    std::vector<std::string> audited_publications_;
     std::unique_ptr<router::PresenceMonitor> presence_;
     std::unique_ptr<router::LinkStatsCollector> links_;
     std::unique_ptr<rti::request::Replier<GatewayControlRequest, GatewayControlReply>> control_replier_;

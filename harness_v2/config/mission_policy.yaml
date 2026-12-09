@@ -1,0 +1,43 @@
+# Customer-example mission-state policy for Connext ACT Gateways.
+#
+# The Connext ACT Gateway is application-agnostic: it enforces sender-side
+# Content-Filtered Topics (CFTs) for whatever teams, topic subscriptions,
+# per-source filters, publications, priorities, and bandwidth budget the local
+# orchestrator requests via GatewayControl RPCs.
+#
+# This file shows how a customer application maps its own mission states
+# (e.g. IDLE vs. active mission phases) to GatewayControl requests so idle
+# platforms request only minimal data to C2 and between platforms.
+
+platform:
+  default_state: IDLE
+  mission_topic: PlatformMissionStatus
+  states:
+    IDLE:
+      subscriptions: [Mission, Team]
+    COMPLETE:
+      subscriptions: [Mission, Team]
+    CANCELLED:
+      subscriptions: [Mission, Team]
+    TRANSIT:
+      subscriptions: [Mission, Team, PlatformStatus, PlatformMissionStatus, ContactReport]
+    ORBIT:
+      subscriptions: [Mission, Team, PlatformStatus, PlatformMissionStatus, ContactReport]
+    RTB:
+      subscriptions: [Mission, Team, PlatformStatus, PlatformMissionStatus, ContactReport]
+    HOLDING:
+      subscriptions: [Mission, Team, PlatformStatus, PlatformMissionStatus, ContactReport]
+
+control:
+  always_subscribed: [PlatformStatus, PlatformCommandAck]
+  active_states: [TRANSIT, ORBIT, RTB, HOLDING]
+  terminal_states: [IDLE, COMPLETE, CANCELLED]
+  active_mission_topics:
+    - PlatformMissionStatus
+    - PlatformDetailStatus
+    - PlatformWaypointStatus
+    - PlatformDebugStatus
+    - PlatformThrusterStatus
+    - PlatformPowerStatus
+    - ContactReport
+    - GwDiagnostics
