@@ -401,11 +401,18 @@ EOF
 
 establish_nominal_rf_links() {
     [[ "$EMANE_ENABLED" == 1 ]] || return 0
-    local id
+    local id max_nem="${EMANE_NEM_ID[control_20]}"
     for id in $(platform_ids); do
+        local nem="${EMANE_NEM_ID[platform_${id}]}"
+        (( nem > max_nem )) && max_nem="$nem"
         compose exec -T control-20 emaneevent-pathloss -i eth0 -g 224.1.2.8 -p 45702 \
-            "${EMANE_NEM_ID[control_20]}:${EMANE_NEM_ID[platform_${id}]}" 0
+            "${EMANE_NEM_ID[control_20]}:${nem}" 0
     done
+    # Pre-seed atomic zero-effect CommEffect profiles for all NEMs so later single-link
+    # impairments never cause transient 'No Profile' drops on unrelated peers.
+    compose exec -T control-20 emaneevent-commeffect -i eth0 -g 224.1.2.8 -p 45702 \
+        "${EMANE_NEM_ID[control_20]}:${max_nem}" \
+        latency=0 jitter=0 loss=0 duplicate=0 unicast=0 broadcast=0
 }
 
 wait_for_emane_interfaces() {

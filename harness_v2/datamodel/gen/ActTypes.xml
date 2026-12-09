@@ -212,6 +212,19 @@
   <member name="state_revision" type="uint64"/>
   <member name="message" stringMaxLength="255" type="string"/>
 </struct>
+<struct name= "LinkDegradationThresholds">
+  <member name="scope" stringMaxLength="255" type="string" key="true"/>
+  <member name="low_loss_pct" type="float64"/>
+  <member name="low_nacks_per_interval" type="uint32"/>
+  <member name="low_uncommitted" type="uint32"/>
+  <member name="low_rtt_ms" type="uint32"/>
+  <member name="medium_loss_pct" type="float64"/>
+  <member name="medium_nacks_per_interval" type="uint32"/>
+  <member name="medium_uncommitted" type="uint32"/>
+  <member name="medium_rtt_ms" type="uint32"/>
+  <member name="revision" type="uint64"/>
+  <member name="updated_at_ms" type="int64"/>
+</struct>
 <enum name="ControllerJournalEventKind">
   <enumerator name="JOURNAL_COMMAND_RECEIVED"/>
   <enumerator name="JOURNAL_PUBLICATION_DISCOVERED"/>
@@ -362,6 +375,12 @@
   <member name="send_timestamp" type="int64"/>
   <member name="state_revision" type="uint64"/>
   <member name="routes" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterRouteStatus"/>
+  <member name="process_cpu_pct" type="float64"/>
+  <member name="process_rss_kib" type="uint64"/>
+  <member name="dispatch_avg_us" type="uint32"/>
+  <member name="dispatch_max_us" type="uint32"/>
+  <member name="wan_writer_queue_depth" type="uint32"/>
+  <member name="wan_reader_queue_depth" type="uint32"/>
 </struct>
 <struct name= "RouterReaderFilterObservation">
   <member name="reader_id" stringMaxLength="255" type="string"/>

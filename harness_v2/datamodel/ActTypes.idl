@@ -281,6 +281,22 @@ struct GatewayControlReply {
     string message;
 };
 
+// Fleet-wide calibrated link-degradation thresholds (published on GwLinkThresholds).
+struct LinkDegradationThresholds {
+    @key
+    string scope;
+    double low_loss_pct;
+    uint32 low_nacks_per_interval;
+    uint32 low_uncommitted;
+    uint32 low_rtt_ms;
+    double medium_loss_pct;
+    uint32 medium_nacks_per_interval;
+    uint32 medium_uncommitted;
+    uint32 medium_rtt_ms;
+    uint64 revision;
+    int64 updated_at_ms;
+};
+
 enum ControllerJournalEventKind {
     JOURNAL_COMMAND_RECEIVED,
     JOURNAL_PUBLICATION_DISCOVERED,
@@ -455,6 +471,12 @@ struct RouterDiagnostics {
     int64 send_timestamp;
     uint64 state_revision;
     sequence<RouterRouteStatus> routes;
+    double process_cpu_pct;
+    uint64 process_rss_kib;
+    uint32 dispatch_avg_us;
+    uint32 dispatch_max_us;
+    uint32 wan_writer_queue_depth;
+    uint32 wan_reader_queue_depth;
 };
 
 struct RouterReaderFilterObservation {

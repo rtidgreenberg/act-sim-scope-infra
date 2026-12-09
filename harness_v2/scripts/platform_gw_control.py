@@ -108,6 +108,11 @@ def main():
         dds.DynamicData.Topic(participant, "GwLinkStats", provider.type("RouterLinkStats")),
         qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_link_stats"),
     )
+    thresholds_reader = dds.DynamicData.DataReader(
+        subscriber,
+        dds.DynamicData.Topic(participant, "GwLinkThresholds", provider.type("LinkDegradationThresholds")),
+        qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
+    )
 
     request_type = provider.type("GatewayControlRequest")
     reply_type = provider.type("GatewayControlReply")
@@ -164,6 +169,8 @@ def main():
     waitset += dds.ReadCondition(gw_status_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(mesh_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(link_stats_reader, dds.DataState.any_data)
+    waitset += dds.ReadCondition(thresholds_reader, dds.DataState.any_data)
+    latest_thresholds = None
 
     print(f"[platform_gw_control] {args.node} domain={args.domain} "
           f"router={args.router_name} — subscribed to Team, GwMeshStatus, GwLinkStats, GwStatus",
@@ -184,6 +191,10 @@ def main():
         for sample in link_stats_reader.take():
             if sample.info.valid:
                 latest_link_stats[str(sample.data["peer_router"])] = sample.data
+
+        for sample in thresholds_reader.take():
+            if sample.info.valid:
+                latest_thresholds = sample.data
 
         for sample in team_reader.take():
             if not sample.info.valid:

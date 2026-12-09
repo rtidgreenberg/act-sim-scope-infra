@@ -5,10 +5,37 @@
 #include <rti/pub/WriteParams.hpp>
 
 #include <algorithm>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
+#include <sys/resource.h>
 
 namespace act_rs {
 namespace {
+
+uint64_t process_cpu_us() {
+    struct rusage ru{};
+    if (getrusage(RUSAGE_SELF, &ru) != 0) return 0;
+    const uint64_t user = static_cast<uint64_t>(ru.ru_utime.tv_sec) * 1000000ULL +
+                          static_cast<uint64_t>(ru.ru_utime.tv_usec);
+    const uint64_t sys = static_cast<uint64_t>(ru.ru_stime.tv_sec) * 1000000ULL +
+                         static_cast<uint64_t>(ru.ru_stime.tv_usec);
+    return user + sys;
+}
+
+uint64_t process_rss_kib() {
+    std::ifstream status("/proc/self/status");
+    std::string line;
+    while (std::getline(status, line)) {
+        if (line.compare(0, 6, "VmRSS:") == 0) {
+            std::istringstream in(line.substr(6));
+            uint64_t kib = 0;
+            if (in >> kib) return kib;
+        }
+    }
+    struct rusage ru{};
+    return getrusage(RUSAGE_SELF, &ru) == 0 ? static_cast<uint64_t>(ru.ru_maxrss) : 0;
+}
 
 int64_t unix_ns() {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -381,6 +408,12 @@ void GatewayMonitor::check_deadline() {
     if (status_callbacks_->health_missing) status_callbacks_->health_missing(key);
 }
 
+void GatewayMonitor::record_dispatch_us(uint32_t elapsed_us) {
+    ++dispatch_count_;
+    dispatch_sum_us_ += elapsed_us;
+    if (elapsed_us > dispatch_max_us_) dispatch_max_us_ = elapsed_us;
+}
+
 void GatewayMonitor::tick() {
     const auto requests = control_replier_->take_requests();
     for (const auto& sample : requests) {
@@ -433,6 +466,46 @@ void GatewayMonitor::tick() {
         diagnostics.send_timestamp = health.send_timestamp;
         diagnostics.state_revision = revision_;
         diagnostics.routes = state.routes;
+        const uint64_t cpu_us = process_cpu_us();
+        if (last_cpu_wall_.time_since_epoch().count() > 0 && cpu_us >= last_cpu_us_) {
+            const auto wall_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                    now - last_cpu_wall_).count();
+            if (wall_us > 0) {
+                diagnostics.process_cpu_pct =
+                        100.0 * static_cast<double>(cpu_us - last_cpu_us_) / static_cast<double>(wall_us);
+            }
+        }
+        last_cpu_us_ = cpu_us;
+        last_cpu_wall_ = now;
+        diagnostics.process_rss_kib = process_rss_kib();
+        diagnostics.dispatch_avg_us = dispatch_count_
+                ? static_cast<uint32_t>(dispatch_sum_us_ / dispatch_count_) : 0;
+        diagnostics.dispatch_max_us = dispatch_max_us_;
+        dispatch_count_ = 0;
+        dispatch_sum_us_ = 0;
+        dispatch_max_us_ = 0;
+        uint32_t writer_q = 0;
+        uint32_t reader_q = 0;
+        for (const auto& family : model_.families()) {
+            try {
+                auto w = route_.output<Data>("wan_out_" + family).dds_data_writer();
+                const auto wst = w.extensions().reliable_writer_cache_changed_status();
+                if (wst.unacknowledged_sample_count() > 0) {
+                    writer_q += static_cast<uint32_t>(wst.unacknowledged_sample_count());
+                }
+            } catch (const std::exception&) {
+            }
+            try {
+                auto r = route_.input<Data>("wan_in_" + family).dds_data_reader();
+                const auto rst = r.extensions().datareader_cache_status();
+                if (rst.sample_count() > 0) {
+                    reader_q += static_cast<uint32_t>(rst.sample_count());
+                }
+            } catch (const std::exception&) {
+            }
+        }
+        diagnostics.wan_writer_queue_depth = writer_q;
+        diagnostics.wan_reader_queue_depth = reader_q;
         publish_diagnostics(diagnostics);
         last_heartbeat_ = now;
     }

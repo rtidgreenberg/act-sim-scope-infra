@@ -60,6 +60,7 @@ static void fill_member(Data& data, const Index& index, const Type& type, uint32
     case Kind::INT_64_TYPE: data.value<int64_t>(index, -9876543210123LL - seed); break;
     case Kind::UINT_64_TYPE: data.value<uint64_t>(index, (uint64_t(1) << 60) + seed); break;
     case Kind::FLOAT_32_TYPE: data.value<float>(index, 12.5f + seed); break;
+    case Kind::FLOAT_64_TYPE: data.value<double>(index, 12.25 + static_cast<double>(seed)); break;
     case Kind::ENUMERATION_TYPE: data.value<int32_t>(index, 1); break;
     case Kind::STRUCTURE_TYPE:
     case Kind::SEQUENCE_TYPE: {

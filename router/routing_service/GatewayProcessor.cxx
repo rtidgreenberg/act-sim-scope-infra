@@ -374,6 +374,7 @@ private:
     }
 
     void pump(Route& route) {
+        const auto pump_start = std::chrono::steady_clock::now();
         std::vector<ControlObservation> control_observations;
         if (monitor_) {
             try {
@@ -478,6 +479,11 @@ private:
                     consume_native(reader, "RouterHealth", forward, observe_status);
             }
             for (const auto& observation : control_observations) observe_control(route, observation);
+        }
+        if (monitor_) {
+            const auto elapsed_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - pump_start).count();
+            monitor_->record_dispatch_us(elapsed_us > 0 ? static_cast<uint32_t>(elapsed_us) : 0);
         }
     }
 

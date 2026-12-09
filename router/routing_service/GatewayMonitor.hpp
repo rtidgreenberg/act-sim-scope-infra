@@ -20,6 +20,7 @@ public:
                    GatewayPorts* ports = nullptr);
     ~GatewayMonitor();
     void tick();
+    void record_dispatch_us(uint32_t elapsed_us);
     void received(const std::string& family, const Data& frame, const dds::sub::SampleInfo& info);
     void forwarded(const std::string& topic, bool source, bool valid);
     void failed(const std::string& topic, bool source, const std::string& error, bool timeout);
@@ -73,6 +74,11 @@ private:
     std::chrono::steady_clock::time_point last_status_{};
     std::chrono::steady_clock::time_point last_heartbeat_{};
     std::chrono::steady_clock::time_point last_links_{};
+    std::chrono::steady_clock::time_point last_cpu_wall_{};
+    uint64_t last_cpu_us_ = 0;
+    uint64_t dispatch_count_ = 0;
+    uint64_t dispatch_sum_us_ = 0;
+    uint32_t dispatch_max_us_ = 0;
     uint64_t revision_ = 1;
     uint64_t heartbeat_ = 0;
     uint64_t diagnostics_ = 0;
