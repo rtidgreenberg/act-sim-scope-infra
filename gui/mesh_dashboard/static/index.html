@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Connext MESH</title>
+<title>Connext ACT</title>
 <style>
   html, body { margin: 0; padding: 0; min-height: 900px; height: 100%; background: #14181f; color: #e6e8eb;
                font-family: -apple-system, "Segoe UI", Roboto, sans-serif; }
@@ -11,7 +11,8 @@
            background: #1c222c; border-bottom: 1px solid #2c3542; border-right: 1px solid #2c3542;
            font-size: 20px; font-weight: 700; white-space: nowrap; }
   #title .brand-connext { color: #2b8cee; }
-  #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; }
+  #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; display: inline-flex; align-items: center; }
+  #title .brand-a { width: 16px; height: 15px; margin-right: 1px; vertical-align: 0; display: inline-block; }
   #app-tabs { position: fixed; top: 0; left: 240px; z-index: 12; display: flex; height: 52px;
                max-width: calc(100vw - 240px); overflow-x: auto; box-sizing: border-box;
                background: #1c222c; border-bottom: 1px solid #2c3542; }
@@ -128,6 +129,18 @@
   #legend .arrow.dashed::after { border-left: 6px solid; border-left-color: inherit; }
   #topology-controls label { display: inline-flex; align-items: center; gap: 6px; color: #d5d9df; }
   #topology-controls input { margin: 0; accent-color: #3aa655; }
+  #topology-controls select { background: #14181f; color: #e2e8f0; border: 1px solid #3a4a61; border-radius: 4px; padding: 3px 7px; font: 600 12px inherit; cursor: pointer; }
+  #traffic-panel .tp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #2c3542; background: #161c25; flex-wrap: wrap; }
+  #traffic-panel .tp-mode-tabs { display: inline-flex; gap: 4px; }
+  #traffic-panel .tp-mode-tab { background: transparent; color: #94a3b8; border: 1px solid #334155; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; }
+  #traffic-panel .tp-mode-tab:hover { color: #f8fafc; border-color: #64748b; }
+  #traffic-panel .tp-mode-tab[aria-selected="true"] { background: #0369a1; color: #ffffff; border-color: #38bdf8; }
+  #traffic-panel .tp-toolbar-right { display: inline-flex; align-items: center; gap: 8px; }
+  #traffic-panel .tp-scope-select { background: #111824; color: #e2e8f0; border: 1px solid #3a4a61; border-radius: 4px; padding: 3px 8px; font-size: 11px; }
+  #traffic-panel .tp-close { background: transparent; color: #94a3b8; border: 0; font-size: 16px; cursor: pointer; padding: 0 4px; line-height: 1; }
+  #traffic-panel .tp-close:hover { color: #ffffff; }
+  #traffic-panel .tp-channel-view { padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; }
+  #traffic-panel .tp-channel-view[hidden], #traffic-panel .tp-domain[hidden] { display: none; }
   /* Fixed team legend entries are clickable filters. */
   #team-legend span:hover { color: #fff; }
   #team-legend span.active { background: #2c3542; font-weight: 600; }
@@ -556,7 +569,7 @@
 </style>
 </head>
 <body>
-<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh">MESH</span></div>
+<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh" aria-label="ACT"><svg class="brand-a" viewBox="0 0 18 16" aria-hidden="true"><polygon points="7.3,0.5 10.7,0.5 17.5,15.5 13.9,15.5 9,4.3 4.1,15.5 0.5,15.5" fill="currentColor"/></svg>CT</span></div>
 <nav id="app-tabs" aria-label="Operator workspace">
   <button type="button" data-tab="mesh" aria-selected="true">Graph</button>
   <button type="button" data-tab="mission" aria-selected="false">Mission</button>
@@ -569,13 +582,21 @@
 <div id="topology-controls">
   <label><input id="toggle-direct-links" type="checkbox" checked> direct links</label>
   <label><input id="toggle-relayed-links" type="checkbox" checked> relayed links</label>
-  <label><input id="toggle-infrastructure-stats" type="checkbox"> infrastructure stats</label>
+  <label style="margin-left:4px;">Bottom chart:
+    <select id="bottom-chart-select" aria-label="Bottom chart view">
+      <option value="none" selected>Hidden</option>
+      <option value="delivery">Channel Delivery (%)</option>
+      <option value="recovery">Recovery Time (ms)</option>
+      <option value="traffic">WAN Traffic (kbps)</option>
+    </select>
+  </label>
+  <input id="toggle-infrastructure-stats" type="checkbox" hidden>
 </div>
 <div id="right-panel">
 <div id="legend">
   <span><span class="legend-line" style="background:#75c991"></span> Healthy</span>
-  <span><span class="legend-line" style="background:#e0b84d"></span> Drops / Loss</span>
-  <span><span class="legend-line" style="background:#ff9138"></span> Retry / Backlog</span>
+  <span><span class="legend-line" style="background:#e0b84d"></span> Low degradation</span>
+  <span><span class="legend-line" style="background:#ff9138"></span> Medium degradation</span>
   <span><span class="legend-line" style="background:#e6553a"></span> Timed out</span>
   <span><span class="legend-line" style="background:#8a94a6"></span> Direct</span>
   <span><span class="legend-line dashed" style="border-color:#8a94a6"></span> Relayed</span>
@@ -621,9 +642,9 @@
           <button type="button" id="gw-export-btn" class="gw-btn subtle">Export Bundle (.tar.gz)</button>
         </div>
       </div>
-      <div class="gw-sys-band" aria-label="Shared system and WAN settings">
-        <div class="gw-band-title">System / WAN Settings (shared across Platform &amp; C2)</div>
-        <div class="gw-grid" style="margin:0;">
+      <details class="gw-sys-band" aria-label="Shared system and WAN settings">
+        <summary class="gw-band-title" style="cursor:pointer;margin:0;user-select:none;">System / WAN Settings (shared across Platform &amp; C2)</summary>
+        <div class="gw-grid" style="margin:10px 0 0;">
           <label class="gw-field">Radio Preset
             <select id="gw-preset"></select>
           </label>
@@ -643,7 +664,27 @@
             <input id="gw-wan-peers" type="text" placeholder="fd42:88::1, fd42:88::2">
           </label>
         </div>
-      </div>
+      </details>
+      <details class="gw-sys-band" style="border-left-color:#facc15;" aria-label="Link degradation thresholds">
+        <summary class="gw-band-title" style="cursor:pointer;margin:0;user-select:none;color:#fde68a;">Link Degradation Thresholds (DDS <code>GwLinkThresholds</code>)</summary>
+        <div style="margin-top:10px;">
+          <div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+            <button type="button" id="gw-save-thresholds-btn" class="gw-btn" style="padding:4px 10px;">Publish Thresholds</button>
+          </div>
+          <div class="gw-grid" style="margin:0 0 8px;grid-template-columns:repeat(4,minmax(140px,1fr));">
+            <label class="gw-field" style="color:#facc15;">Low: Wire Loss (%) <input id="gw-thr-low-loss" type="number" min="0" max="99" step="1" value="5"></label>
+            <label class="gw-field" style="color:#facc15;">Low: NACKs / int <input id="gw-thr-low-nacks" type="number" min="0" max="999" value="1"></label>
+            <label class="gw-field" style="color:#facc15;">Low: Backlog <input id="gw-thr-low-uncomm" type="number" min="0" max="999" value="1"></label>
+            <label class="gw-field" style="color:#facc15;">Low: RTT (ms) <input id="gw-thr-low-rtt" type="number" min="1" max="59000" value="350"></label>
+          </div>
+          <div class="gw-grid" style="margin:0;grid-template-columns:repeat(4,minmax(140px,1fr));">
+            <label class="gw-field" style="color:#fb923c;">Medium: Wire Loss (%) <input id="gw-thr-med-loss" type="number" min="1" max="100" step="1" value="25"></label>
+            <label class="gw-field" style="color:#fb923c;">Medium: NACKs / int <input id="gw-thr-med-nacks" type="number" min="1" max="1000" value="3"></label>
+            <label class="gw-field" style="color:#fb923c;">Medium: Backlog <input id="gw-thr-med-uncomm" type="number" min="1" max="1000" value="5"></label>
+            <label class="gw-field" style="color:#fb923c;">Medium: RTT (ms) <input id="gw-thr-med-rtt" type="number" min="2" max="60000" value="750"></label>
+          </div>
+        </div>
+      </details>
       <div class="gw-role-tabs" role="tablist" aria-label="Gateway role configuration">
         <button type="button" id="gw-role-tab-platform" class="gw-role-tab" role="tab" aria-selected="true" data-role="platform">1. Platform Gateway</button>
         <button type="button" id="gw-role-tab-control" class="gw-role-tab" role="tab" aria-selected="false" data-role="control">2. C2 (Control) Gateway</button>
@@ -912,10 +953,10 @@
 <script src="vendor/vis-network.min.js"></script>
 <script src="traffic_rates.js?v=20261203-tx-validity"></script>
 <script src="platform_restart.js?v=20261203-shared-restarts"></script>
-<script src="mesh_graph.js?v=20261208-link-inspector-v2"></script>
-<script src="traffic_chart.js?v=20261208-no-accounting-banner"></script>
+<script src="mesh_graph.js?v=20261209-link-thresholds-v2"></script>
+<script src="traffic_chart.js?v=20261209-channel-delivery-v2"></script>
   <script src="operator_tabs.js?v=20261208-gw-topics-v1"></script>
-<script src="config_tab.js?v=20261208-gw-shared-sys-v2"></script>
+<script src="config_tab.js?v=20261209-link-thresholds-v1"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>
 <script src="mission.js?v=20261112-boat-selection-v1"></script>
 </body>

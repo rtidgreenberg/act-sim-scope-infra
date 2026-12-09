@@ -21,15 +21,62 @@
   const graphEl = document.getElementById("graph");
   const statusbarEl = document.getElementById("statusbar");
   const infraToggle = document.getElementById("toggle-infrastructure-stats");
+  const chartSelect = document.getElementById("bottom-chart-select");
   let showInfrastructure = false;
+  let activeChartMode = "none"; // "none" | "delivery" | "recovery" | "traffic"
   if (!panel) return;
   panel.hidden = true;
+
+  const CHANNEL_SPECS = [
+    { key: "High_Event", label: "High_Event", color: "#f97316", dashed: false, reliable: true },
+    { key: "High_State", label: "High_State", color: "#fbbf24", dashed: false, reliable: true },
+    { key: "High_Periodic", label: "High_Periodic", color: "#fb7185", dashed: false, reliable: false },
+    { key: "Low_Event", label: "Low_Event", color: "#38bdf8", dashed: true, reliable: true },
+    { key: "Low_State", label: "Low_State", color: "#60a5fa", dashed: true, reliable: true },
+    { key: "Low_Periodic", label: "Low_Periodic", color: "#818cf8", dashed: true, reliable: false },
+  ];
+
+  // Shared top toolbar inside #traffic-panel
+  const toolbar = document.createElement("div");
+  toolbar.className = "tp-toolbar";
+  toolbar.innerHTML =
+    `<div class="tp-mode-tabs" role="tablist" aria-label="Bottom chart mode">` +
+      `<button type="button" class="tp-mode-tab" data-mode="delivery" role="tab" aria-selected="false">Channel Delivery (%)</button>` +
+      `<button type="button" class="tp-mode-tab" data-mode="recovery" role="tab" aria-selected="false">Recovery Time (ms)</button>` +
+      `<button type="button" class="tp-mode-tab" data-mode="traffic" role="tab" aria-selected="false">WAN Traffic (kbps)</button>` +
+    `</div>` +
+    `<div class="tp-toolbar-right">` +
+      `<select class="tp-scope-select" aria-label="Filter chart by link"><option value="all">All links</option></select>` +
+      `<button type="button" class="tp-close" title="Hide chart" aria-label="Hide chart">×</button>` +
+    `</div>`;
+  panel.appendChild(toolbar);
+
+  const modeButtons = Array.from(toolbar.querySelectorAll(".tp-mode-tab"));
+  const scopeSelect = toolbar.querySelector(".tp-scope-select");
+  const closeBtn = toolbar.querySelector(".tp-close");
+
+  // Channel Delivery (%) and Recovery Time (ms) view
+  const channelView = document.createElement("div");
+  channelView.className = "tp-channel-view";
+  channelView.hidden = true;
+  const channelLegend = document.createElement("div");
+  channelLegend.className = "tp-subplot-label";
+  const channelCanvas = document.createElement("canvas");
+  channelCanvas.height = 132;
+  channelCanvas.title = "Per-channel rolling 30s delivery completion (%) / recovery latency (ms)";
+  channelView.append(channelLegend, channelCanvas);
+  panel.appendChild(channelView);
+
+  const DELIVERY_HISTORY_LIMIT = 150;
+  const deliveryHistory = []; // [{ts, byScope: {all: {...}, "A|B": {...}}}]
+  let selectedLinkScope = "all";
+  let knownScopes = [];
 
   function syncGraphBottomToPanel() {
     if (!graphEl) return;
     const statusHeight = statusbarEl ? statusbarEl.getBoundingClientRect().height : 0;
     panel.style.bottom = `${Math.ceil(statusHeight)}px`;
-    const panelHeight = panel.children.length ? panel.getBoundingClientRect().height : 0;
+    const panelHeight = !panel.hidden && panel.children.length ? panel.getBoundingClientRect().height : 0;
     const bottom = Math.max(0, Math.ceil(panelHeight + statusHeight));
     graphEl.style.bottom = `${bottom}px`;
     document.documentElement.style.setProperty("--mesh-bottom-inset", `${bottom}px`);
@@ -44,6 +91,7 @@
 
     const el = document.createElement("div");
     el.className = "tp-domain";
+    el.hidden = activeChartMode !== "traffic";
 
     const combinedSubplot = document.createElement("div");
     combinedSubplot.className = "tp-subplot";
@@ -408,19 +456,235 @@
     }
   }
 
-  window.addEventListener("resize", syncGraphBottomToPanel);
+  function setChartMode(mode) {
+    activeChartMode = (mode === "delivery" || mode === "recovery" || mode === "traffic") ? mode : "none";
+    showInfrastructure = activeChartMode === "traffic";
+    if (infraToggle && infraToggle.checked !== showInfrastructure) {
+      infraToggle.checked = showInfrastructure;
+      infraToggle.dispatchEvent(new Event("change"));
+    }
+    if (chartSelect && chartSelect.value !== activeChartMode) chartSelect.value = activeChartMode;
+    panel.hidden = activeChartMode === "none";
+    modeButtons.forEach(btn => btn.setAttribute("aria-selected", String(btn.dataset.mode === activeChartMode)));
+    scopeSelect.hidden = activeChartMode === "traffic";
+    channelView.hidden = !(activeChartMode === "delivery" || activeChartMode === "recovery");
+    domains.forEach(entry => {
+      entry.el.hidden = activeChartMode !== "traffic";
+      if (activeChartMode === "traffic") redraw(entry);
+    });
+    if (activeChartMode === "delivery" || activeChartMode === "recovery") {
+      refreshDeliveryHistory().then(drawChannelChart);
+    }
+    syncGraphBottomToPanel();
+  }
+
+  modeButtons.forEach(btn => btn.addEventListener("click", () => setChartMode(btn.dataset.mode)));
+  closeBtn.addEventListener("click", () => setChartMode("none"));
+  if (chartSelect) {
+    chartSelect.addEventListener("change", () => setChartMode(chartSelect.value));
+  }
+  scopeSelect.addEventListener("change", () => {
+    selectedLinkScope = scopeSelect.value || "all";
+    drawChannelChart();
+  });
+
+  function pairScopeKey(a, b) {
+    return a < b ? `${a}|${b}` : `${b}|${a}`;
+  }
+
+  function aggregateDeliveryRows(rows) {
+    const scopes = { all: {} };
+    const scopeNames = new Set();
+    for (const row of rows || []) {
+      if (row.coverage_complete !== true) continue;
+      const topic = row.topic;
+      if (!CHANNEL_SPECS.some(c => c.key === topic)) continue;
+      const src = row.source || "";
+      const dst = row.recipient || "";
+      const keys = ["all"];
+      if (src && dst) {
+        const pkey = pairScopeKey(src, dst);
+        keys.push(pkey);
+        scopeNames.add(pkey);
+      }
+      for (const k of keys) {
+        const map = scopes[k] || (scopes[k] = {});
+        const cur = map[topic] || (map[topic] = { settled: 0, rx: 0, recSamples: 0, recWeightedMs: 0 });
+        cur.settled += Number(row.settled || 0);
+        cur.rx += Number(row.settled_received || 0);
+        const rec = Number(row.recovered_samples || 0);
+        if (rec > 0 && Number.isFinite(row.avg_recovery_ms)) {
+          cur.recSamples += rec;
+          cur.recWeightedMs += rec * Number(row.avg_recovery_ms);
+        }
+      }
+    }
+    const result = {};
+    for (const [scopeKey, topicMap] of Object.entries(scopes)) {
+      result[scopeKey] = {};
+      for (const [topic, agg] of Object.entries(topicMap)) {
+        result[scopeKey][topic] = {
+          pct: agg.settled > 0 ? Math.min(100, Math.max(0, (100 * agg.rx) / agg.settled)) : null,
+          recoveryMs: agg.recSamples > 0 ? agg.recWeightedMs / agg.recSamples : null,
+          settled: agg.settled,
+          recSamples: agg.recSamples,
+        };
+      }
+    }
+    return { byScope: result, scopeNames: Array.from(scopeNames).sort() };
+  }
+
+  function syncScopeOptions(names) {
+    const joined = names.join(",");
+    if (joined === knownScopes.join(",")) return;
+    knownScopes = names;
+    const prev = selectedLinkScope;
+    scopeSelect.replaceChildren();
+    const allOpt = document.createElement("option");
+    allOpt.value = "all";
+    allOpt.textContent = "All links";
+    scopeSelect.appendChild(allOpt);
+    for (const key of names) {
+      const [a, b] = key.split("|");
+      const opt = document.createElement("option");
+      opt.value = key;
+      opt.textContent = `${a} ↔ ${b}`;
+      scopeSelect.appendChild(opt);
+    }
+    selectedLinkScope = names.includes(prev) ? prev : "all";
+    scopeSelect.value = selectedLinkScope;
+  }
+
+  let deliveryRefreshing = false;
+  async function refreshDeliveryHistory() {
+    if (deliveryRefreshing) return;
+    deliveryRefreshing = true;
+    try {
+      const resp = await fetch("/api/delivery_stats?window_ms=30000", { cache: "no-store" });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      const { byScope, scopeNames } = aggregateDeliveryRows(data.rows || []);
+      syncScopeOptions(scopeNames);
+      deliveryHistory.push({ ts: Date.now(), byScope });
+      if (deliveryHistory.length > DELIVERY_HISTORY_LIMIT) deliveryHistory.shift();
+      if (activeChartMode === "delivery" || activeChartMode === "recovery") drawChannelChart();
+    } catch (_err) {
+      // keep existing history on transient fetch error
+    } finally {
+      deliveryRefreshing = false;
+    }
+  }
+
+  function drawChannelChart() {
+    if (activeChartMode !== "delivery" && activeChartMode !== "recovery") return;
+    const isRecovery = activeChartMode === "recovery";
+    const specs = isRecovery ? CHANNEL_SPECS.filter(s => s.reliable) : CHANNEL_SPECS;
+    const latest = deliveryHistory.length ? (deliveryHistory[deliveryHistory.length - 1].byScope[selectedLinkScope] || {}) : {};
+
+    channelLegend.innerHTML = specs.map(spec => {
+      const m = latest[spec.key];
+      const valText = isRecovery
+        ? (m && m.recoveryMs != null ? `${Math.round(m.recoveryMs)} ms` : "no retries")
+        : (m && m.pct != null ? `${m.pct.toFixed(1)}%` : "idle");
+      return `<span style="color:${spec.color}">${spec.label} <span class="tp-subplot-average">${valText}</span></span>`;
+    }).join("");
+
+    const dpr = window.devicePixelRatio || 1;
+    const width = Math.max(300, Math.floor(channelCanvas.clientWidth || panel.clientWidth - 24));
+    const height = 132;
+    if (channelCanvas.width !== Math.floor(width * dpr) || channelCanvas.height !== Math.floor(height * dpr)) {
+      channelCanvas.width = Math.floor(width * dpr);
+      channelCanvas.height = Math.floor(height * dpr);
+    }
+    const ctx = channelCanvas.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, width, height);
+
+    const padL = 44, padR = 12, padT = 10, padB = 20;
+    const plotW = Math.max(10, width - padL - padR);
+    const plotH = Math.max(10, height - padT - padB);
+
+    let maxY = isRecovery ? 1000 : 100;
+    if (isRecovery) {
+      for (const pt of deliveryHistory) {
+        const sc = pt.byScope[selectedLinkScope] || {};
+        for (const spec of specs) {
+          const v = sc[spec.key]?.recoveryMs;
+          if (Number.isFinite(v) && v > maxY) maxY = v;
+        }
+      }
+      maxY = Math.ceil(maxY / 500) * 500;
+    }
+
+    ctx.strokeStyle = GRID_COLOR;
+    ctx.lineWidth = 1;
+    ctx.fillStyle = TEXT_COLOR;
+    ctx.font = "10px sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const ticks = isRecovery ? [0, maxY / 2, maxY] : [0, 50, 100];
+    for (const tick of ticks) {
+      const y = padT + plotH * (1 - tick / maxY);
+      ctx.beginPath();
+      ctx.moveTo(padL, y);
+      ctx.lineTo(width - padR, y);
+      ctx.stroke();
+      ctx.fillText(isRecovery ? `${Math.round(tick)}ms` : `${tick}%`, padL - 6, y);
+    }
+
+    const n = deliveryHistory.length;
+    if (n > 0) {
+      const xFor = i => padL + (n === 1 ? plotW : (i / (n - 1)) * plotW);
+      for (const spec of specs) {
+        ctx.save();
+        ctx.strokeStyle = spec.color;
+        ctx.lineWidth = spec.dashed ? 1.8 : 2.4;
+        if (spec.dashed) ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        let started = false;
+        for (let i = 0; i < n; i++) {
+          const entry = deliveryHistory[i].byScope[selectedLinkScope]?.[spec.key];
+          const val = isRecovery ? entry?.recoveryMs : entry?.pct;
+          if (val == null || !Number.isFinite(val)) {
+            started = false;
+            continue;
+          }
+          const x = xFor(i);
+          const y = padT + plotH * (1 - Math.max(0, Math.min(maxY, val)) / maxY);
+          if (!started) { ctx.moveTo(x, y); started = true; }
+          else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      const firstTs = new Date(deliveryHistory[0].ts).toISOString().slice(11, 19);
+      const lastTs = new Date(deliveryHistory[n - 1].ts).toISOString().slice(11, 19);
+      ctx.fillStyle = TEXT_COLOR;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      ctx.fillText(firstTs + "Z", padL, padT + plotH + 5);
+      ctx.textAlign = "right";
+      ctx.fillText(lastTs + "Z", width - padR, padT + plotH + 5);
+    }
+    ctx.restore();
+  }
+
+  window.addEventListener("resize", () => {
+    if (activeChartMode === "delivery" || activeChartMode === "recovery") drawChannelChart();
+    syncGraphBottomToPanel();
+  });
   if (infraToggle) {
     infraToggle.checked = false;
     infraToggle.addEventListener("change", () => {
-      showInfrastructure = infraToggle.checked;
-      panel.hidden = !showInfrastructure;
-      domains.forEach(redraw);
-      syncGraphBottomToPanel();
+      setChartMode(infraToggle.checked ? "traffic" : "none");
     });
   }
+  refreshDeliveryHistory();
   setInterval(() => {
     refreshTraffic();
-    domains.forEach(redraw);
+    refreshDeliveryHistory();
+    if (activeChartMode === "traffic") domains.forEach(redraw);
     syncGraphBottomToPanel();
   }, 2000);
   syncGraphBottomToPanel();

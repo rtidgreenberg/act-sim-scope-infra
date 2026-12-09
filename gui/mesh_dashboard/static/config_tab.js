@@ -669,14 +669,79 @@
     });
   }
 
+  const thrFields = {
+    low_loss_pct: document.getElementById("gw-thr-low-loss"),
+    low_nacks_per_interval: document.getElementById("gw-thr-low-nacks"),
+    low_uncommitted: document.getElementById("gw-thr-low-uncomm"),
+    low_rtt_ms: document.getElementById("gw-thr-low-rtt"),
+    medium_loss_pct: document.getElementById("gw-thr-med-loss"),
+    medium_nacks_per_interval: document.getElementById("gw-thr-med-nacks"),
+    medium_uncommitted: document.getElementById("gw-thr-med-uncomm"),
+    medium_rtt_ms: document.getElementById("gw-thr-med-rtt"),
+  };
+  const saveThresholdsBtn = document.getElementById("gw-save-thresholds-btn");
+
+  function fillThresholds(data) {
+    if (!data || typeof data !== "object") return;
+    for (const [key, input] of Object.entries(thrFields)) {
+      if (input && data[key] != null) input.value = data[key];
+    }
+  }
+
+  async function loadThresholds() {
+    try {
+      const resp = await fetch("/api/link_thresholds", { cache: "no-store" });
+      if (resp.ok) fillThresholds(await resp.json());
+    } catch (_err) {
+      // keep defaults
+    }
+  }
+
+  window.addEventListener("act-dashboard-message", ({ detail: msg }) => {
+    if (msg && msg.type === "link_thresholds" && msg.data) fillThresholds(msg.data);
+  });
+
+  if (saveThresholdsBtn) {
+    saveThresholdsBtn.addEventListener("click", async () => {
+      saveThresholdsBtn.disabled = true;
+      const body = {};
+      for (const [key, input] of Object.entries(thrFields)) {
+        if (input) body[key] = Number(input.value);
+      }
+      try {
+        const resp = await fetch("/api/link_thresholds", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+          setBuilderStatus(`Threshold update rejected: ${data.error || resp.status}`, "error");
+          return;
+        }
+        fillThresholds(data);
+        setBuilderStatus(
+          `Published GwLinkThresholds rev ${data.revision}: Yellow (${data.low_loss_pct}% / ${data.low_nacks_per_interval} NACK / ${data.low_rtt_ms}ms), Orange (${data.medium_loss_pct}% / ${data.medium_nacks_per_interval} NACK / ${data.medium_rtt_ms}ms).`,
+          "ok"
+        );
+      } catch (err) {
+        setBuilderStatus(`Failed to publish thresholds: ${err.message}`, "error");
+      } finally {
+        saveThresholdsBtn.disabled = false;
+      }
+    });
+  }
+
   window.addEventListener("act-workspace-change", event => {
     if (event.detail.name === "config") {
       load();
+      loadThresholds();
       if (!draft) loadDraft();
     }
   });
   refresh.addEventListener("click", () => {
     load();
+    loadThresholds();
     loadDraft();
   });
 })();

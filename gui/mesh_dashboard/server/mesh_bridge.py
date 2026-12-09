@@ -98,6 +98,21 @@ MESH_STATUS_TOPIC = "GwMeshStatus"
 MESH_STATUS_TYPE = "RouterMeshStatus"
 LINK_STATS_TOPIC = "GwLinkStats"
 LINK_STATS_TYPE = "RouterLinkStats"
+LINK_THRESHOLDS_TOPIC = "GwLinkThresholds"
+LINK_THRESHOLDS_TYPE = "LinkDegradationThresholds"
+DEFAULT_LINK_THRESHOLDS = {
+    "scope": "fleet",
+    "low_loss_pct": 5.0,
+    "low_nacks_per_interval": 1,
+    "low_uncommitted": 1,
+    "low_rtt_ms": 350,
+    "medium_loss_pct": 25.0,
+    "medium_nacks_per_interval": 3,
+    "medium_uncommitted": 5,
+    "medium_rtt_ms": 750,
+    "revision": 1,
+    "updated_at_ms": 0,
+}
 TEAM_ASSIGNMENT_TOPIC = "Team"
 TEAM_ASSIGNMENT_TYPE = "TeamAssignment"
 STATUS_MODE_TOPIC = "ActPlatformStatusMode"
@@ -319,6 +334,12 @@ class DdsBridge:
             subscriber, link_stats_topic, link_stats_qos)
         self.link_stats_cache = {}
         self.link_stats_received_at = {}
+        self.link_thresholds_type = qp.type(LINK_THRESHOLDS_TYPE)
+        link_thresholds_topic = dds.DynamicData.Topic(
+            self.participant, LINK_THRESHOLDS_TOPIC, self.link_thresholds_type)
+        self.link_thresholds_reader = dds.DynamicData.DataReader(
+            subscriber, link_thresholds_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"))
+        self.link_thresholds_cache = dict(DEFAULT_LINK_THRESHOLDS)
         self.team_topic = dds.DynamicData.Topic(self.participant, TEAM_ASSIGNMENT_TOPIC, team_type)
         ack_topic = dds.DynamicData.Topic(
             self.participant, CONTROL_COMMAND_ACK_TOPIC, control_command_ack_type)
@@ -393,6 +414,9 @@ class DdsBridge:
             publisher, self.scenario_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
         self.writer = dds.DynamicData.DataWriter(
             publisher, self.team_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state"))
+        self.link_thresholds_writer = dds.DynamicData.DataWriter(
+            publisher, link_thresholds_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state"))
+        self.publish_link_thresholds(DEFAULT_LINK_THRESHOLDS)
         command_topic = dds.DynamicData.Topic(
             self.participant, CONTROL_COMMAND_TOPIC, control_command_type)
         self.command_writer = dds.DynamicData.DataWriter(
@@ -442,6 +466,13 @@ class DdsBridge:
                     sample = json.loads(data.to_json())
                     self._record_report("ContactReport", sample)
                     self.record_scenario_report(sample)
+            if hasattr(self, "link_thresholds_reader") and self.link_thresholds_reader is not None:
+                for data, info in self.link_thresholds_reader.take():
+                    if info.valid:
+                        sample = json.loads(data.to_json())
+                        with self.cache_lock:
+                            self.link_thresholds_cache = sample
+                        self._broadcast({"type": "link_thresholds", "data": sample})
 
             for level, topic_name, reader in self.platform_readers:
                 for data, info in reader.take():
@@ -624,6 +655,52 @@ class DdsBridge:
         if self._report_run(node) != run:
             raise MissionConflict("C2 audit run changed; refresh the selection")
         return snapshot
+
+    def link_thresholds_snapshot(self):
+        with self.cache_lock:
+            return dict(getattr(self, "link_thresholds_cache", DEFAULT_LINK_THRESHOLDS))
+
+    def publish_link_thresholds(self, body):
+        if not isinstance(body, dict):
+            raise ValueError("Expected JSON object")
+        cur = self.link_thresholds_snapshot()
+        low_loss = float(body.get("low_loss_pct", cur["low_loss_pct"]))
+        med_loss = float(body.get("medium_loss_pct", cur["medium_loss_pct"]))
+        low_nacks = int(body.get("low_nacks_per_interval", cur["low_nacks_per_interval"]))
+        med_nacks = int(body.get("medium_nacks_per_interval", cur["medium_nacks_per_interval"]))
+        low_uncomm = int(body.get("low_uncommitted", cur["low_uncommitted"]))
+        med_uncomm = int(body.get("medium_uncommitted", cur["medium_uncommitted"]))
+        low_rtt = int(body.get("low_rtt_ms", cur["low_rtt_ms"]))
+        med_rtt = int(body.get("medium_rtt_ms", cur["medium_rtt_ms"]))
+        if not (0.0 <= low_loss < med_loss <= 100.0):
+            raise ValueError("loss thresholds must satisfy 0 <= low_loss_pct < medium_loss_pct <= 100")
+        if not (0 <= low_nacks < med_nacks <= 10000):
+            raise ValueError("NACK thresholds must satisfy 0 <= low_nacks_per_interval < medium_nacks_per_interval")
+        if not (0 <= low_uncomm < med_uncomm <= 10000):
+            raise ValueError("uncommitted thresholds must satisfy 0 <= low_uncommitted < medium_uncommitted")
+        if not (1 <= low_rtt < med_rtt <= 60000):
+            raise ValueError("RTT thresholds must satisfy 1 <= low_rtt_ms < medium_rtt_ms <= 60000")
+        updated = {
+            "scope": str(body.get("scope") or "fleet"),
+            "low_loss_pct": low_loss,
+            "low_nacks_per_interval": low_nacks,
+            "low_uncommitted": low_uncomm,
+            "low_rtt_ms": low_rtt,
+            "medium_loss_pct": med_loss,
+            "medium_nacks_per_interval": med_nacks,
+            "medium_uncommitted": med_uncomm,
+            "medium_rtt_ms": med_rtt,
+            "revision": int(cur.get("revision", 0)) + 1,
+            "updated_at_ms": int(time.time() * 1000),
+        }
+        sample = dds.DynamicData(self.link_thresholds_type)
+        for k, v in updated.items():
+            sample[k] = v
+        self.link_thresholds_writer.write(sample)
+        with self.cache_lock:
+            self.link_thresholds_cache = updated
+        self._broadcast({"type": "link_thresholds", "data": updated})
+        return updated
 
     def send_gateway_control(self, body):
         """Invoke local GatewayControl Request-Reply service (set_teams, set_subscriptions, set_topic_priority)."""
@@ -2244,18 +2321,17 @@ class DdsBridge:
                 active_overlay.pop(pair, None)
         for receiver_nem in sorted(affected_receivers):
             tx_nems = sorted(set(known_nems) | {tx for tx, rx in active_overlay if rx == receiver_nem})
-            for transmitter_nem in tx_nems:
-                if transmitter_nem == receiver_nem:
-                    continue
-                overlay = active_overlay.get((transmitter_nem, receiver_nem))
-                if overlay is not None:
-                    self._run_emane_event("emaneevent-commeffect",
-                                          [str(transmitter_nem), *overlay,
-                                           "-t", str(receiver_nem), "-r", str(transmitter_nem)])
-                else:
-                    self._run_emane_event("emaneevent-commeffect",
-                                          [str(transmitter_nem), *reset_effects,
-                                           "-t", str(receiver_nem)])
+            unimpaired = [tx for tx in tx_nems if tx != receiver_nem and (tx, receiver_nem) not in active_overlay]
+            impaired = [tx for tx in tx_nems if tx != receiver_nem and (tx, receiver_nem) in active_overlay]
+            for transmitter_nem in unimpaired:
+                self._run_emane_event("emaneevent-commeffect",
+                                      [str(transmitter_nem), *reset_effects,
+                                       "-t", str(receiver_nem)])
+            for transmitter_nem in impaired:
+                overlay = active_overlay[(transmitter_nem, receiver_nem)]
+                self._run_emane_event("emaneevent-commeffect",
+                                      [str(transmitter_nem), *overlay,
+                                       "-t", str(receiver_nem), "-r", str(transmitter_nem)])
         updated_at = int(time.time() * 1000)
         with self.cache_lock:
             for transmitter_node, receiver_node in node_pairs:
@@ -2464,6 +2540,20 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     async def get_link_stats(_request):
         return web.json_response(bridge.link_stats_snapshot())
 
+    async def get_link_thresholds(_request):
+        return web.json_response(bridge.link_thresholds_snapshot(), headers={"Cache-Control": "no-store"})
+
+    async def post_link_thresholds(request):
+        try:
+            body = await request.json()
+            result = await asyncio.get_running_loop().run_in_executor(
+                None, bridge.publish_link_thresholds, body)
+            return web.json_response(result)
+        except (json.JSONDecodeError, TypeError, ValueError) as exc:
+            return web.json_response({"error": str(exc)}, status=400)
+        except (dds.Exception, OSError, RuntimeError) as exc:
+            return web.json_response({"error": str(exc)}, status=503)
+
     async def get_emane_controller(_request):
         return web.json_response(bridge.emane_controller_status())
 
@@ -2610,6 +2700,8 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     app.router.add_get("/api/emane_stats", get_emane_stats)
     app.router.add_get("/api/router_diagnostics", get_router_diagnostics)
     app.router.add_get("/api/link_stats", get_link_stats)
+    app.router.add_get("/api/link_thresholds", get_link_thresholds)
+    app.router.add_post("/api/link_thresholds", post_link_thresholds)
     app.router.add_get("/api/emane_controller", get_emane_controller)
     app.router.add_get("/api/emane_configuration", get_emane_configuration)
     app.router.add_post("/api/emane_controller", post_emane_controller)

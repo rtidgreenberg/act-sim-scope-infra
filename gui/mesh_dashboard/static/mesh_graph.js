@@ -32,6 +32,17 @@
   const REST_URL = `${HTTP_ORIGIN}/api/mesh_status`;
   const LINK_STATS_URL = `${HTTP_ORIGIN}/api/link_stats`;
   const WIRE_DELIVERY_URL = `${HTTP_ORIGIN}/api/delivery_stats`;
+  const LINK_THRESHOLDS_URL = `${HTTP_ORIGIN}/api/link_thresholds`;
+  let linkThresholds = {
+    low_loss_pct: 5.0,
+    low_nacks_per_interval: 1,
+    low_uncommitted: 1,
+    low_rtt_ms: 350,
+    medium_loss_pct: 25.0,
+    medium_nacks_per_interval: 3,
+    medium_uncommitted: 5,
+    medium_rtt_ms: 750,
+  };
   let wireLossByPair = new Map();
   let wireLossFreshUntil = 0;
   const timeoutValidUntil = new Map();
@@ -380,11 +391,20 @@
   }
 
   function linkStatsIssueScore(row) {
+    const t = linkThresholds;
     const rejects = rejectionCount(row);
-    if (row.topic_stats?.some(t => t.reliable_match === true && rejectionCount(t) > 0)) return 2;
     const nacks = nackCount(row);
-    if (nacks > 0 || Number(row.pulled_samples || 0) > 0 || Number(row.uncommitted_samples || 0) > 0) return 2;
-    if (rejects > 0 || row.fragments_dropped > 0) return 1;
+    const pulled = Number(row.pulled_samples || 0);
+    const uncomm = Number(row.uncommitted_samples || 0);
+    const rttMs = (row.rtt_valid === true && row.rtt_last_us != null) ? Number(row.rtt_last_us) / 1000 : null;
+    if (row.topic_stats?.some(s => s.reliable_match === true && rejectionCount(s) > 0)) return 2;
+    if ((nacks > 0 && nacks >= t.medium_nacks_per_interval) ||
+        (uncomm > 0 && uncomm >= t.medium_uncommitted) ||
+        (rttMs != null && rttMs >= t.medium_rtt_ms)) return 2;
+    if ((nacks > 0 && nacks >= t.low_nacks_per_interval) ||
+        (uncomm > 0 && uncomm >= t.low_uncommitted) || pulled > 0 ||
+        rejects > 0 || row.fragments_dropped > 0 ||
+        (rttMs != null && rttMs >= t.low_rtt_ms)) return 1;
     return 0;
   }
 
@@ -425,20 +445,25 @@
   }
 
   function healthForPair(a, b) {
+    const t = linkThresholds;
     const key = linkPairKey(a, b);
     if (performance.now() <= timeoutValidUntil.get(key)) return { state: "impaired", color: EDGE_HEALTH_COLOR.impaired, label: "peer timed out" };
     const directions = directionSummariesForPair(a, b);
     const wire = performance.now() < wireLossFreshUntil && wireLossByPair.get(key);
     const fresh = directions.filter(d => d.ageMs != null && d.ageMs <= LINK_MESSAGE_AGE_WARN_MS);
-    if (wire?.reliableLost || wire?.recovered || fresh.some(d => d.issues === 2)) {
-      const label = wire?.reliableLost ? `${wire.reliableLost} reliable missing on wire (30 s)`
-        : wire?.recovered ? `${wire.recovered} reliable recovered on wire (30 s)` : "reliable rejection, repair or backlog";
+    const wireLossPct = wire && wire.settled > 0 ? (100 * wire.lost) / wire.settled : 0;
+    if (wire?.reliableLost || (wireLossPct > 0 && wireLossPct >= t.medium_loss_pct) || fresh.some(d => d.issues === 2)) {
+      const label = wire?.reliableLost ? `medium degradation (${wire.reliableLost} reliable missing)`
+        : (wireLossPct > 0 && wireLossPct >= t.medium_loss_pct) ? `medium degradation (${wireLossPct.toFixed(0)}% wire loss)`
+        : "medium degradation (NACKs / backlog / RTT)";
       return { state: "reliable", color: EDGE_HEALTH_COLOR.reliable, label };
     }
-    if (wire?.lost || fresh.some(d => d.issues === 1)) return {
-      state: "degraded", color: EDGE_HEALTH_COLOR.degraded,
-      label: wire?.lost ? `${wire.lost} missing on wire (30 s)` : "drops/rejections this interval",
-    };
+    if ((wireLossPct > 0 && wireLossPct >= t.low_loss_pct) || wire?.recovered || fresh.some(d => d.issues === 1)) {
+      const label = (wireLossPct > 0 && wireLossPct >= t.low_loss_pct) ? `low degradation (${wireLossPct.toFixed(0)}% wire loss)`
+        : wire?.recovered ? `low degradation (${wire.recovered} reliable recovered)`
+        : "low degradation (light retries / RTT)";
+      return { state: "degraded", color: EDGE_HEALTH_COLOR.degraded, label };
+    }
     const receiving = fresh.filter(d => d.received > 0).length;
     if (!receiving) return { state: "unknown", color: EDGE_HEALTH_COLOR.unknown, label: !fresh.length ? "no fresh link stats" : "no receives this interval" };
     return { state: "healthy", color: EDGE_HEALTH_COLOR.healthy, label: `${receiving}/${directions.length} directions receiving` };
@@ -505,7 +530,7 @@
 
   function observerCircleLabel(id) {
     const match = /^Control_(\d+)$/.exec(String(id));
-    return match ? `P${match[1]}` : "";
+    return match ? "C2" : "";
   }
 
   window.ActMissionStyle = {
@@ -998,6 +1023,18 @@
     return html;
   }
 
+  function renderProcessMetrics(routerId) {
+    if (!routerId) return "";
+    const diagEntry = routerDiagnosticsCache.get(routerId);
+    const diagData = diagEntry && diagEntry.state === "live" ? diagEntry.data : null;
+    if (!diagData || diagData.process_rss_kib == null) return "";
+    return (
+      detailRow("process CPU / RAM", `${Number(diagData.process_cpu_pct || 0).toFixed(1)}% · ${(Number(diagData.process_rss_kib) / 1024).toFixed(1)} MiB`) +
+      detailRow("dispatch latency", `avg ${diagData.dispatch_avg_us ?? 0} µs · max ${diagData.dispatch_max_us ?? 0} µs`) +
+      detailRow("WAN queues (wr / rd)", `${diagData.wan_writer_queue_depth ?? 0} / ${diagData.wan_reader_queue_depth ?? 0}`)
+    );
+  }
+
   function renderDetail(id) {
     const n = nodes.get(id);
     if (!n) { hideDetail(); return; }
@@ -1008,6 +1045,7 @@
     let body = "";
     if (n.kind === "observer") {
       body = `<div class="detail-note">This dashboard's own vantage point.</div>` +
+        renderProcessMetrics(n.health?.router) +
         renderWanFilters(n);
     } else if (n.kind === "placeholder") {
       body = `<div class="detail-note">Known only via another router's roster` +
@@ -1024,12 +1062,14 @@
         const ago = p.last_seen_delta_ms != null ? `${p.last_seen_delta_ms}ms` : "?";
         return `${name} (${pres}, ${ago})`;
       }).join(", ") || "(none)";
+      const procRows = renderProcessMetrics(h.router);
       body =
         detailRow("role", h.role) +
         detailRow("overall_state", h.overall_state) +
         detailRow("presence", n.presence != null ? n.presence : "?") +
         detailRow("last seen", n.lastSeenMs != null ? `${n.lastSeenMs} ms ago` : "?") +
         detailRow("routes", `${h.n_routes} (${h.n_degraded} degraded, ${h.n_error} error)`) +
+        procRows +
         detailRow("team", teams) +
         detailRow("reported team names", `[${raw}]`) +
         detailRow("peers_seen", peersSeen) +
@@ -1564,6 +1604,22 @@
     restyleEdgesForHealth();
   }
 
+  function ingestLinkThresholds(data) {
+    if (!data || typeof data !== "object") return;
+    linkThresholds = {
+      low_loss_pct: Number(data.low_loss_pct ?? linkThresholds.low_loss_pct),
+      low_nacks_per_interval: Number(data.low_nacks_per_interval ?? linkThresholds.low_nacks_per_interval),
+      low_uncommitted: Number(data.low_uncommitted ?? linkThresholds.low_uncommitted),
+      low_rtt_ms: Number(data.low_rtt_ms ?? linkThresholds.low_rtt_ms),
+      medium_loss_pct: Number(data.medium_loss_pct ?? linkThresholds.medium_loss_pct),
+      medium_nacks_per_interval: Number(data.medium_nacks_per_interval ?? linkThresholds.medium_nacks_per_interval),
+      medium_uncommitted: Number(data.medium_uncommitted ?? linkThresholds.medium_uncommitted),
+      medium_rtt_ms: Number(data.medium_rtt_ms ?? linkThresholds.medium_rtt_ms),
+    };
+    restyleEdgesForHealth();
+    if (selectedLinkKey) renderLinkDetail(knownLinkPairs.get(selectedLinkKey));
+  }
+
   function ingestWireLoss(snapshot) {
     const next = new Map();
     if (snapshot?.scope === "wan_wire" && snapshot.window_ms === 30000) {
@@ -1571,10 +1627,11 @@
         if (row.coverage_complete !== true || !Number.isSafeInteger(row.lost) || row.lost < 0) continue;
         const reliable = row.reliability === "reliable";
         const recovered = reliable && Number.isSafeInteger(row.recovered_samples) ? row.recovered_samples : 0;
-        if (!row.lost && !recovered) continue;
+        const settled = Number.isSafeInteger(row.settled) && row.settled >= 0 ? row.settled : 0;
         const key = linkPairKey(row.source, row.recipient);
-        const totals = next.get(key) || { lost: 0, reliableLost: 0, recovered: 0 };
+        const totals = next.get(key) || { lost: 0, settled: 0, reliableLost: 0, recovered: 0 };
         totals.lost += row.lost;
+        totals.settled += settled;
         totals.reliableLost += reliable ? row.lost : 0;
         totals.recovered += recovered;
         next.set(key, totals);
@@ -2276,10 +2333,102 @@
     if (e.key === "Escape") closeTeamInput(null);
   });
 
+  function applyEdgeImpairment(source, destination, label, values) {
+    setStatus(`Applying ${label} on ${source} ↔ ${destination}…`);
+    return fetch(`${HTTP_ORIGIN}/api/emane_controller`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source,
+        destination,
+        direction: "bidirectional",
+        kind: "commeffect",
+        loss_percent: values.loss_percent ?? 0,
+        latency_ms: values.latency_ms ?? 0,
+        jitter_ms: values.jitter_ms ?? 0,
+        unicast_bps: values.unicast_bps ?? 0,
+        broadcast_bps: values.broadcast_bps ?? 0,
+        duplicate_percent: 0,
+      }),
+    }).then(async (resp) => {
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      setStatus(`${source} ↔ ${destination}: ${label} applied`);
+    }).catch((err) => {
+      setStatus(`EMANE impairment failed (${source} ↔ ${destination}): ${err.message}`);
+    });
+  }
+
+  function openEdgeContextMenu(edge, pageX, pageY) {
+    ctxNodeId = null;
+    ctxMenu.innerHTML = "";
+    const title = document.createElement("div");
+    title.textContent = `${edge.from} ↔ ${edge.to}`;
+    title.style.cssText = "padding:5px 14px;font-weight:700;font-size:12px;color:#7dd3fc;border-bottom:1px solid #2e3848;";
+    ctxMenu.appendChild(title);
+
+    const presets = [
+      { label: "Degrade: 25% packet loss", color: "#fbbf24", values: { loss_percent: 25 } },
+      { label: "Degrade: 50% packet loss", color: "#fb923c", values: { loss_percent: 50 } },
+      { label: "Kill link: 100% loss", color: "#f87171", values: { loss_percent: 100 } },
+      { label: "High latency: 250 ms (+50 ms jitter)", color: "#fbbf24", values: { latency_ms: 250, jitter_ms: 50 } },
+      { label: "Constrained: 256 kbps + 10% loss", color: "#fb923c", values: { unicast_bps: 256000, broadcast_bps: 256000, loss_percent: 10 } },
+    ];
+    for (const p of presets) {
+      const item = document.createElement("div");
+      item.textContent = p.label;
+      item.style.cssText = `padding:5px 14px;cursor:pointer;color:${p.color};`;
+      item.addEventListener("mouseenter", () => { item.style.background = "#2a2d38"; });
+      item.addEventListener("mouseleave", () => { item.style.background = ""; });
+      item.addEventListener("click", () => {
+        hideCtxMenu();
+        applyEdgeImpairment(edge.from, edge.to, p.label, p.values);
+      });
+      ctxMenu.appendChild(item);
+    }
+
+    const restore = document.createElement("div");
+    restore.textContent = "Restore link (0% loss / 0 ms)";
+    restore.style.cssText = "padding:6px 14px;cursor:pointer;color:#4ade80;border-top:1px solid #2e3848;font-weight:600;";
+    restore.addEventListener("mouseenter", () => { restore.style.background = "#2a2d38"; });
+    restore.addEventListener("mouseleave", () => { restore.style.background = ""; });
+    restore.addEventListener("click", () => {
+      hideCtxMenu();
+      applyEdgeImpairment(edge.from, edge.to, "Restored (nominal)", { loss_percent: 0, latency_ms: 0, jitter_ms: 0, unicast_bps: 0, broadcast_bps: 0 });
+    });
+    ctxMenu.appendChild(restore);
+
+    const inspect = document.createElement("div");
+    inspect.textContent = "Inspect link (Stats & Activity)";
+    inspect.style.cssText = "padding:5px 14px;cursor:pointer;color:#cbd5e1;border-top:1px solid #2e3848;";
+    inspect.addEventListener("mouseenter", () => { inspect.style.background = "#2a2d38"; });
+    inspect.addEventListener("mouseleave", () => { inspect.style.background = ""; });
+    inspect.addEventListener("click", () => {
+      hideCtxMenu();
+      hideDetail();
+      renderEdgeDetail(edge.id);
+    });
+    ctxMenu.appendChild(inspect);
+
+    ctxMenu.style.left = `${Math.max(0, Math.min(pageX, window.innerWidth - 260))}px`;
+    ctxMenu.style.top = `${Math.max(0, Math.min(pageY, window.innerHeight - 260))}px`;
+    ctxMenu.style.display = "block";
+  }
+
   network.on("oncontext", (params) => {
     params.event.preventDefault();
     const nodeId = network.getNodeAt(params.pointer.DOM);
-    if (!nodeId) { hideCtxMenu(); return; }
+    if (!nodeId) {
+      const edgeId = network.getEdgeAt(params.pointer.DOM);
+      const edge = edgeId ? edges.get(edgeId) : null;
+      if (edge) {
+        window.ACTPlatformRestart?.close();
+        openEdgeContextMenu(edge, params.event.pageX, params.event.pageY);
+      } else {
+        hideCtxMenu();
+      }
+      return;
+    }
     const n = nodes.get(nodeId);
     if (!n || n.kind === "observer") { hideCtxMenu(); return; }
     window.ACTPlatformRestart?.close();
@@ -2314,6 +2463,14 @@
         tickEdgeDecay();
       }
     }).catch(() => {});
+  window.addEventListener("act-dashboard-message", ({ detail: msg }) => {
+    if (msg && msg.type === "link_thresholds" && msg.data) {
+      ingestLinkThresholds(msg.data);
+    }
+  });
+  fetch(LINK_THRESHOLDS_URL, { cache: "no-store" })
+    .then((resp) => resp.ok ? resp.json() : null)
+    .then(ingestLinkThresholds).catch(() => {});
   fetch(LINK_STATS_URL).then((resp) => resp.ok ? resp.json() : null)
     .then(ingestLinkStats).catch(() => {});
   setInterval(() => {

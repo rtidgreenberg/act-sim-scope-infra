@@ -109,7 +109,7 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertEqual(page.evaluate("window.badge"), "RESTARTING")
             self.assertNotIn("Discovery TX", status.inner_text())
             page.keyboard.press("Escape")
-            page.locator("#toggle-infrastructure-stats").check()
+            page.locator("#bottom-chart-select").select_option("traffic")
             # History arrives after the POST with a large gap. A request is not a stop.
             page.evaluate("""t => {
                 for (const end of [1000, 10000])
@@ -466,9 +466,9 @@ class TrafficDashboardTests(unittest.TestCase):
                 })""", row)
 
             self.assertIn("Writer: Control_20 → Platform_30", inspector.locator("tbody").inner_text())
-            def delivery(peer, lost, complete=True, reliability="best_effort", recovered=0):
+            def delivery(peer, lost, complete=True, reliability="best_effort", recovered=0, settled=10):
                 payload = {"scope": "wan_wire", "window_ms": 30000, "rows": [{
-                    "source": peer, "recipient": "Control_20", "lost": lost,
+                    "source": peer, "recipient": "Control_20", "lost": lost, "settled": settled,
                     "coverage_complete": complete, "reliability": reliability,
                     "recovered_samples": recovered}]}
                 page.evaluate("""data => window.meshSocket.onmessage({
@@ -482,10 +482,12 @@ class TrafficDashboardTests(unittest.TestCase):
                 delivery(peer, lost, complete)
                 self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].healthState"), state)
                 if state == "degraded":
-                    self.assertIn("2 missing on wire", value("health"))
-                    for missing, recovered in [(1, 0), (0, 1)]:
-                        delivery(peer, missing, reliability="reliable", recovered=recovered)
-                        self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].baseColor"), "#ff9138")
+                    self.assertIn("low degradation", value("health"))
+                    delivery(peer, 1, reliability="reliable", recovered=0)
+                    self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].baseColor"), "#ff9138")
+                    delivery(peer, 0, reliability="reliable", recovered=1)
+                    self.assertEqual(page.evaluate("window.__network.body.data.edges.get()[0].baseColor"), "#e0b84d")
+                    delivery(peer, 1, reliability="reliable", recovered=0)
                     for presence, expected in [("PRESENCE_DEAD", "impaired"), ("PRESENCE_ALIVE", "reliable")]:
                         mesh["peers"][0]["presence"] = presence
                         page.evaluate("""data => window.meshSocket.onmessage({
@@ -720,10 +722,10 @@ class TrafficDashboardTests(unittest.TestCase):
             page.add_script_tag(url=f"http://telemetry.test/{chart_src}")
             self.assertEqual(page.locator('nav[aria-label="Operator workspace"] button').all_text_contents(),
                              ["Graph", "Mission", "Delivery", "EMANE", "Config"])
-            self.assertIn("?v=20261203-tx-validity", chart_src)
+            self.assertIn("?v=", chart_src)
             self.assertTrue(page.locator(f'script[src="http://telemetry.test/{chart_src}"]').count())
-            toggle = page.locator("#toggle-infrastructure-stats")
-            self.assertFalse(toggle.is_checked())
+            chart_select = page.locator("#bottom-chart-select")
+            self.assertEqual(chart_select.input_value(), "none")
             panel = page.locator("#traffic-panel")
             self.assertFalse(panel.is_visible())
 
@@ -790,7 +792,7 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertEqual(page.locator('[data-series="mac"]').count(), 0)
             self.assertIn("shared scale 825.0 kb/s", page.evaluate("window.drawn"))
             page.evaluate("window.drawn = []")
-            toggle.check()
+            chart_select.select_option("traffic")
             self.assertTrue(panel.is_visible())
             self.assertTrue(page.locator('[data-series="tx"]').is_visible())
             self.assertIn("3s avg 800.8 kb/s", page.locator('[data-series="tx"]').inner_text())
@@ -818,7 +820,7 @@ class TrafficDashboardTests(unittest.TestCase):
             self.assertTrue(any("Total DDS/RTPS TX peak" in text for text in page.evaluate("window.drawn")))
             self.assertFalse(any("heartbeat TX" in text for text in page.evaluate("window.drawn")))
             page.evaluate("window.drawn = []")
-            toggle.uncheck()
+            chart_select.select_option("none")
             assert_panel_hidden()
             self.assertIn("shared scale 825.0 kb/s", page.evaluate("window.drawn"))
             self.assertFalse(any("heartbeat TX peak" in text for text in page.evaluate("window.drawn")))
@@ -870,7 +872,7 @@ class TrafficDashboardTests(unittest.TestCase):
             paths = page.evaluate("window.applicationPaths")
             step = paths[0][1][0] - paths[0][0][0]
             self.assertAlmostEqual(paths[1][0][0] - paths[0][-1][0], 2 * step)
-            toggle.check()
+            chart_select.select_option("traffic")
             page.evaluate("""() => {
                 const detail = document.querySelector('#detail');
                 detail.style.display = 'block';
@@ -944,7 +946,7 @@ class TrafficDashboardTests(unittest.TestCase):
                 page.evaluate("window.drawn = []")
                 send(dict(window_at(offset), tx_bytes_per_second=round(rate * 125)))
                 self.assertIn(f"shared scale {ceiling}.0 kb/s", page.evaluate("window.drawn"))
-            toggle.check()
+            chart_select.select_option("traffic")
             start = end // 300000 * 300000
             start += 300000
             for seconds in (1, 300):
@@ -1098,7 +1100,7 @@ class TrafficDashboardTests(unittest.TestCase):
                 page.add_script_tag(url=f"http://telemetry.test/{graph_src}")
             self.assertTrue(page.locator(f'script[src="http://telemetry.test/{graph_src}"]').count())
             page.wait_for_function("window.__network.body.data.nodes.get('Platform_30')")
-            self.assertFalse(page.locator("#toggle-infrastructure-stats").is_checked())
+            self.assertEqual(page.locator("#bottom-chart-select").input_value(), "none")
             sample = dict(observer="Platform_30", domain_id=200, schema_version=3,
                           timestamp_basis="capture", interval_ms=1000, reported_at_ms=now,
                           capture_status="live", capture_timing_valid=True, capture_restarts=0,
@@ -1114,7 +1116,7 @@ class TrafficDashboardTests(unittest.TestCase):
             page.wait_for_timeout(100)
             self.assertNotIn("DDS TX/RX", page.evaluate("window.nodeDrawn"))
             self.assertNotIn("8/4 kbps (3s)", page.evaluate("window.nodeDrawn"))
-            page.locator("#toggle-infrastructure-stats").check()
+            page.locator("#bottom-chart-select").select_option("traffic")
             page.wait_for_function("window.nodeDrawn.includes('8/4 kbps (3s)')")
             self.assertFalse(page.evaluate("window.nodeDrawn.some(text => text.includes('MAC TX/RX'))"))
             page.evaluate("window.nodeDrawn = []")
@@ -1145,7 +1147,7 @@ class TrafficDashboardTests(unittest.TestCase):
                 window.dispatchEvent(new CustomEvent('act-node-rate-windows', {detail: windows}));
             }""", windows)
             self.assertIn("24/4 kbps (3s)", page.evaluate("window.nodeDrawn"))
-            page.locator("#toggle-infrastructure-stats").uncheck()
+            page.locator("#bottom-chart-select").select_option("none")
             page.evaluate("window.nodeDrawn = []; window.__network.redraw()")
             page.wait_for_timeout(100)
             self.assertNotIn("DDS TX/RX", page.evaluate("window.nodeDrawn"))
