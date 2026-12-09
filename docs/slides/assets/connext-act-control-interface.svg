@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">Connext ACT Gateway Control and Monitoring Interface</title>
+  <desc id="desc">Block diagram showing the LAN-only boundary between customer-owned orchestrators and local apps on the left and the application-agnostic Connext ACT Gateway on the right, with GatewayControl RPC requests flowing into the gateway and GwStatus, GwMeshStatus, GwLinkStats, and GwDiagnostics flowing out, while only the 6 shared WAN channels cross the radio.</desc>
+  <defs>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <marker id="arrow-orange" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 16px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .heading { fill: #004c97; font-weight: bold; font-size: 20px; }
+      .heading-orange { fill: #c46f00; font-weight: bold; font-size: 17px; }
+      .heading-blue { fill: #004c97; font-weight: bold; font-size: 17px; }
+      .white { fill: #ffffff; font-weight: bold; font-size: 20px; }
+      .white-sub { fill: #e2e8f0; font-size: 15px; }
+      .small { font-size: 14px; fill: #55595c; }
+      .mono { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13.5px; font-weight: bold; fill: #004c97; }
+      .mono-orange { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 13.5px; font-weight: bold; fill: #b85d00; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .customer-box { fill: #ffffff; stroke: #ed8b00; stroke-width: 2.2; }
+      .app-box { fill: #ffffff; stroke: #004c97; stroke-width: 1.8; }
+      .ctrl-card { fill: #fff8ee; stroke: #ed8b00; stroke-width: 1.8; }
+      .stat-card { fill: #eef5fc; stroke: #004c97; stroke-width: 1.8; }
+      .router { fill: #004c97; }
+      .wan { fill: #fff1df; stroke: #ed8b00; stroke-width: 2; }
+      .arrow-o { fill: none; stroke: #ed8b00; stroke-width: 3; marker-end: url(#arrow-orange); }
+      .arrow-b { fill: none; stroke: #004c97; stroke-width: 3; marker-end: url(#arrow-blue); }
+      .arrow-bi { fill: none; stroke: #004c97; stroke-width: 2.6; marker-start: url(#arrow-blue); marker-end: url(#arrow-blue); }
+    </style>
+  </defs>
+
+  <!-- Outer Local Node Boundary -->
+  <rect x="8" y="6" width="1144" height="356" rx="12" class="panel"/>
+  <text x="26" y="31" class="heading left" style="font-size:17px;">Local Node (Platform or C2) — Local DDS LAN Only</text>
+  <text x="1132" y="31" class="small" style="text-anchor:end; font-weight:bold; fill:#004c97;">Control &amp; monitoring never cross the WAN</text>
+
+  <!-- LEFT: Customer Role -->
+  <rect x="24" y="48" width="276" height="196" rx="10" class="customer-box"/>
+  <rect x="24" y="48" width="276" height="32" rx="8" fill="#ed8b00"/>
+  <rect x="24" y="66" width="276" height="14" fill="#ed8b00"/>
+  <text x="162" y="70" class="center" style="fill:#ffffff; font-weight:bold; font-size:15px;">CUSTOMER ORCHESTRATOR</text>
+  <text x="162" y="106" class="center" style="font-weight:bold; font-size:17px;">Local Control App</text>
+  <text x="162" y="128" class="center small">platform_gw_control / c2_gw_control</text>
+  <line x1="44" y1="142" x2="280" y2="142" stroke="#e5e7eb" stroke-width="1.5"/>
+  <text x="162" y="164" class="center small">Owns mission state &amp; policy</text>
+  <text x="162" y="185" class="center small">(e.g. mission_policy.yaml)</text>
+  <text x="162" y="210" class="center small">Reacts to teams, mission phase,</text>
+  <text x="162" y="230" class="center small">operator toggles &amp; link health</text>
+
+  <rect x="24" y="262" width="276" height="84" rx="10" class="app-box"/>
+  <text x="162" y="290" class="center heading" style="font-size:17px;">Local LAN Applications</text>
+  <text x="162" y="313" class="center small">Untouched user apps &amp; custom types</text>
+  <text x="162" y="333" class="center small">(publish &amp; subscribe on local LAN)</text>
+
+  <!-- CENTER TOP: Control RPCs (Orchestrator -> Gateway) -->
+  <path d="M 300 128 H 344" class="arrow-o"/>
+  <rect x="352" y="48" width="468" height="162" rx="10" class="ctrl-card"/>
+  <text x="368" y="71" class="left heading-orange">Control In: GatewayControl RPC (LAN Request-Reply)</text>
+  <text x="368" y="94" class="left"><tspan class="mono-orange">GW_SET_TEAMS</tspan><tspan class="small">  · team audience tags &amp; team CFTs</tspan></text>
+  <text x="368" y="115" class="left"><tspan class="mono-orange">GW_SET_SUBSCRIPTIONS / SOURCE</tspan><tspan class="small">  · RX topic &amp; source CFTs</tspan></text>
+  <text x="368" y="136" class="left"><tspan class="mono-orange">GW_SET_PUBLICATIONS</tspan><tspan class="small">  · TX mute / enable live</tspan></text>
+  <text x="368" y="157" class="left"><tspan class="mono-orange">GW_SET_TOPIC_MIN_SEPARATION</tspan><tspan class="small">  · TX rate (TimeBasedFilter)</tspan></text>
+  <text x="368" y="178" class="left"><tspan class="mono-orange">GW_SET_TOPIC_PRIORITY / BANDWIDTH</tspan><tspan class="small">  · channel &amp; pacing</tspan></text>
+  <text x="368" y="199" class="left"><tspan class="mono-orange">GW_GET_AVAILABLE_TOPICS</tspan><tspan class="small">  · discover TX/RX, filters &amp; rates</tspan></text>
+  <path d="M 820 128 H 864" class="arrow-o"/>
+
+  <!-- CENTER BOTTOM: Status Topics (Gateway -> Orchestrator) -->
+  <path d="M 872 280 H 828" class="arrow-b"/>
+  <rect x="352" y="222" width="468" height="124" rx="10" class="stat-card"/>
+  <text x="368" y="245" class="left heading-blue">Status Out: Monitoring Topics (LAN-Only DDS)</text>
+  <text x="368" y="268" class="left"><tspan class="mono">GwStatus</tspan><tspan class="small">  · teams, subs, pubs, bandwidth &amp; state_revision</tspan></text>
+  <text x="368" y="289" class="left"><tspan class="mono">GwMeshStatus</tspan><tspan class="small">  · peer ALIVE/STALE/DEAD, RTT, remote CFTs</tspan></text>
+  <text x="368" y="310" class="left"><tspan class="mono">GwLinkStats</tspan><tspan class="small">  · RTPS NACKs, repairs, backlog &amp; drops</tspan></text>
+  <text x="368" y="331" class="left"><tspan class="mono">GwDiagnostics</tspan><tspan class="small">  · CPU %, RSS, latency &amp; queue depths</tspan></text>
+  <path d="M 352 280 H 308" class="arrow-b"/>
+
+  <!-- RIGHT: RTI Product Gateway -->
+  <rect x="872" y="48" width="264" height="298" rx="10" class="router"/>
+  <text x="1004" y="84" class="center white">Connext ACT</text>
+  <text x="1004" y="109" class="center white">Gateway</text>
+  <text x="1004" y="133" class="center white-sub">(RTI Routing Service Product)</text>
+  <line x1="896" y1="148" x2="1112" y2="148" stroke="#4d82b8" stroke-width="1.5"/>
+  <text x="1004" y="176" class="center white-sub">Application-agnostic:</text>
+  <text x="1004" y="200" class="center white-sub">• Zero hardcoded app states</text>
+  <text x="1004" y="224" class="center white-sub">• Sender-side CFT filtering</text>
+  <text x="1004" y="248" class="center white-sub">• LAN TX TimeBasedFilter</text>
+  <text x="1004" y="272" class="center white-sub">• Shared priority &amp; pacing</text>
+  <text x="1004" y="296" class="center white-sub">• Binary WanFrame + ZLIB</text>
+  <text x="1004" y="328" class="center" style="fill:#ffd699; font-weight:bold; font-size:14px;">Single XML + live RPC control</text>
+
+  <!-- BOTTOM: Shared WAN -->
+  <path d="M 1004 348 V 382" class="arrow-bi"/>
+  <rect x="24" y="388" width="1112" height="44" rx="8" class="wan"/>
+  <text x="580" y="416" class="center" style="font-size:18px; font-weight:bold; fill:#333333;">Shared WAN (Domain 200) — 6 Channels (High/Low × Event · State · Periodic) · Compressed WanFrame</text>
+</svg>

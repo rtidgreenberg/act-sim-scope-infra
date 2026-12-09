@@ -85,18 +85,27 @@ Each node runs a single **Connext ACT Gateway** driven by one declarative XML + 
 
 ---
 
+# Gateway control & monitoring interface
+
+![width:960px](assets/connext-act-control-interface.svg)
+
+- **Clean product boundary:** the **Connext ACT Gateway** stays application-agnostic; the **customer's local orchestrator** owns mission state, team logic, and rate policy.
+- **100% LAN-only control & status:** `GatewayControl` RPCs and all four `Gw*` monitoring topics stay strictly on the local LAN and never consume WAN radio airtime.
+
+---
+
 # Runtime control: `GatewayControl` RPC requests
 
-LAN-only **Connext Request-Reply** service (`GatewayControl`) for live routing changes without restarts:
+LAN-only **Connext Request-Reply** service (`GatewayControl`) for live routing & rate changes without restarts:
 
 | RPC Operation | What it changes | Typical trigger |
 |---|---|---|
 | **`GW_SET_TEAMS`** | Sets active team tags (audience tags & sender-side team CFTs) | Assign platform to `TEAM_A` / `TEAM_B` |
-| **`GW_SET_SUBSCRIPTIONS`** | Sets active inbound WAN RX topics (node-wide or per-source) | Orchestrator switches Idle ↔ Active Mission |
-| **`GW_SET_SOURCE_SUBSCRIPTIONS`** | Adds or removes specific `source_node` filters for an RX topic | C2 enables detailed reports for one platform |
+| **`GW_SET_SUBSCRIPTIONS`** / **`SOURCE`** | Sets active inbound WAN RX topics (node-wide or per-source) | Orchestrator switches Idle ↔ Active Mission |
 | **`GW_SET_PUBLICATIONS`** | Enables or mutes outbound WAN TX topics live | Shedding low-priority telemetry or EMCON |
-| **`GW_SET_TOPIC_PRIORITY`** / **`GW_SET_BANDWIDTH_BPS`** | Moves topics (`High_*`/`Low_*`) or adapts live WAN pacing | Priority change or RF link rate change |
-| **`GW_GET_AVAILABLE_TOPICS`** | Lists TX/RX topics, channel, scope, filters & `lan_matched` | Local orchestrator discovery & reconciliation |
+| **`GW_SET_TOPIC_MIN_SEPARATION`** | Sets live LAN TX `TimeBasedFilter` rate cap (`ms`, Periodic/State) | Throttle telemetry rate under link degradation |
+| **`GW_SET_TOPIC_PRIORITY`** / **`BANDWIDTH`** | Moves topics (`High_*`/`Low_*`) or adapts live WAN pacing | Priority change or RF link rate change |
+| **`GW_GET_AVAILABLE_TOPICS`** | Lists TX/RX topics, channel, scope, filters, `min_separation_ms` | Local orchestrator discovery & reconciliation |
 
 > **Synchronous & application-agnostic:** Returns `accepted`, `state_revision`, `active_teams` & `async_bandwidth_bps`.
 
