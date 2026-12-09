@@ -635,10 +635,10 @@ class DdsBridge:
         if not hasattr(self, "c2_tracker") or not hasattr(self, "c2_lock"):
             return None, False
         with self.c2_lock:
-            peer = self.c2_tracker._peers.get(node)
-            if peer is None:
+            selected = self.c2_tracker.peer_selected(node)
+            if selected is None:
                 return None, False
-            return bool(peer.selected), True
+            return selected, True
 
     def _report_snapshot_locked(self, run, node, *, since_ns=0, gateway_topics=None):
         if gateway_topics is None and (run != self.audit_run_id or self.audit_policy_record_errors.get(run)):
@@ -715,10 +715,13 @@ class DdsBridge:
                 except ValueError:
                     pass
         if gateway_topics is not None:
+            change_ns = time.time_ns()
             fresh_topics = self._live_c2_topics()
             if fresh_topics is not None:
                 with self.cache_lock:
-                    snapshot = self._report_snapshot_locked(run, node, gateway_topics=fresh_topics)
+                    snapshot = self._report_snapshot_locked(
+                        run, node, since_ns=change_ns, gateway_topics=fresh_topics
+                    )
                 if snapshot["mission_state"] != expected:
                     raise MissionConflict("Platform mission state changed; refresh the selection")
                 if any(r["name"] == topic and r["selected"] == enabled for r in snapshot["topics"]):
