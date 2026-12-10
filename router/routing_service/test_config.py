@@ -464,7 +464,7 @@ class NativeConfigurationTests(unittest.TestCase):
                     self.assertEqual(model["topic_families"]["ContactReport"], "State")
                     self.assertEqual(model["topic_families"]["RouterConfig"], "Event")
                     self.assertEqual(model["topic_families"]["RouterHealth"], "Periodic")
-                    self.assertEqual(model["publication_priorities"]["Mission"], 600)
+                    self.assertEqual(model["publication_priorities"]["Mission"], 300)
                     self.assertEqual(model["publication_priorities"]["RouterHealth"], 500)
                     self.assertEqual(model["publication_priorities"]["ContactReport"], 200)
                     self.assertEqual(model["publication_priorities"]["PlatformStatus"], 100)
@@ -598,36 +598,22 @@ class NativeConfigurationTests(unittest.TestCase):
         result = self.native_properties(properties)
         self.assertEqual(result.returncode, 0, result.stderr)
         model = yaml.safe_load(result.stdout)
-        self.assertEqual(model["receive_profile"], "Init")
-        self.assertEqual(model["receive_state"], "Init")
+        # Gateway is application-agnostic: receive_profile is always "dynamic"
+        # and all configured RX bindings start enabled until an orchestrator calls GatewayControl.
+        self.assertEqual(model["receive_profile"], "dynamic")
+        self.assertEqual(model["receive_state"], "")
         wan = {port["name"]: port for port in model["wan"]}
         self.assertIn("'Mission'", wan["Event"]["expression"])
         self.assertIn("'Team'", wan["Event"]["expression"])
-        for port in model["wan"]:
-            for topic in ("PlatformMissionStatus", "ContactReport", "PlatformStatus",
-                          "ActPlatformStatusMode", "PlatformData"):
-                self.assertNotIn("'" + topic + "'", port["expression"])
-        for key in ("act.binding.team.rx.port", "act.binding.mission.tx.port",
-                    "act.binding.navigation.rx.port"):
-            missing = dict(properties)
-            prefix = key.rsplit(".", 1)[0]
-            for field in list(missing):
-                if field.startswith(prefix + "."):
-                    del missing[field]
-            result = self.native_properties(missing)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertRegex(result.stderr, "mission receive policy requires|neither tx.port nor rx.port")
+        self.assertIn("'PlatformStatus'", wan["Periodic"]["expression"])
+        self.assertIn("'PlatformMissionStatus'", wan["Periodic"]["expression"])
+        self.assertIn("'ContactReport'", wan["State"]["expression"])
         control = dict(properties, **{"act.role": "control"})
-        control["act.receive_policy"] = "mission"
-        mission_result = self.native_properties(control)
         control["act.receive_policy"] = "static"
         static_result = self.native_properties(control)
-        self.assertEqual(mission_result.returncode, 0, mission_result.stderr)
         self.assertEqual(static_result.returncode, 0, static_result.stderr)
-        mission_wan = {port["name"]: port for port in yaml.safe_load(mission_result.stdout)["wan"]}
         static_wan = {port["name"]: port for port in yaml.safe_load(static_result.stdout)["wan"]}
-        self.assertIn("'PlatformStatus'", mission_wan["Periodic"]["expression"])
-        self.assertNotIn("'PlatformMissionStatus'", mission_wan["Periodic"]["expression"])
+        self.assertIn("'PlatformStatus'", static_wan["Periodic"]["expression"])
         self.assertIn("'PlatformMissionStatus'", static_wan["Periodic"]["expression"])
 
     def test_explicit_unassigned_platform_protects_identity_and_counts_it_in_team_bound(self):
@@ -643,7 +629,7 @@ class NativeConfigurationTests(unittest.TestCase):
                 result = self.native_properties(properties)
                 if teams and len(teams.split(";")) == 16 and "Boat30" not in teams.split(";"):
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("team set exceeds 16 names", result.stderr)
+                    self.assertIn("exceed 16 names", result.stderr)
                     continue
                 self.assertEqual(result.returncode, 0, result.stderr)
                 model = yaml.safe_load(result.stdout)
@@ -735,17 +721,14 @@ class NativeConfigurationTests(unittest.TestCase):
             self.assertEqual(next(entry for entry in explicit_wan if entry["name"] == "Low_State")[
                 "profile"], state["profile"])
             self.assertEqual(model["topic_families"]["RouterConfig"], "High_State")
-            self.assertEqual(model["topic_families"]["Team"], "High_State")
             self.assertEqual(model["topic_families"]["RouterHealth"], "High_Periodic")
             self.assertEqual(model["topic_families"]["Mission"], "High_Event")
             self.assertEqual(model["topic_families"]["ContactReport"], "Low_State")
-            self.assertEqual(model["topic_families"]["PlatformStatus"], "High_Periodic")
             self.assertEqual(model["topic_families"]["PlatformDetailStatus"], "Low_Periodic")
             self.assertEqual(model["publication_priorities"]["RouterConfig"], 600)
             self.assertEqual(model["publication_priorities"]["RouterHealth"], 600)
             self.assertEqual(model["publication_priorities"]["Mission"], 600)
             self.assertEqual(model["publication_priorities"]["ContactReport"], 250)
-            self.assertEqual(model["publication_priorities"]["PlatformStatus"], 600)
             self.assertEqual(model["publication_priorities"]["PlatformDetailStatus"], 100)
             rendered = render(model, str(path), "plugin.so", False)
             preflight(ET.ElementTree(ET.fromstring(rendered)))
@@ -764,7 +747,7 @@ class NativeConfigurationTests(unittest.TestCase):
             self.assertIn("RouterConfig", high_s_in.text)
             self.assertIn("RouterHealth", high_p_in.text)
 
-            for bad_topic in ("Mission", "ContactReport", "RouterHealth"):
+            for bad_topic in ("RouterHealth", "RouterConfig"):
                 config["routing_service"] = {"topic_priorities": {bad_topic: "low"}}
                 path.write_text(yaml.safe_dump(config))
                 bad = subprocess.run(
@@ -783,11 +766,10 @@ class NativeConfigurationTests(unittest.TestCase):
             ("act.binding.contact.channel", "event_normal", "channel"),
             ("act.binding.contact.tx.copy", "source", "unknown"),
             ("act.monitoring", "yes", "true or false"),
-            ("act.receive_policy", "all", "mission or static"),
+            ("act.receive_policy", "all", "static or dynamic"),
             ("act.teams", "TEAM_A;bad'name", "apostrophes"),
             ("act.lan_domain", "233", "out-of-range"),
             ("act.binding.contact.tx.recipients", "broadcast", "unknown recipients"),
-            ("act.binding.contact.tx.recipients", "addressed", "unsupported"),
         ]
         for key, value, message in cases:
             with self.subTest(key=key):
@@ -909,31 +891,21 @@ int main() {
     if (!model.receive_filter_error.empty() ||
         model.wan.team_partition != std::vector<std::string>{"Boat30","TEAM_NEW"}) return 18;
     act_rs::GatewayModel mission(std::map<std::string,std::string>{MISSION_ENTRIES});
-    if (mission.receive_profile() != "Init") return 19;
-    for (const auto& state : {"TRANSIT","ORBIT","RTB","HOLDING"}) {
-        mission.update_receive_state(state);
-        if (mission.receive_profile() != "ActiveMission" ||
-            mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") == std::string::npos ||
-            mission.receive_filter("State").expression.find("'ContactReport'") == std::string::npos) return 20;
-    }
-    for (const auto& state : {"IDLE","COMPLETE","CANCELLED"}) {
-        mission.update_receive_state(state);
-        if (mission.receive_profile() != "Init" ||
-            mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") != std::string::npos) return 21;
-    }
-    const auto state = mission.receive_state;
-    try { mission.update_receive_state("UNKNOWN"); return 22; }
+    if (mission.receive_profile() != "dynamic") return 19;
+    mission.set_subscriptions({"Mission", "Team"});
+    if (mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") != std::string::npos ||
+        mission.receive_filter("State").expression.find("'ContactReport'") != std::string::npos) return 20;
+    mission.set_subscriptions({"Mission", "Team", "PlatformMissionStatus", "ContactReport", "PlatformStatus"});
+    if (mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") == std::string::npos ||
+        mission.receive_filter("State").expression.find("'ContactReport'") == std::string::npos) return 21;
+    try { mission.set_subscriptions({"UnknownTopic"}); return 22; }
     catch (const std::exception&) {}
-    if (mission.receive_state != state) return 23;
-    mission.update_receive_state("ORBIT");
-    mission.update_teams({});
-    if (!mission.destinations.at("PlatformStatus").front().interest.global ||
-        mission.receive_filter("Periodic").expression.find("'PlatformStatus'") == std::string::npos) return 26;
-    for (const auto& topic : {"PlatformMissionStatus","ContactReport"}) {
-        if (!mission.destinations.at(topic).front().interest.destination_ids.empty()) return 24;
-    }
+    mission.set_topic_min_separation_ms("PlatformMissionStatus", 500);
+    if (mission.tx_min_separation_ms("PlatformMissionStatus") != 500) return 23;
+    try { mission.set_topic_min_separation_ms("Mission", 500); return 24; }
+    catch (const std::exception&) {}
     act_rs::GatewayModel restarted(mission.properties());
-    if (restarted.receive_state != "Init" || restarted.receive_profile() != "Init") return 25;
+    if (restarted.receive_profile() != "dynamic") return 25;
     const std::string oversized = std::string(254, 'x') + ";";
     try { restarted.update_teams({oversized}); return 27; }
     catch (const std::exception& error) {
@@ -963,32 +935,13 @@ int main() {
     if (act_rs::lan_participant_identity("Boat30", "rs", "lan") != "Boat30/rs/lan") return 33;
     if (act_rs::lan_participant_identity(std::string(252, 'n'), "rs", "lan") != LONG_LAN_IDENTITY) return 34;
     act_rs::GatewayModel control(std::map<std::string,std::string>{CONTROL_ENTRIES});
-    if (!control.control_detail_sources().empty()) return 35;
-    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "TRANSIT", 100, 1);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat30"}) return 36;
+    control.set_source_subscription("PlatformMissionStatus", "Boat30", true);
     const auto selected = control.receive_filter("Periodic");
     if (selected.expression.find("'PlatformMissionStatus' AND (source_id = %") == std::string::npos ||
         std::find(selected.parameters.begin(), selected.parameters.end(), "'Boat30'") == selected.parameters.end())
         return 37;
-    control.observe_control_report("PlatformStatus", "Boat31", "run", "", "IDLE", 101, 1);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat30"}) return 38;
-    control.observe_control_report("PlatformStatus", "Boat31", "run", "m2", "TRANSIT", 102, 2);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat30","Boat31"}) return 45;
-    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "COMPLETE", 102, 2);
-    if (control.control_detail_sources().count("Boat30") != 1) return 39;
-    control.observe_control_report("PlatformMissionStatus", "Boat30", "run", "m1", "COMPLETE", 103, 3);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 40;
-    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "COMPLETE", 104, 3);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 41;
-    control.observe_control_report("PlatformStatus", "Boat31", "run", "m2", "COMPLETE", 103, 3);
-    control.observe_control_report("PlatformMissionStatus", "Boat31", "run", "m2", "COMPLETE", 104, 4);
-    if (!control.control_detail_sources().empty()) return 46;
-    control.observe_control_report("PlatformStatus", "Boat31", "run", "fast", "CANCELLED", 105, 4);
-    if (control.control_detail_sources() != std::set<std::string>{"Boat31"}) return 42;
-    control.observe_control_report("PlatformMissionStatus", "Boat31", "run", "fast", "CANCELLED", 106, 5);
-    if (!control.control_detail_sources().empty()) return 43;
-    control.observe_control_report("PlatformStatus", "Boat30", "run", "m1", "ORBIT", 99, 99);
-    if (!control.control_detail_sources().empty()) return 44;
+    control.set_source_subscription("PlatformMissionStatus", "Boat30", false);
+    if (control.active_subscriptions().count("PlatformMissionStatus") != 0) return 40;
     return 0;
 }
 """.replace("CONTROL_ENTRIES", control_entries).replace("MISSION_ENTRIES", mission_entries).replace("ENTRIES", entries).replace(

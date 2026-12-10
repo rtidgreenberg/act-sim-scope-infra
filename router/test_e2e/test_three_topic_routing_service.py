@@ -47,7 +47,8 @@ def test_three_topic_writer_policies():
 
 def test_six_priority_classes_overtake_pending_lower_classes(priority_config, unique_domains,
                                                            e2e_tmp_dir):
-    result = priority_config({"topic_priorities": {"PlatformCommandAck": "normal"}})
+    result = priority_config({"topic_priorities": {"Mission": "high",
+                                                  "PlatformCommandAck": "normal"}})
     assert result.returncode == 0, result.stderr
     priorities = yaml.safe_load(result.stdout)["publication_priorities"]
     result = priority_config({"topic_priorities": {"ContactReport": "high"}})

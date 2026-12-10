@@ -279,7 +279,7 @@ def test_rs_priority_defaults_and_overrides(priority_config, rs_contract):
     model = yaml.safe_load(result.stdout)
     assert model["async_bandwidth_bps"] == 4000000
     three_topic = rs_contract == "three_topic_union"
-    assert model["publication_priorities"]["Mission"] == (600 if three_topic else 400)
+    assert model["publication_priorities"]["Mission"] == (300 if three_topic else 200)
     assert model["publication_priorities"]["RouterHealth"] == (500 if three_topic else 300)
     assert model["publication_priorities"]["ContactReport"] == 200
     assert model["publication_priorities"]["PlatformStatus"] == 100
@@ -287,10 +287,12 @@ def test_rs_priority_defaults_and_overrides(priority_config, rs_contract):
     assert all(qos.datareader_qos_from_profile(port["profile"])
                .time_based_filter.minimum_separation == dds.Duration.zero
                for port in model["inputs"] if port["type"].startswith("platform_"))
-    result = priority_config({"topic_priorities": {"ContactReport": "high",
+    result = priority_config({"topic_priorities": {"Mission": "high",
+                                                  "ContactReport": "high",
                                                   "RouterHealth": "normal"}})
     assert result.returncode == 0, result.stderr
     priorities = yaml.safe_load(result.stdout)["publication_priorities"]
+    assert priorities["Mission"] == (600 if three_topic else 400)
     assert priorities["ContactReport"] == 400
     assert priorities["RouterHealth"] == 100
 
