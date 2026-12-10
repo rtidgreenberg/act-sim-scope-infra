@@ -325,6 +325,7 @@ $(wan_peer_yaml)
       WAN_RECEIVE_MULTICAST: "0"
       WAN_TIMEOUT_SEC: "${WAN_TIMEOUT_SEC:-300}"
       WAN_HB_PERIOD_SEC: "${WAN_HB_PERIOD_SEC:-3}"
+      WAN_MESSAGE_SIZE_MAX: "${WAN_MESSAGE_SIZE_MAX:-1400}"
 $(emane_environment_yaml "${EMANE_NEM_ID[control_20]}" "${EMANE_IP[control_20]}")
 $(dashboard_environment_yaml)
 $(traffic_monitor_environment_yaml)
@@ -376,6 +377,7 @@ $(wan_peer_yaml)
       WAN_RECEIVE_MULTICAST: "0"
       WAN_TIMEOUT_SEC: "${WAN_TIMEOUT_SEC:-300}"
       WAN_HB_PERIOD_SEC: "${WAN_HB_PERIOD_SEC:-3}"
+      WAN_MESSAGE_SIZE_MAX: "${WAN_MESSAGE_SIZE_MAX:-1400}"
 $(emane_environment_yaml "${EMANE_NEM_ID[platform_${id}]}" "${EMANE_IP[platform_${id}]}")
 $(traffic_monitor_environment_yaml)
     volumes:
@@ -484,7 +486,8 @@ prepare_routing_service_configs() {
     }
     local id role node name index
     local environment=(-e WAN_RECEIVE_MULTICAST=0 -e "WAN_TIMEOUT_SEC=$WAN_TIMEOUT_SEC"
-                       -e "WAN_HB_PERIOD_SEC=$WAN_HB_PERIOD_SEC")
+                       -e "WAN_HB_PERIOD_SEC=$WAN_HB_PERIOD_SEC"
+                       -e "WAN_MESSAGE_SIZE_MAX=${WAN_MESSAGE_SIZE_MAX:-1400}")
     for index in $(seq 1 11); do
         if [[ "$index" == 1 ]]; then
             environment+=(-e "WAN_PEER=${WAN_PEERS[0]}" -e "WAN_PEER_V6=${WAN_PEERS_V6[0]}")

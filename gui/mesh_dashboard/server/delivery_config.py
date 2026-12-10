@@ -153,9 +153,14 @@ def _load_native_xml(path, text, provider_factory):
         "node": {"name": node, "role": role},
         "qos_profiles": {}, "participants": {}, "routes": [],
     }
+    config_vars = {
+        el.findtext("name", "").strip(): el.findtext("value", "").strip()
+        for el in root.findall("./configuration_variables/value/element")
+    }
     native = {"bindings": [], "ports": {}, "wan": {}, "profile_labels": {},
               "monitoring": monitoring == "true", "types_uri": required("act.types_uri"),
               "admin_participant": lan, "receive_policy": receive_policy,
+              "wan_message_size_max": config_vars.get("WAN_MESSAGE_SIZE_MAX", "1400"),
               "runtime_mode": "independent" if independent else "combined"}
     config["native"] = native
     qos_root = ET.Element("dds")

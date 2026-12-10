@@ -1,5 +1,17 @@
 <?xml version="1.0"?>
 
+<!--
+(c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+RTI grants Licensee a license to use, modify, compile, and create derivative
+works of the software solely for use with RTI Connext DDS. Licensee may
+redistribute copies of the software provided that all such copies are subject
+to this license. The software is provided "as is", with no warranty of any
+type, including any warranty for fitness for any purpose. RTI is under no
+obligation to maintain or support the software. RTI shall not be liable for
+any incidental or consequential damages arising out of the use or inability
+to use the software.
+-->
+
 <dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
   xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.3.0/rti_dds_qos_profiles.xsd">
 
@@ -183,6 +195,10 @@
     <element>
       <name>WAN_MAX_BLOCKING_SEC</name>
       <value>15</value>
+    </element>
+    <element>
+      <name>WAN_MESSAGE_SIZE_MAX</name>
+      <value>1400</value>
     </element>
     <element>
       <name>RS_FLOW_BYTES_PER_PERIOD</name>
@@ -1187,6 +1203,7 @@
         <transport_builtin>
           <mask>UDPv6</mask>
           <udpv6>
+            <message_size_max>$(WAN_MESSAGE_SIZE_MAX)</message_size_max>
             <transport_priority_mask>255</transport_priority_mask>
             <transport_priority_mapping_low>0</transport_priority_mapping_low>
             <transport_priority_mapping_high>255</transport_priority_mapping_high>
@@ -1247,14 +1264,24 @@
       </domain_participant_qos>
     </qos_profile>
 
-    <!-- Six-topic symmetric WAN contract: 3 High (DSCP CS6=48) + 3 Low (DSCP AF31=26)
-         across Event (RELIABLE/VOLATILE/KEEP_ALL), State (RELIABLE/TRANSIENT_LOCAL/KEEP_LAST(1)),
-         and Periodic (BEST_EFFORT/VOLATILE/KEEP_LAST(1)). -->
-    <qos_profile name="rs_six_topic_high_event" base_name="ACT_QOS_LIB::rs_three_topic_event">
+    <!-- Three semantic bases for the 6-channel WanFrame gateway:
+         Event    (RELIABLE / VOLATILE / KEEP_ALL / 600s lifespan)
+         State    (RELIABLE / TRANSIENT_LOCAL / KEEP_LAST(1))
+         Periodic (BEST_EFFORT / VOLATILE / KEEP_LAST(1)) -->
+    <qos_profile name="rs_six_topic_event_base" base_name="ACT_QOS_LIB::wan_event">
       <datawriter_qos>
-        <transport_priority><value>192</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
-        <!-- TTL-bounded store-and-forward for queued C2 commands across outages. -->
+        <representation>
+          <compression_settings>
+            <compression_ids>ZLIB</compression_ids>
+            <writer_compression_level>BEST_SPEED</writer_compression_level>
+            <writer_compression_threshold>0</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+        <publish_mode>
+          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
+          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
+        </publish_mode>
+        <!-- TTL-bounded store-and-forward for queued commands across outages. -->
         <lifespan>
           <duration>
             <sec>600</sec>
@@ -1263,7 +1290,8 @@
         </lifespan>
         <protocol>
           <rtps_reliable_writer>
-            <!-- Fast repair when >= 1 critical event is unacked; 600 retries x 0.5 s preserves
+            <max_bytes_per_nack_response>65536</max_bytes_per_nack_response>
+            <!-- Fast repair when >= 1 event is unacked; 600 retries x 0.5 s preserves
                  the full 300 s WAN_TIMEOUT_SEC outage window without early reader inactivity. -->
             <max_heartbeat_retries>600</max_heartbeat_retries>
             <fast_heartbeat_period>
@@ -1275,61 +1303,88 @@
       </datawriter_qos>
     </qos_profile>
 
-    <qos_profile name="rs_six_topic_high_state" base_name="ACT_QOS_LIB::rs_three_topic_state">
+    <qos_profile name="rs_six_topic_state_base" base_name="ACT_QOS_LIB::wan_event">
       <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>ZLIB</compression_ids>
+            <writer_compression_level>BEST_SPEED</writer_compression_level>
+            <writer_compression_threshold>0</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+        <publish_mode>
+          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
+          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
+        </publish_mode>
+        <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
-        <transport_priority><value>192</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
-      </datawriter_qos>
-      <datareader_qos>
-        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
-      </datareader_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_six_topic_high_periodic" base_name="ACT_QOS_LIB::rs_three_topic_periodic">
-      <datawriter_qos>
-        <transport_priority><value>192</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
-      </datawriter_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_six_topic_low_event" base_name="ACT_QOS_LIB::rs_three_topic_event">
-      <datawriter_qos>
-        <transport_priority><value>104</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
-        <lifespan>
-          <duration>
-            <sec>600</sec>
-            <nanosec>0</nanosec>
-          </duration>
-        </lifespan>
         <protocol>
           <rtps_reliable_writer>
-            <max_heartbeat_retries>600</max_heartbeat_retries>
-            <fast_heartbeat_period>
-              <sec>0</sec>
-              <nanosec>500000000</nanosec>
-            </fast_heartbeat_period>
+            <max_bytes_per_nack_response>65536</max_bytes_per_nack_response>
           </rtps_reliable_writer>
         </protocol>
       </datawriter_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_six_topic_low_state" base_name="ACT_QOS_LIB::rs_three_topic_state">
-      <datawriter_qos>
-        <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
-        <transport_priority><value>104</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
-      </datawriter_qos>
       <datareader_qos>
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
       </datareader_qos>
     </qos_profile>
 
-    <qos_profile name="rs_six_topic_low_periodic" base_name="ACT_QOS_LIB::rs_three_topic_periodic">
+    <qos_profile name="rs_six_topic_periodic_base" base_name="ACT_QOS_LIB::wan_union_periodic">
       <datawriter_qos>
+        <representation>
+          <compression_settings>
+            <compression_ids>ZLIB</compression_ids>
+            <writer_compression_level>BEST_SPEED</writer_compression_level>
+            <writer_compression_threshold>0</writer_compression_threshold>
+          </compression_settings>
+        </representation>
+        <publish_mode>
+          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
+          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
+        </publish_mode>
+      </datawriter_qos>
+    </qos_profile>
+
+    <!-- Six symmetric channels: High (DSCP CS6=48, priority 600) + Low (DSCP AF31=26) -->
+    <qos_profile name="rs_six_topic_high_event" base_name="ACT_QOS_LIB::rs_six_topic_event_base">
+      <datawriter_qos>
+        <publish_mode><priority>600</priority></publish_mode>
+        <transport_priority><value>192</value></transport_priority>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="rs_six_topic_high_state" base_name="ACT_QOS_LIB::rs_six_topic_state_base">
+      <datawriter_qos>
+        <publish_mode><priority>600</priority></publish_mode>
+        <transport_priority><value>192</value></transport_priority>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="rs_six_topic_high_periodic" base_name="ACT_QOS_LIB::rs_six_topic_periodic_base">
+      <datawriter_qos>
+        <publish_mode><priority>600</priority></publish_mode>
+        <transport_priority><value>192</value></transport_priority>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="rs_six_topic_low_event" base_name="ACT_QOS_LIB::rs_six_topic_event_base">
+      <datawriter_qos>
+        <publish_mode><priority>300</priority></publish_mode>
         <transport_priority><value>104</value></transport_priority>
-        <multi_channel><channels/></multi_channel>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="rs_six_topic_low_state" base_name="ACT_QOS_LIB::rs_six_topic_state_base">
+      <datawriter_qos>
+        <publish_mode><priority>250</priority></publish_mode>
+        <transport_priority><value>104</value></transport_priority>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="rs_six_topic_low_periodic" base_name="ACT_QOS_LIB::rs_six_topic_periodic_base">
+      <datawriter_qos>
+        <publish_mode><priority>100</priority></publish_mode>
+        <transport_priority><value>104</value></transport_priority>
       </datawriter_qos>
     </qos_profile>
 

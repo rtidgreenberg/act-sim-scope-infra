@@ -1,3 +1,15 @@
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
 #include "GatewayModel.hpp"
 #include "config/Sha256.hpp"
 #include "core/Log.hpp"
@@ -13,7 +25,10 @@ namespace {
 
 using Properties = std::map<std::string, std::string>;
 
-const std::string& required(const Properties& properties, const std::string& key) {
+const std::string &required(
+        const Properties &properties,
+        const std::string &key)
+{
     const auto found = properties.find(key);
     if (found == properties.end() || found->second.empty()) {
         throw std::runtime_error("missing processor property: " + key);
@@ -21,173 +36,243 @@ const std::string& required(const Properties& properties, const std::string& key
     return found->second;
 }
 
-std::vector<std::string> split(const std::string& value) {
+std::vector<std::string> split(const std::string &value)
+{
     std::vector<std::string> result;
-    if (value.empty()) return result;
+    if (value.empty())
+        return result;
     std::istringstream input(value);
     std::string item;
     while (std::getline(input, item, ';')) {
-        if (item.empty() || std::find(result.begin(), result.end(), item) != result.end()) {
+        if (item.empty()
+            || std::find(result.begin(), result.end(), item) != result.end()) {
             throw std::runtime_error("empty or duplicate list entry: " + value);
         }
         result.push_back(item);
     }
-    if (value.back() == ';') throw std::runtime_error("empty list entry: " + value);
+    if (value.back() == ';')
+        throw std::runtime_error("empty list entry: " + value);
     return result;
 }
 
-std::string join(const std::vector<std::string>& values) {
+std::string join(const std::vector<std::string> &values)
+{
     std::string result;
-    for (const auto& value : values) {
+    for (const auto &value : values) {
         if (value.find(';') != std::string::npos) {
-            throw std::runtime_error("semicolon is reserved in XML property lists");
+            throw std::runtime_error(
+                    "semicolon is reserved in XML property lists");
         }
-        if (!result.empty()) result += ';';
+        if (!result.empty())
+            result += ';';
         result += value;
     }
     return result;
 }
 
-int integer(const std::string& value, const std::string& key, int low, int high) {
+int integer(const std::string &value, const std::string &key, int low, int high)
+{
     size_t end = 0;
     int number;
-    try { number = std::stoi(value, &end); }
-    catch (const std::exception&) { throw std::runtime_error("invalid integer property: " + key); }
+    try {
+        number = std::stoi(value, &end);
+    } catch (const std::exception &) {
+        throw std::runtime_error("invalid integer property: " + key);
+    }
     if (end != value.size() || number < low || number > high) {
         throw std::runtime_error("out-of-range processor property: " + key);
     }
     return number;
 }
 
-router::WanInterest interest(const std::string& topic, const std::string& recipients,
-                            const router::ParticipantState& wan, const std::string& node,
-                            bool source) {
+router::WanInterest interest(
+        const std::string &topic,
+        const std::string &recipients,
+        const router::ParticipantState &wan,
+        const std::string &node,
+        bool source)
+{
     router::WanInterest result;
     result.topic = topic;
-    for (const auto& recipient : split(recipients)) {
-        if (recipient == "control") result.control = true;
-        else if (recipient == "global") result.global = true;
+    for (const auto &recipient : split(recipients)) {
+        if (recipient == "control")
+            result.control = true;
+        else if (recipient == "global")
+            result.global = true;
         else if (recipient == "addressed") {
             result.addressed = true;
             if (!source) {
-                result.destination_ids.insert(result.destination_ids.end(),
-                                              wan.team_partition.begin(), wan.team_partition.end());
+                result.destination_ids.insert(
+                        result.destination_ids.end(),
+                        wan.team_partition.begin(),
+                        wan.team_partition.end());
                 result.destination_ids.push_back(node);
             }
         } else if (recipient == "teams") {
-            result.destination_ids.insert(result.destination_ids.end(),
-                                          wan.team_partition.begin(), wan.team_partition.end());
+            result.destination_ids.insert(
+                    result.destination_ids.end(),
+                    wan.team_partition.begin(),
+                    wan.team_partition.end());
             result.destination_ids.push_back(node);
         } else if (recipient.compare(0, 6, "exact:") == 0) {
             result.destination_ids.push_back(recipient.substr(6));
         } else if (recipient != "none" || recipients != "none") {
-            throw std::runtime_error("unknown recipients for " + topic + ": " + recipients);
+            throw std::runtime_error(
+                    "unknown recipients for " + topic + ": " + recipients);
         }
     }
     std::sort(result.destination_ids.begin(), result.destination_ids.end());
-    result.destination_ids.erase(std::unique(result.destination_ids.begin(),
-        result.destination_ids.end()), result.destination_ids.end());
-    router::validate_wan_source_interests({result});
+    result.destination_ids.erase(
+            std::unique(
+                    result.destination_ids.begin(),
+                    result.destination_ids.end()),
+            result.destination_ids.end());
+    router::validate_wan_source_interests({ result });
     return result;
 }
 
-std::string recipients(const router::WanInterest& value,
-                       const router::ParticipantState& wan, const std::string& node,
-                       bool source) {
+std::string recipients(
+        const router::WanInterest &value,
+        const router::ParticipantState &wan,
+        const std::string &node,
+        bool source)
+{
     std::vector<std::string> selectors;
-    if (value.addressed) selectors.push_back("addressed");
-    if (value.global) selectors.push_back("global");
-    if (value.control) selectors.push_back("control");
+    if (value.addressed)
+        selectors.push_back("addressed");
+    if (value.global)
+        selectors.push_back("global");
+    if (value.control)
+        selectors.push_back("control");
     const auto dynamic = interest(value.topic, "teams", wan, node, source);
     auto ids = value.destination_ids;
     std::sort(ids.begin(), ids.end());
-    if (ids == dynamic.destination_ids && !value.addressed) selectors.push_back("teams");
+    if (ids == dynamic.destination_ids && !value.addressed)
+        selectors.push_back("teams");
     else if (!value.addressed) {
-        for (const auto& id : ids) selectors.push_back("exact:" + id);
+        for (const auto &id : ids)
+            selectors.push_back("exact:" + id);
     }
     return selectors.empty() ? "none" : join(selectors);
 }
 
-} // namespace
+}  // namespace
 
-std::string diagnostic_message(const std::string& message) {
+std::string diagnostic_message(const std::string &message)
+{
     std::string result = message;
-    if (result.size() <= 255) return result;
+    if (result.size() <= 255)
+        return result;
     if (result.find("ROLLBACK FAILED") != std::string::npos) {
         result = "ROLLBACK FAILED; " + result;
     }
     size_t end = 252;
-    while (end && (static_cast<unsigned char>(result[end]) & 0xc0) == 0x80) --end;
+    while (end && (static_cast<unsigned char>(result[end]) & 0xc0) == 0x80)
+        --end;
     return result.substr(0, end) + "...";
 }
 
-std::string lan_participant_identity(const std::string& node, const std::string& router_name,
-                                     const std::string& participant) {
+std::string lan_participant_identity(
+        const std::string &node,
+        const std::string &router_name,
+        const std::string &participant)
+{
     const auto identity = node + "/" + router_name + "/" + participant;
-    if (identity.size() <= 255) return identity;
+    if (identity.size() <= 255)
+        return identity;
     std::string canonical;
-    for (const auto& value : {node, router_name, participant}) {
+    for (const auto &value : { node, router_name, participant }) {
         canonical += std::to_string(value.size()) + ":" + value;
     }
     return "act.lan.sha256/" + router::sha256_hex(canonical);
 }
 
-GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
+GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
+{
     std::string canonical;
-    for (const auto& property : properties) {
-        if (property.first == "act.runtime_mode" || property.first == "act.route_role" ||
-            property.first == "act.route_topic") continue;
-        canonical += std::to_string(property.first.size()) + ":" + property.first +
-                     std::to_string(property.second.size()) + ":" + property.second;
+    for (const auto &property : properties) {
+        if (property.first == "act.runtime_mode"
+            || property.first == "act.route_role"
+            || property.first == "act.route_topic")
+            continue;
+        canonical += std::to_string(property.first.size()) + ":"
+                + property.first + std::to_string(property.second.size()) + ":"
+                + property.second;
     }
     config.config_hash = router::sha256_hex(canonical);
-    const std::set<std::string> globals{
-        "act.version", "act.types_uri", "act.node", "act.role", "act.router",
-        "act.wan_contract", "act.monitoring", "act.teams", "act.admin_participant",
-        "act.lan_participant", "act.wan_participant", "act.lan_domain", "act.wan_domain",
-        "act.async_bandwidth_bps", "act.receive_policy",
-        "act.runtime_mode", "act.route_role", "act.route_topic"};
+    const std::set<std::string> globals { "act.version",
+                                          "act.types_uri",
+                                          "act.node",
+                                          "act.role",
+                                          "act.router",
+                                          "act.wan_contract",
+                                          "act.monitoring",
+                                          "act.teams",
+                                          "act.admin_participant",
+                                          "act.lan_participant",
+                                          "act.wan_participant",
+                                          "act.lan_domain",
+                                          "act.wan_domain",
+                                          "act.async_bandwidth_bps",
+                                          "act.receive_policy",
+                                          "act.runtime_mode",
+                                          "act.route_role",
+                                          "act.route_topic" };
     std::map<std::string, Properties> groups;
-    for (const auto& property : properties) {
-        if (property.second.find("$(") != std::string::npos ||
-            property.second.find("${") != std::string::npos) {
-            throw std::runtime_error("unresolved variable in processor property: " + property.first);
+    for (const auto &property : properties) {
+        if (property.second.find("$(") != std::string::npos
+            || property.second.find("${") != std::string::npos) {
+            throw std::runtime_error(
+                    "unresolved variable in processor property: "
+                    + property.first);
         }
-        if (globals.count(property.first)) continue;
+        if (globals.count(property.first))
+            continue;
         const std::string prefix = "act.binding.";
         const auto dot = property.first.find('.', prefix.size());
-        if (property.first.compare(0, prefix.size(), prefix) != 0 ||
-            dot == std::string::npos || dot == prefix.size()) {
-            throw std::runtime_error("unknown processor property: " + property.first);
+        if (property.first.compare(0, prefix.size(), prefix) != 0
+            || dot == std::string::npos || dot == prefix.size()) {
+            throw std::runtime_error(
+                    "unknown processor property: " + property.first);
         }
         const auto field = property.first.substr(dot + 1);
-        const std::set<std::string> fields{"topic_name", "type", "channel", "branch",
-            "instance_id", "tx.port", "rx.port", "tx.recipients", "rx.recipients",
-            "tx.enabled", "rx.enabled"};
-        if (!fields.count(field)) throw std::runtime_error("unknown binding property: " + property.first);
-        groups[property.first.substr(prefix.size(), dot - prefix.size())][field] = property.second;
+        const std::set<std::string> fields {
+            "topic_name",    "type",       "channel",   "branch",
+            "instance_id",   "tx.port",    "rx.port",   "tx.recipients",
+            "rx.recipients", "tx.enabled", "rx.enabled"
+        };
+        if (!fields.count(field))
+            throw std::runtime_error(
+                    "unknown binding property: " + property.first);
+        groups[property.first.substr(prefix.size(), dot - prefix.size())]
+              [field] = property.second;
     }
     if (required(properties, "act.version") != "1") {
         throw std::runtime_error("unsupported act.version (expected 1)");
     }
     const auto runtime = properties.find("act.runtime_mode");
     if (runtime != properties.end()) {
-        if (runtime->second != "independent") throw std::runtime_error("unsupported act.runtime_mode");
-        const auto& role = required(properties, "act.route_role");
+        if (runtime->second != "independent")
+            throw std::runtime_error("unsupported act.runtime_mode");
+        const auto &role = required(properties, "act.route_role");
         if (role != "hub" && role != "tx" && role != "rx")
             throw std::runtime_error("unsupported act.route_role");
-        if (role != "hub") required(properties, "act.route_topic");
+        if (role != "hub")
+            required(properties, "act.route_topic");
         else if (properties.count("act.route_topic"))
             throw std::runtime_error("hub must not declare act.route_topic");
-    } else if (properties.count("act.route_role") || properties.count("act.route_topic")) {
+    } else if (
+            properties.count("act.route_role")
+            || properties.count("act.route_topic")) {
         throw std::runtime_error("route role requires act.runtime_mode");
     }
     config.node_name = required(properties, "act.node");
     config.node_role = required(properties, "act.role");
     const auto policy = properties.find("act.receive_policy");
-    if (policy != properties.end() &&
-        policy->second != "static" && policy->second != "dynamic" && policy->second != "mission") {
-        throw std::runtime_error("act.receive_policy must be static or dynamic");
+    if (policy != properties.end() && policy->second != "static"
+        && policy->second != "dynamic" && policy->second != "mission") {
+        throw std::runtime_error(
+                "act.receive_policy must be static or dynamic");
     }
     config.router_name = required(properties, "act.router");
     config.types_xml_path = required(properties, "act.types_uri");
@@ -196,7 +281,8 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
         throw std::runtime_error("act.role must be platform or control");
     }
     if (config.wan_contract != "six_channel") {
-        throw std::runtime_error("unsupported act.wan_contract (expected six_channel)");
+        throw std::runtime_error(
+                "unsupported act.wan_contract (expected six_channel)");
     }
     const auto monitoring = required(properties, "act.monitoring");
     if (monitoring != "true" && monitoring != "false") {
@@ -205,104 +291,156 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
     router::ParticipantState lan;
     lan.name = required(properties, "act.lan_participant");
     lan.role = config.node_role;
-    lan.domain = integer(required(properties, "act.lan_domain"), "act.lan_domain", 0, 232);
+    lan.domain =
+            integer(required(properties, "act.lan_domain"),
+                    "act.lan_domain",
+                    0,
+                    232);
     wan.name = required(properties, "act.wan_participant");
     wan.role = config.node_role;
-    wan.domain = integer(required(properties, "act.wan_domain"), "act.wan_domain", 0, 232);
-    if (wan.name == lan.name) throw std::runtime_error("LAN and WAN participants must differ");
+    wan.domain =
+            integer(required(properties, "act.wan_domain"),
+                    "act.wan_domain",
+                    0,
+                    232);
+    if (wan.name == lan.name)
+        throw std::runtime_error("LAN and WAN participants must differ");
     wan.on_wan = true;
     wan.team_scoped = config.node_role == "platform";
     wan.team_partitions_on_endpoints = true;
     config.admin_participant = required(properties, "act.admin_participant");
     if (config.admin_participant != lan.name) {
-        throw std::runtime_error("act.admin_participant must be the local LAN participant");
+        throw std::runtime_error(
+                "act.admin_participant must be the local LAN participant");
     }
     config.presence_participant = monitoring == "true" ? wan.name : "";
-    config.participants = {lan, wan};
+    config.participants = { lan, wan };
     const auto bandwidth = properties.find("act.async_bandwidth_bps");
     if (bandwidth != properties.end()) {
-        const auto bps = integer(bandwidth->second, bandwidth->first, 8000, 2147483647);
+        const auto bps =
+                integer(bandwidth->second, bandwidth->first, 8000, 2147483647);
         async_bandwidth_bps = static_cast<uint32_t>(bps);
     }
-    for (const auto& mapping : router::wan_mappings()) {
+    for (const auto &mapping : router::wan_mappings()) {
         const std::string topic = mapping.topic;
-        topic_priorities[topic] = (topic == "RouterHealth" || topic == "RouterConfig") ? "high" : "normal";
+        topic_priorities[topic] =
+                (topic == "RouterHealth" || topic == "RouterConfig") ? "high"
+                                                                     : "normal";
     }
-    if (groups.empty()) throw std::runtime_error("at least one explicit act.binding is required");
+    if (groups.empty())
+        throw std::runtime_error(
+                "at least one explicit act.binding is required");
     std::set<std::string> topics, ports;
-    for (const auto& group : groups) {
-        const auto& binding = group.second;
+    for (const auto &group : groups) {
+        const auto &binding = group.second;
         const auto topic = required(binding, "topic_name");
-        if (!topics.insert(topic).second) throw std::runtime_error("duplicate binding topic: " + topic);
+        if (!topics.insert(topic).second)
+            throw std::runtime_error("duplicate binding topic: " + topic);
         binding_ids_[topic] = group.first;
         const auto channel = required(binding, "channel");
-        const auto& catalog = router::wan_mappings();
-        const auto builtin = std::find_if(catalog.begin(), catalog.end(),
-                [&](const router::WanMapping& mapping) { return mapping.topic == topic; });
+        const auto &catalog = router::wan_mappings();
+        const auto builtin = std::find_if(
+                catalog.begin(),
+                catalog.end(),
+                [&](const router::WanMapping &mapping) {
+                    return mapping.topic == topic;
+                });
         if (builtin == catalog.end()) {
             const auto separator = channel.find('_');
             const auto channel_family = channel.substr(0, separator);
-            const std::string family = channel_family == "event" ? "Event" :
-                channel_family == "state" ? "State" :
-                channel_family == "periodic" ? "Periodic" : "";
+            const std::string family = channel_family == "event" ? "Event"
+                    : channel_family == "state"                  ? "State"
+                    : channel_family == "periodic"               ? "Periodic"
+                                                                 : "";
             if (family.empty()) {
                 throw std::runtime_error("unsupported channel for " + topic);
             }
             custom_mappings_[topic] = router::wan_full_type_mapping(
-                dds::core::QosProvider(config.types_xml_path), topic, required(binding, "type"),
-                family == "Event" || family == "State" ? "Event" : "Status",
-                required(binding, "branch"), required(binding, "instance_id"), true);
+                    dds::core::QosProvider(config.types_xml_path),
+                    topic,
+                    required(binding, "type"),
+                    family == "Event" || family == "State" ? "Event" : "Status",
+                    required(binding, "branch"),
+                    required(binding, "instance_id"),
+                    true);
             custom_families_[topic] = family;
         }
-        const auto mapping = builtin == catalog.end() ? custom_mappings_.at(topic) : *builtin;
-        if (required(binding, "type") != mapping.type ||
-            required(binding, "branch") != mapping.branch ||
-            required(binding, "instance_id") != mapping.instance_field) {
-            throw std::runtime_error("binding " + group.first + " disagrees with fixed ACT codec catalog for " + topic);
+        const auto mapping = builtin == catalog.end()
+                ? custom_mappings_.at(topic)
+                : *builtin;
+        if (required(binding, "type") != mapping.type
+            || required(binding, "branch") != mapping.branch
+            || required(binding, "instance_id") != mapping.instance_field) {
+            throw std::runtime_error(
+                    "binding " + group.first
+                    + " disagrees with fixed ACT codec catalog for " + topic);
         }
         const auto family = std::string(transport_mapping(topic).family);
-        const auto prefix = is_event_family(family) ? "event_" :
-                            is_state_family(family) ? "state_" : "periodic_";
-        const bool allow_low = topic != "RouterHealth" && topic != "RouterConfig";
-        if (channel != std::string(prefix) + "high" &&
-            channel != std::string(prefix) + "normal" &&
-            !(allow_low && channel == std::string(prefix) + "low")) {
-            throw std::runtime_error("binding " + group.first + ": channel/family mismatch for " + topic);
+        const auto prefix = is_event_family(family) ? "event_"
+                : is_state_family(family)           ? "state_"
+                                                    : "periodic_";
+        const bool allow_low =
+                topic != "RouterHealth" && topic != "RouterConfig";
+        if (channel != std::string(prefix) + "high"
+            && channel != std::string(prefix) + "normal"
+            && !(allow_low && channel == std::string(prefix) + "low")) {
+            throw std::runtime_error(
+                    "binding " + group.first + ": channel/family mismatch for "
+                    + topic);
         }
         topic_priorities[topic] = channel.substr(channel.find('_') + 1);
         if (topic == "RouterHealth" && channel != "periodic_high") {
             throw std::runtime_error("RouterHealth requires periodic_high");
         }
         bool any = false;
-        for (bool source : {true, false}) {
+        for (bool source : { true, false }) {
             const std::string direction = source ? "tx" : "rx";
             const auto port = binding.find(direction + ".port");
             if (port == binding.end()) {
-                if (binding.count(direction + ".recipients") || binding.count(direction + ".enabled")) {
-                    throw std::runtime_error("direction settings without " + direction + ".port for " + topic);
+                if (binding.count(direction + ".recipients")
+                    || binding.count(direction + ".enabled")) {
+                    throw std::runtime_error(
+                            "direction settings without " + direction
+                            + ".port for " + topic);
                 }
                 continue;
             }
-            const bool internal_diagnostics = source && topic == "GwDiagnostics" &&
-                    !config.presence_participant.empty() && port->second == "monitor_diagnostics";
-            if (port->second.empty() || !ports.insert(port->second).second ||
-                port->second.compare(0, 7, "wan_in_") == 0 ||
-                port->second.compare(0, 8, "wan_out_") == 0 ||
-                (port->second.compare(0, 8, "monitor_") == 0 && !internal_diagnostics)) {
-                throw std::runtime_error("invalid or duplicate LAN port for " + topic);
+            const bool internal_diagnostics = source && topic == "GwDiagnostics"
+                    && !config.presence_participant.empty()
+                    && port->second == "monitor_diagnostics";
+            if (port->second.empty() || !ports.insert(port->second).second
+                || port->second.compare(0, 7, "wan_in_") == 0
+                || port->second.compare(0, 8, "wan_out_") == 0
+                || (port->second.compare(0, 8, "monitor_") == 0
+                    && !internal_diagnostics)) {
+                throw std::runtime_error(
+                        "invalid or duplicate LAN port for " + topic);
             }
             any = true;
             const auto recipient = required(binding, direction + ".recipients");
             const auto enabled_property = binding.find(direction + ".enabled");
-            const auto enabled_value = enabled_property == binding.end() ? "true" : enabled_property->second;
+            const auto enabled_value = enabled_property == binding.end()
+                    ? "true"
+                    : enabled_property->second;
             if (enabled_value != "true" && enabled_value != "false") {
-                throw std::runtime_error("invalid " + direction + ".enabled for " + topic);
+                throw std::runtime_error(
+                        "invalid " + direction + ".enabled for " + topic);
             }
             const bool enabled = enabled_value == "true";
             (source ? input_ports_ : output_ports_)[topic] = port->second;
-            (source ? source_recipients_ : destination_recipients_)[topic] = recipient;
+            (source ? source_recipients_ : destination_recipients_)[topic] =
+                    recipient;
             (source ? sources : destinations)[topic].push_back(
-                Binding{topic, lan.name, "", enabled, interest(topic, recipient, wan, config.node_name, source)});
+                    Binding { topic,
+                              lan.name,
+                              "",
+                              enabled,
+                              interest(
+                                      topic,
+                                      recipient,
+                                      wan,
+                                      config.node_name,
+                                      source) });
             RouterRouteSpec route;
             route.route_name = group.first + "." + direction;
             route.desired_enabled = enabled;
@@ -314,123 +452,174 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
             route.topics.push_back(spec);
             config.routes.push_back(route);
         }
-        if (!any) throw std::runtime_error("binding has neither tx.port nor rx.port: " + topic);
+        if (!any)
+            throw std::runtime_error(
+                    "binding has neither tx.port nor rx.port: " + topic);
     }
     const auto teams = properties.find("act.teams");
-    update_teams(teams == properties.end() ? std::vector<std::string>{} : split(teams->second));
-    router::WanCodec codec{dds::core::QosProvider(config.types_xml_path), codec_mappings(), true};
+    update_teams(
+            teams == properties.end() ? std::vector<std::string> { }
+                                      : split(teams->second));
+    router::WanCodec codec { dds::core::QosProvider(config.types_xml_path),
+                             codec_mappings(),
+                             true };
 }
 
-GatewayModel::GatewayModel(const std::string& path, const std::string& role,
-                          const std::string& node, const std::string& name,
-                          const std::vector<std::string>& teams) {
+GatewayModel::GatewayModel(
+        const std::string &path,
+        const std::string &role,
+        const std::string &node,
+        const std::string &name,
+        const std::vector<std::string> &teams)
+{
     std::string error;
     if (!router::parse_route_config(path, config, error, role, node)) {
         throw std::runtime_error(error);
     }
-    if (!name.empty()) config.router_name = name;
+    if (!name.empty())
+        config.router_name = name;
     if (config.wan_contract != "six_channel") {
-        throw std::runtime_error("Routing Service gateway requires wan_contract: six_channel");
+        throw std::runtime_error(
+                "Routing Service gateway requires wan_contract: six_channel");
     }
-    if (!router::validate_wan_contract(config, error) ||
-        !router::validate_qos_aliases(config, error)) {
+    if (!router::validate_wan_contract(config, error)
+        || !router::validate_qos_aliases(config, error)) {
         throw std::runtime_error(error);
     }
-    for (const auto& mapping : router::wan_mappings()) {
+    for (const auto &mapping : router::wan_mappings()) {
         const std::string topic = mapping.topic;
-        topic_priorities[topic] = (topic == "RouterHealth" || topic == "RouterConfig") ? "high" : "normal";
+        topic_priorities[topic] =
+                (topic == "RouterHealth" || topic == "RouterConfig") ? "high"
+                                                                     : "normal";
     }
     const auto settings = YAML::LoadFile(path)["routing_service"];
     if (settings) {
-        if (!settings.IsMap()) throw std::runtime_error("routing_service must be a mapping");
-        for (const auto& setting : settings) {
+        if (!settings.IsMap())
+            throw std::runtime_error("routing_service must be a mapping");
+        for (const auto &setting : settings) {
             const auto key = setting.first.as<std::string>();
-            if (key != "topic_priorities" && key != "async_bandwidth_bps" &&
-                key != "periodic_input_profiles" && key != "receive_policy") {
-                throw std::runtime_error("unknown routing_service setting: " + key);
+            if (key != "topic_priorities" && key != "async_bandwidth_bps"
+                && key != "periodic_input_profiles"
+                && key != "receive_policy") {
+                throw std::runtime_error(
+                        "unknown routing_service setting: " + key);
             }
             if (settings["receive_policy"]) {
-                const auto policy_val = settings["receive_policy"].as<std::string>();
-                if (policy_val != "static" && policy_val != "dynamic" && policy_val != "mission") {
-                    throw std::runtime_error("routing_service.receive_policy must be static or dynamic");
+                const auto policy_val =
+                        settings["receive_policy"].as<std::string>();
+                if (policy_val != "static" && policy_val != "dynamic"
+                    && policy_val != "mission") {
+                    throw std::runtime_error(
+                            "routing_service.receive_policy must be static or "
+                            "dynamic");
                 }
             }
             if (settings["periodic_input_profiles"]) {
                 const auto profiles = settings["periodic_input_profiles"];
-                if (!profiles.IsMap()) throw std::runtime_error("periodic_input_profiles must be a mapping");
-                for (const auto& entry : profiles) {
+                if (!profiles.IsMap())
+                    throw std::runtime_error(
+                            "periodic_input_profiles must be a mapping");
+                for (const auto &entry : profiles) {
                     const auto topic = entry.first.as<std::string>();
                     const std::string family = transport_mapping(topic).family;
                     if (!is_periodic_family(family)) {
-                        throw std::runtime_error("LAN input filtering is only supported for Periodic: " + topic);
+                        throw std::runtime_error(
+                                "LAN input filtering is only supported for "
+                                "Periodic: "
+                                + topic);
                     }
-                    periodic_input_profiles[topic] = profile(entry.second.as<std::string>(), true);
+                    periodic_input_profiles[topic] =
+                            profile(entry.second.as<std::string>(), true);
                 }
             }
         }
         if (settings["async_bandwidth_bps"]) {
             const int bps = settings["async_bandwidth_bps"].as<int>();
             if (bps < 8000) {
-                throw std::runtime_error("routing_service.async_bandwidth_bps must be >= 8000");
+                throw std::runtime_error(
+                        "routing_service.async_bandwidth_bps must be >= 8000");
             }
             async_bandwidth_bps = static_cast<uint32_t>(bps);
         }
         if (settings["topic_priorities"]) {
             const auto priorities = settings["topic_priorities"];
             if (!priorities.IsMap()) {
-                throw std::runtime_error("routing_service.topic_priorities must be a mapping");
+                throw std::runtime_error(
+                        "routing_service.topic_priorities must be a mapping");
             }
-            for (const auto& priority : priorities) {
+            for (const auto &priority : priorities) {
                 const auto topic = priority.first.as<std::string>();
                 router::wan_mapping(topic);
                 const auto level = priority.second.as<std::string>();
-                const bool allow_low = topic != "RouterHealth" && topic != "RouterConfig";
-                if (level != "high" && level != "normal" && !(allow_low && level == "low")) {
-                    throw std::runtime_error("invalid priority for " + topic + ": " + level);
+                const bool allow_low =
+                        topic != "RouterHealth" && topic != "RouterConfig";
+                if (level != "high" && level != "normal"
+                    && !(allow_low && level == "low")) {
+                    throw std::runtime_error(
+                            "invalid priority for " + topic + ": " + level);
                 }
                 topic_priorities[topic] = level;
             }
         }
     }
-    for (const auto& participant : config.participants) {
-        if (participant.on_wan &&
-            (participant.role.empty() || participant.role == config.node_role)) {
-            if (!wan.name.empty()) throw std::runtime_error("multiple local WAN participants");
+    for (const auto &participant : config.participants) {
+        if (participant.on_wan
+            && (participant.role.empty()
+                || participant.role == config.node_role)) {
+            if (!wan.name.empty())
+                throw std::runtime_error("multiple local WAN participants");
             wan = participant;
         }
     }
-    if (wan.name.empty()) throw std::runtime_error("no local WAN participant");
+    if (wan.name.empty())
+        throw std::runtime_error("no local WAN participant");
     if (!teams.empty() && !wan.team_partitions_on_endpoints) {
-        throw std::runtime_error("startup teams require a team-scoped platform participant");
+        throw std::runtime_error(
+                "startup teams require a team-scoped platform participant");
     }
-    for (const auto& team : teams) {
-        if (std::find(wan.team_partition.begin(), wan.team_partition.end(), team) ==
-            wan.team_partition.end()) {
+    for (const auto &team : teams) {
+        if (std::find(
+                    wan.team_partition.begin(),
+                    wan.team_partition.end(),
+                    team)
+            == wan.team_partition.end()) {
             wan.team_partition.push_back(team);
         }
     }
-    for (const auto& route : config.routes) {
+    for (const auto &route : config.routes) {
         const bool source = route.output.participant == wan.name;
         const bool destination = route.input.participant == wan.name;
         if (source == destination) {
-            throw std::runtime_error("Routing Service variant requires LAN/WAN routes: " +
-                                     route.route_name);
+            throw std::runtime_error(
+                    "Routing Service variant requires LAN/WAN routes: "
+                    + route.route_name);
         }
-        const auto& lan = source ? route.input : route.output;
-        if (!lan.subscriber_partition.empty() || !lan.publisher_partition.empty()) {
-            throw std::runtime_error("two-topic LAN partitions are unsupported: " + route.route_name);
+        const auto &lan = source ? route.input : route.output;
+        if (!lan.subscriber_partition.empty()
+            || !lan.publisher_partition.empty()) {
+            throw std::runtime_error(
+                    "two-topic LAN partitions are unsupported: "
+                    + route.route_name);
         }
-        for (const auto& topic : route.topics) {
-            const auto& mapping = router::wan_mapping(topic.name);
-            auto& bindings = (source ? sources : destinations)[topic.name];
-            Binding binding{topic.name, lan.participant,
-                            source ? lan.reader_qos : lan.writer_qos,
-                            std::string(mapping.family) == "Status" || route.desired_enabled,
-                            router::wan_interest(route, wan, config.node_name, source, topic.name)};
-            if (!bindings.empty() &&
-                (bindings.front().participant != binding.participant ||
-                 bindings.front().qos != binding.qos)) {
-                throw std::runtime_error("conflicting static LAN ports for " + topic.name);
+        for (const auto &topic : route.topics) {
+            const auto &mapping = router::wan_mapping(topic.name);
+            auto &bindings = (source ? sources : destinations)[topic.name];
+            Binding binding { topic.name,
+                              lan.participant,
+                              source ? lan.reader_qos : lan.writer_qos,
+                              std::string(mapping.family) == "Status"
+                                      || route.desired_enabled,
+                              router::wan_interest(
+                                      route,
+                                      wan,
+                                      config.node_name,
+                                      source,
+                                      topic.name) };
+            if (!bindings.empty()
+                && (bindings.front().participant != binding.participant
+                    || bindings.front().qos != binding.qos)) {
+                throw std::runtime_error(
+                        "conflicting static LAN ports for " + topic.name);
             }
             bindings.push_back(std::move(binding));
         }
@@ -438,78 +627,104 @@ GatewayModel::GatewayModel(const std::string& path, const std::string& role,
     update_teams(wan.team_partition);
 }
 
-void GatewayModel::apply_filters(GatewayModel next,
-        const std::function<void(const std::string&, const router::WanReceiveFilter&)>& apply) {
+void GatewayModel::apply_filters(
+        GatewayModel next,
+        const std::function<
+                void(const std::string &, const router::WanReceiveFilter &)>
+                &apply)
+{
     std::map<std::string, router::WanReceiveFilter> old_filters, new_filters;
-    for (const auto& family : families()) {
+    for (const auto &family : families()) {
         old_filters[family] = receive_filter(family);
         new_filters[family] = next.receive_filter(family);
     }
     try {
-        for (const auto& family : families()) apply(family, new_filters.at(family));
-    } catch (const std::exception& error) {
-        std::string message = std::string("receive filter update failed: ") + error.what();
-        // Restore even the failing family: a native update may mutate before throwing.
-        for (const auto& family : families()) {
+        for (const auto &family : families())
+            apply(family, new_filters.at(family));
+    } catch (const std::exception &error) {
+        std::string message =
+                std::string("receive filter update failed: ") + error.what();
+        // Restore even the failing family: a native update may mutate before
+        // throwing.
+        for (const auto &family : families()) {
             try {
                 apply(family, old_filters.at(family));
-            } catch (const std::exception& rollback) {
-                message += "; ROLLBACK FAILED " + family + ": " + rollback.what();
+            } catch (const std::exception &rollback) {
+                message +=
+                        "; ROLLBACK FAILED " + family + ": " + rollback.what();
             }
         }
         receive_filter_error = diagnostic_message(message);
-        router::Log::error("rs.receive_policy.update_failed", {{"error", message}});
+        router::Log::error(
+                "rs.receive_policy.update_failed",
+                { { "error", message } });
         throw std::runtime_error(message);
     }
     next.receive_filter_error.clear();
     *this = std::move(next);
 }
 
-int GatewayModel::publication_priority(const std::string& topic) const {
+int GatewayModel::publication_priority(const std::string &topic) const
+{
     const std::string family = transport_mapping(topic).family;
-    if (family == "High_Event" || family == "High_State" || family == "High_Periodic") return 600;
-    if (family == "Low_Event") return 300;
-    if (family == "Low_State") return 250;
+    if (family == "High_Event" || family == "High_State"
+        || family == "High_Periodic")
+        return 600;
+    if (family == "Low_Event")
+        return 300;
+    if (family == "Low_State")
+        return 250;
     return 100;
 }
 
-std::string GatewayModel::health_family() const {
+std::string GatewayModel::health_family() const
+{
     return "High_Periodic";
 }
 
-std::string GatewayModel::config_family() const {
+std::string GatewayModel::config_family() const
+{
     return "High_State";
 }
 
-bool GatewayModel::is_state_family(const std::string& family) const {
+bool GatewayModel::is_state_family(const std::string &family) const
+{
     return family == "High_State" || family == "Low_State";
 }
 
-bool GatewayModel::is_periodic_family(const std::string& family) const {
+bool GatewayModel::is_periodic_family(const std::string &family) const
+{
     return family == "High_Periodic" || family == "Low_Periodic";
 }
 
-bool GatewayModel::is_event_family(const std::string& family) const {
+bool GatewayModel::is_event_family(const std::string &family) const
+{
     return family == "High_Event" || family == "Low_Event";
 }
 
-std::vector<std::string> GatewayModel::families() const {
-    return {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"};
+std::vector<std::string> GatewayModel::families() const
+{
+    return { "High_Event", "High_State", "High_Periodic",
+             "Low_Event",  "Low_State",  "Low_Periodic" };
 }
 
-router::WanMapping GatewayModel::transport_mapping(const std::string& topic) const {
+router::WanMapping GatewayModel::transport_mapping(
+        const std::string &topic) const
+{
     const auto custom = custom_mappings_.find(topic);
     router::WanMapping mapping = custom != custom_mappings_.end()
-        ? custom->second
-        : router::wan_transport_mapping(topic, true);
+            ? custom->second
+            : router::wan_transport_mapping(topic, true);
     if (custom != custom_mappings_.end()) {
         mapping.family = custom_families_.at(topic);
-        if (mapping.family == "State") mapping.qos_profile = "wan_contacts";
+        if (mapping.family == "State")
+            mapping.qos_profile = "wan_contacts";
     } else if (std::string(mapping.family) == "Telemetry") {
         mapping.family = "Periodic";
     }
     const auto prio = topic_priorities.find(topic);
-    const std::string level = prio != topic_priorities.end() ? prio->second : "";
+    const std::string level =
+            prio != topic_priorities.end() ? prio->second : "";
     if (topic == "RouterConfig") {
         mapping.family = "High_State";
     } else if (topic == "RouterHealth") {
@@ -524,114 +739,160 @@ router::WanMapping GatewayModel::transport_mapping(const std::string& topic) con
     return mapping;
 }
 
-std::vector<router::WanMapping> GatewayModel::codec_mappings() const {
-    if (custom_mappings_.empty()) return router::wan_mappings(true);
+std::vector<router::WanMapping> GatewayModel::codec_mappings() const
+{
+    if (custom_mappings_.empty())
+        return router::wan_mappings(true);
     std::set<std::string> topics;
-    for (const auto& source : sources) topics.insert(source.first);
-    for (const auto& destination : destinations) topics.insert(destination.first);
+    for (const auto &source : sources)
+        topics.insert(source.first);
+    for (const auto &destination : destinations)
+        topics.insert(destination.first);
     if (!config.presence_participant.empty()) {
         topics.insert("RouterHealth");
         topics.insert("RouterConfig");
     }
     std::vector<router::WanMapping> result;
-    for (const auto& topic : topics) {
+    for (const auto &topic : topics) {
         const auto custom = custom_mappings_.find(topic);
-        result.push_back(custom == custom_mappings_.end()
-                ? router::wan_mapping(topic, true) : custom->second);
+        result.push_back(
+                custom == custom_mappings_.end()
+                        ? router::wan_mapping(topic, true)
+                        : custom->second);
     }
     return result;
 }
 
-std::string GatewayModel::transport_type(const std::string& family) const {
+std::string GatewayModel::transport_type(const std::string &family) const
+{
     const auto supported = families();
-    if (std::find(supported.begin(), supported.end(), family) == supported.end()) {
-        throw std::runtime_error("unsupported Routing Service WAN family: " + family);
+    if (std::find(supported.begin(), supported.end(), family)
+        == supported.end()) {
+        throw std::runtime_error(
+                "unsupported Routing Service WAN family: " + family);
     }
     return "WanFrame";
 }
 
-std::string GatewayModel::input_port(const std::string& topic) const {
+std::string GatewayModel::input_port(const std::string &topic) const
+{
     const auto port = input_ports_.find(topic);
     return port == input_ports_.end() ? "lan_in_" + topic : port->second;
 }
 
-std::string GatewayModel::output_port(const std::string& topic) const {
+std::string GatewayModel::output_port(const std::string &topic) const
+{
     const auto port = output_ports_.find(topic);
     return port == output_ports_.end() ? "lan_out_" + topic : port->second;
 }
 
-std::string GatewayModel::audience_scope(const std::string& topic, bool source) const {
-    const auto& map = source ? sources : destinations;
+std::string GatewayModel::audience_scope(const std::string &topic, bool source)
+        const
+{
+    const auto &map = source ? sources : destinations;
     const auto found = map.find(topic);
-    if (found == map.end() || found->second.empty()) return "none";
+    if (found == map.end() || found->second.empty())
+        return "none";
     std::vector<std::string> selectors;
-    for (const auto& binding : found->second) {
-        for (const auto& selector : split(recipients(binding.interest, wan, config.node_name, source))) {
-            if (std::find(selectors.begin(), selectors.end(), selector) == selectors.end()) {
+    for (const auto &binding : found->second) {
+        for (const auto &selector : split(recipients(
+                     binding.interest,
+                     wan,
+                     config.node_name,
+                     source))) {
+            if (std::find(selectors.begin(), selectors.end(), selector)
+                == selectors.end()) {
                 selectors.push_back(selector);
             }
         }
     }
-    selectors.erase(std::remove(selectors.begin(), selectors.end(), "none"), selectors.end());
+    selectors.erase(
+            std::remove(selectors.begin(), selectors.end(), "none"),
+            selectors.end());
     return selectors.empty() ? "none" : join(selectors);
 }
 
-void GatewayModel::validate_interests() const {
+void GatewayModel::validate_interests() const
+{
     std::vector<router::WanInterest> active;
-    for (const auto& topic : sources) {
-        for (const auto& binding : topic.second) {
-            if (binding.enabled) active.push_back(binding.interest);
+    for (const auto &topic : sources) {
+        for (const auto &binding : topic.second) {
+            if (binding.enabled)
+                active.push_back(binding.interest);
         }
     }
     router::validate_wan_source_interests(active);
-    for (const auto& family : families()) receive_filter(family);
+    for (const auto &family : families())
+        receive_filter(family);
 }
 
-void GatewayModel::update_teams(const std::vector<std::string>& teams) {
+void GatewayModel::update_teams(const std::vector<std::string> &teams)
+{
     auto next = *this;
     std::set<std::string> seen;
-    for (const auto& team : teams) {
+    for (const auto &team : teams) {
         if (team.find(';') != std::string::npos || !seen.insert(team).second) {
             throw std::runtime_error("invalid or duplicate team: " + team);
         }
         router::WanInterest check;
         check.topic = "team_check";
-        check.destination_ids = {team};
-        router::validate_wan_source_interests({check});
+        check.destination_ids = { team };
+        router::validate_wan_source_interests({ check });
     }
     next.wan.team_partition.clear();
-    if (wan.team_scoped) next.wan.team_partition.push_back(config.node_name);
-    for (const auto& entry : wan.team_partition) {
-        if (router::is_protected_partition_name(wan, config.node_name, entry) &&
-            std::find(next.wan.team_partition.begin(), next.wan.team_partition.end(), entry) ==
-                next.wan.team_partition.end()) {
+    if (wan.team_scoped)
+        next.wan.team_partition.push_back(config.node_name);
+    for (const auto &entry : wan.team_partition) {
+        if (router::is_protected_partition_name(wan, config.node_name, entry)
+            && std::find(
+                       next.wan.team_partition.begin(),
+                       next.wan.team_partition.end(),
+                       entry)
+                    == next.wan.team_partition.end()) {
             next.wan.team_partition.push_back(entry);
         }
     }
-    for (const auto& team : teams) {
-        if (std::find(next.wan.team_partition.begin(), next.wan.team_partition.end(), team) ==
-            next.wan.team_partition.end()) next.wan.team_partition.push_back(team);
+    for (const auto &team : teams) {
+        if (std::find(
+                    next.wan.team_partition.begin(),
+                    next.wan.team_partition.end(),
+                    team)
+            == next.wan.team_partition.end())
+            next.wan.team_partition.push_back(team);
     }
-    for (auto& participant : next.config.participants) {
-        if (participant.name == wan.name) participant = next.wan;
+    for (auto &participant : next.config.participants) {
+        if (participant.name == wan.name)
+            participant = next.wan;
     }
     if (explicit_) {
-        for (bool source : {true, false}) {
-            const auto& selectors = source ? source_recipients_ : destination_recipients_;
-            for (auto& topic : source ? next.sources : next.destinations) {
-                topic.second.front().interest = interest(topic.first, selectors.at(topic.first),
-                    next.wan, config.node_name, source);
+        for (bool source : { true, false }) {
+            const auto &selectors =
+                    source ? source_recipients_ : destination_recipients_;
+            for (auto &topic : source ? next.sources : next.destinations) {
+                topic.second.front().interest = interest(
+                        topic.first,
+                        selectors.at(topic.first),
+                        next.wan,
+                        config.node_name,
+                        source);
             }
         }
     } else {
         std::map<std::string, size_t> source_indexes, destination_indexes;
-        for (const auto& route : config.routes) {
+        for (const auto &route : config.routes) {
             const bool source = route.output.participant == wan.name;
-            for (const auto& topic : route.topics) {
-                auto& index = (source ? source_indexes : destination_indexes)[topic.name];
-                auto& bindings = (source ? next.sources : next.destinations).at(topic.name);
+            for (const auto &topic : route.topics) {
+                auto &index =
+                        (source ? source_indexes
+                                : destination_indexes)[topic.name];
+                auto &bindings = (source ? next.sources : next.destinations)
+                                         .at(topic.name);
                 bindings.at(index++).interest = router::wan_interest(
-                    route, next.wan, config.node_name, source, topic.name);
+                        route,
+                        next.wan,
+                        config.node_name,
+                        source,
+                        topic.name);
             }
         }
     }
@@ -639,18 +900,19 @@ void GatewayModel::update_teams(const std::vector<std::string>& teams) {
     *this = std::move(next);
 }
 
-void GatewayModel::set_subscriptions(const std::vector<std::string>& topics) {
+void GatewayModel::set_subscriptions(const std::vector<std::string> &topics)
+{
     auto next = *this;
     std::set<std::string> requested;
-    for (const auto& topic : topics) {
+    for (const auto &topic : topics) {
         if (!next.destinations.count(topic)) {
             throw std::runtime_error("unknown RX subscription topic: " + topic);
         }
         requested.insert(topic);
     }
-    for (auto& entry : next.destinations) {
+    for (auto &entry : next.destinations) {
         const bool enabled = requested.count(entry.first) != 0;
-        for (auto& binding : entry.second) {
+        for (auto &binding : entry.second) {
             binding.enabled = enabled;
         }
         next.source_filters_.erase(entry.first);
@@ -659,29 +921,35 @@ void GatewayModel::set_subscriptions(const std::vector<std::string>& topics) {
     *this = std::move(next);
 }
 
-void GatewayModel::set_source_subscriptions(const std::map<std::string, SourceSubscription>& subs,
-                                            bool replace_all) {
+void GatewayModel::set_source_subscriptions(
+        const std::map<std::string, SourceSubscription> &subs,
+        bool replace_all)
+{
     auto next = *this;
-    for (const auto& entry : subs) {
+    for (const auto &entry : subs) {
         if (!next.destinations.count(entry.first)) {
-            throw std::runtime_error("unknown RX subscription topic: " + entry.first);
+            throw std::runtime_error(
+                    "unknown RX subscription topic: " + entry.first);
         }
-        for (const auto& src : entry.second.source_nodes) {
-            if (src.empty() || src.size() > 255 ||
-                src.find('\'') != std::string::npos || src.find('\0') != std::string::npos) {
+        for (const auto &src : entry.second.source_nodes) {
+            if (src.empty() || src.size() > 255
+                || src.find('\'') != std::string::npos
+                || src.find('\0') != std::string::npos) {
                 throw std::runtime_error("invalid source node name: " + src);
             }
         }
     }
     if (replace_all) {
         next.source_filters_.clear();
-        for (auto& entry : next.destinations) {
-            for (auto& binding : entry.second) binding.enabled = false;
+        for (auto &entry : next.destinations) {
+            for (auto &binding : entry.second)
+                binding.enabled = false;
         }
     }
-    for (const auto& entry : subs) {
-        const bool enabled = entry.second.all_sources || !entry.second.source_nodes.empty();
-        for (auto& binding : next.destinations.at(entry.first)) {
+    for (const auto &entry : subs) {
+        const bool enabled =
+                entry.second.all_sources || !entry.second.source_nodes.empty();
+        for (auto &binding : next.destinations.at(entry.first)) {
             binding.enabled = enabled;
         }
         if (entry.second.all_sources) {
@@ -694,24 +962,30 @@ void GatewayModel::set_source_subscriptions(const std::map<std::string, SourceSu
     *this = std::move(next);
 }
 
-void GatewayModel::set_source_subscription(const std::string& topic, const std::string& source,
-                                           bool enabled) {
+void GatewayModel::set_source_subscription(
+        const std::string &topic,
+        const std::string &source,
+        bool enabled)
+{
     if (!destinations.count(topic)) {
         throw std::runtime_error("unknown RX subscription topic: " + topic);
     }
-    if (source.empty() || source.size() > 255 ||
-        source.find('\'') != std::string::npos || source.find('\0') != std::string::npos) {
+    if (source.empty() || source.size() > 255
+        || source.find('\'') != std::string::npos
+        || source.find('\0') != std::string::npos) {
         throw std::runtime_error("invalid source node name: " + source);
     }
     auto next = *this;
     const bool currently_enabled = std::any_of(
-            destinations.at(topic).begin(), destinations.at(topic).end(),
-            [](const Binding& b) { return b.enabled; });
+            destinations.at(topic).begin(),
+            destinations.at(topic).end(),
+            [](const Binding &b) { return b.enabled; });
     if (!enabled && currently_enabled && !source_filters_.count(topic)) {
         throw std::runtime_error(
-            "cannot remove single source from an all-sources subscription; set explicit source_subscriptions");
+                "cannot remove single source from an all-sources subscription; "
+                "set explicit source_subscriptions");
     }
-    auto& sub = next.source_filters_[topic];
+    auto &sub = next.source_filters_[topic];
     if (!source_filters_.count(topic)) {
         sub.all_sources = false;
     }
@@ -723,25 +997,26 @@ void GatewayModel::set_source_subscription(const std::string& topic, const std::
         sub.source_nodes.erase(source);
     }
     const bool topic_enabled = sub.all_sources || !sub.source_nodes.empty();
-    for (auto& binding : next.destinations.at(topic)) {
+    for (auto &binding : next.destinations.at(topic)) {
         binding.enabled = topic_enabled;
     }
     next.validate_interests();
     *this = std::move(next);
 }
 
-void GatewayModel::set_publications(const std::vector<std::string>& topics) {
+void GatewayModel::set_publications(const std::vector<std::string> &topics)
+{
     auto next = *this;
     std::set<std::string> requested;
-    for (const auto& topic : topics) {
+    for (const auto &topic : topics) {
         if (!next.sources.count(topic)) {
             throw std::runtime_error("unknown TX publication topic: " + topic);
         }
         requested.insert(topic);
     }
-    for (auto& entry : next.sources) {
+    for (auto &entry : next.sources) {
         const bool enabled = requested.count(entry.first) != 0;
-        for (auto& binding : entry.second) {
+        for (auto &binding : entry.second) {
             binding.enabled = enabled;
         }
     }
@@ -749,12 +1024,16 @@ void GatewayModel::set_publications(const std::vector<std::string>& topics) {
     *this = std::move(next);
 }
 
-void GatewayModel::set_topic_priority(const std::string& topic, const std::string& priority) {
+void GatewayModel::set_topic_priority(
+        const std::string &topic,
+        const std::string &priority)
+{
     if (priority != "high" && priority != "low") {
         throw std::runtime_error("priority must be high or low");
     }
     if (topic == "RouterHealth" || topic == "RouterConfig") {
-        throw std::runtime_error("cannot change priority of internal topic: " + topic);
+        throw std::runtime_error(
+                "cannot change priority of internal topic: " + topic);
     }
     if (!sources.count(topic) && !destinations.count(topic)) {
         throw std::runtime_error("unknown topic for priority update: " + topic);
@@ -765,19 +1044,25 @@ void GatewayModel::set_topic_priority(const std::string& topic, const std::strin
     *this = std::move(next);
 }
 
-void GatewayModel::set_bandwidth_bps(uint32_t bps) {
+void GatewayModel::set_bandwidth_bps(uint32_t bps)
+{
     if (bps < 8000) {
         throw std::runtime_error("bandwidth_bps must be >= 8000");
     }
     async_bandwidth_bps = bps;
 }
 
-void GatewayModel::set_topic_min_separation_ms(const std::string& topic, uint32_t min_separation_ms) {
+void GatewayModel::set_topic_min_separation_ms(
+        const std::string &topic,
+        uint32_t min_separation_ms)
+{
     if (!sources.count(topic)) {
-        throw std::runtime_error("unknown TX topic for TimeBasedFilter: " + topic);
+        throw std::runtime_error(
+                "unknown TX topic for TimeBasedFilter: " + topic);
     }
     if (is_event_family(transport_mapping(topic).family)) {
-        throw std::runtime_error("TimeBasedFilter is not supported on Event topic: " + topic);
+        throw std::runtime_error(
+                "TimeBasedFilter is not supported on Event topic: " + topic);
     }
     if (min_separation_ms == 0) {
         tx_min_separation_ms_.erase(topic);
@@ -786,14 +1071,16 @@ void GatewayModel::set_topic_min_separation_ms(const std::string& topic, uint32_
     }
 }
 
-uint32_t GatewayModel::tx_min_separation_ms(const std::string& topic) const {
+uint32_t GatewayModel::tx_min_separation_ms(const std::string &topic) const
+{
     const auto found = tx_min_separation_ms_.find(topic);
     return found == tx_min_separation_ms_.end() ? 0 : found->second;
 }
 
-std::vector<std::string> GatewayModel::active_teams() const {
+std::vector<std::string> GatewayModel::active_teams() const
+{
     std::vector<std::string> teams;
-    for (const auto& name : wan.team_partition) {
+    for (const auto &name : wan.team_partition) {
         if (!router::is_protected_partition_name(wan, config.node_name, name)) {
             teams.push_back(name);
         }
@@ -801,100 +1088,141 @@ std::vector<std::string> GatewayModel::active_teams() const {
     return teams;
 }
 
-SourceSubscription GatewayModel::subscription_state(const std::string& topic) const {
+SourceSubscription GatewayModel::subscription_state(
+        const std::string &topic) const
+{
     const auto found = source_filters_.find(topic);
-    if (found != source_filters_.end()) return found->second;
+    if (found != source_filters_.end())
+        return found->second;
     SourceSubscription sub;
     sub.all_sources = true;
     return sub;
 }
 
-std::map<std::string, SourceSubscription> GatewayModel::active_subscriptions() const {
+std::map<std::string, SourceSubscription> GatewayModel::active_subscriptions()
+        const
+{
     std::map<std::string, SourceSubscription> result;
-    for (const auto& entry : destinations) {
-        const bool is_enabled = std::any_of(entry.second.begin(), entry.second.end(),
-                                            [](const Binding& b) { return b.enabled; });
-        if (!is_enabled) continue;
+    for (const auto &entry : destinations) {
+        const bool is_enabled = std::any_of(
+                entry.second.begin(),
+                entry.second.end(),
+                [](const Binding &b) { return b.enabled; });
+        if (!is_enabled)
+            continue;
         result[entry.first] = subscription_state(entry.first);
     }
     return result;
 }
 
-std::vector<std::string> GatewayModel::active_publications() const {
+std::vector<std::string> GatewayModel::active_publications() const
+{
     std::vector<std::string> result;
-    for (const auto& entry : sources) {
-        const bool is_enabled = std::any_of(entry.second.begin(), entry.second.end(),
-                                            [](const Binding& b) { return b.enabled; });
-        if (is_enabled) result.push_back(entry.first);
+    for (const auto &entry : sources) {
+        const bool is_enabled = std::any_of(
+                entry.second.begin(),
+                entry.second.end(),
+                [](const Binding &b) { return b.enabled; });
+        if (is_enabled)
+            result.push_back(entry.first);
     }
     return result;
 }
 
-std::map<std::string, std::string> GatewayModel::properties() const {
-    Properties result{
-        {"act.version", "1"}, {"act.types_uri", config.types_xml_path},
-        {"act.node", config.node_name}, {"act.role", config.node_role},
-        {"act.router", config.router_name}, {"act.wan_contract", config.wan_contract},
-        {"act.receive_policy", "static"},
-        {"act.monitoring", config.presence_participant.empty() ? "false" : "true"},
-        {"act.admin_participant", config.admin_participant},
-        {"act.wan_participant", wan.name}, {"act.wan_domain", std::to_string(wan.domain)},
-        {"act.async_bandwidth_bps", std::to_string(async_bandwidth_bps)}};
+std::map<std::string, std::string> GatewayModel::properties() const
+{
+    Properties result {
+        { "act.version", "1" },
+        { "act.types_uri", config.types_xml_path },
+        { "act.node", config.node_name },
+        { "act.role", config.node_role },
+        { "act.router", config.router_name },
+        { "act.wan_contract", config.wan_contract },
+        { "act.receive_policy", "static" },
+        { "act.monitoring",
+          config.presence_participant.empty() ? "false" : "true" },
+        { "act.admin_participant", config.admin_participant },
+        { "act.wan_participant", wan.name },
+        { "act.wan_domain", std::to_string(wan.domain) },
+        { "act.async_bandwidth_bps", std::to_string(async_bandwidth_bps) }
+    };
     std::vector<std::string> teams;
-    for (const auto& name : wan.team_partition) {
-        if (!router::is_protected_partition_name(wan, config.node_name, name)) teams.push_back(name);
+    for (const auto &name : wan.team_partition) {
+        if (!router::is_protected_partition_name(wan, config.node_name, name))
+            teams.push_back(name);
     }
     result["act.teams"] = join(teams);
-    for (const auto& participant : config.participants) {
+    for (const auto &participant : config.participants) {
         if (participant.name == config.admin_participant) {
             result["act.lan_participant"] = participant.name;
             result["act.lan_domain"] = std::to_string(participant.domain);
         }
     }
     std::set<std::string> topics;
-    for (const auto& topic : sources) topics.insert(topic.first);
-    for (const auto& topic : destinations) topics.insert(topic.first);
-    for (const auto& topic : topics) {
+    for (const auto &topic : sources)
+        topics.insert(topic.first);
+    for (const auto &topic : destinations)
+        topics.insert(topic.first);
+    for (const auto &topic : topics) {
         const auto mapping = transport_mapping(topic);
         const auto id = binding_ids_.find(topic);
-        const auto prefix = "act.binding." + (id == binding_ids_.end() ? topic : id->second) + ".";
+        const auto prefix = "act.binding."
+                + (id == binding_ids_.end() ? topic : id->second) + ".";
         result[prefix + "topic_name"] = topic;
         result[prefix + "type"] = mapping.type;
         result[prefix + "branch"] = mapping.branch;
         result[prefix + "instance_id"] = mapping.instance_field;
         const std::string family = mapping.family;
-        result[prefix + "channel"] = (is_event_family(family) ? "event_" :
-            is_state_family(family) ? "state_" : "periodic_") + topic_priorities.at(topic);
-        for (bool source : {true, false}) {
-            const auto& bindings = source ? sources : destinations;
+        result[prefix + "channel"] =
+                (is_event_family(family)           ? "event_"
+                         : is_state_family(family) ? "state_"
+                                                   : "periodic_")
+                + topic_priorities.at(topic);
+        for (bool source : { true, false }) {
+            const auto &bindings = source ? sources : destinations;
             const auto found = bindings.find(topic);
-            if (found == bindings.end()) continue;
+            if (found == bindings.end())
+                continue;
             const std::string direction = source ? "tx" : "rx";
             std::vector<std::string> selectors;
             bool enabled = false;
-            for (const auto& binding : found->second) {
-                if (!binding.enabled) continue;
+            for (const auto &binding : found->second) {
+                if (!binding.enabled)
+                    continue;
                 enabled = true;
-                for (const auto& selector : split(recipients(binding.interest, wan, config.node_name, source))) {
-                    if (std::find(selectors.begin(), selectors.end(), selector) == selectors.end()) {
+                for (const auto &selector : split(recipients(
+                             binding.interest,
+                             wan,
+                             config.node_name,
+                             source))) {
+                    if (std::find(selectors.begin(), selectors.end(), selector)
+                        == selectors.end()) {
                         selectors.push_back(selector);
                     }
                 }
             }
-            if (selectors.empty()) selectors.push_back("none");
-            selectors.erase(std::remove(selectors.begin(), selectors.end(), "none"), selectors.end());
-            if (selectors.empty()) selectors.push_back("none");
-            result[prefix + direction + ".port"] = source ? input_port(topic) : output_port(topic);
+            if (selectors.empty())
+                selectors.push_back("none");
+            selectors.erase(
+                    std::remove(selectors.begin(), selectors.end(), "none"),
+                    selectors.end());
+            if (selectors.empty())
+                selectors.push_back("none");
+            result[prefix + direction + ".port"] =
+                    source ? input_port(topic) : output_port(topic);
             result[prefix + direction + ".recipients"] = join(selectors);
-            result[prefix + direction + ".enabled"] = enabled ? "true" : "false";
+            result[prefix + direction + ".enabled"] =
+                    enabled ? "true" : "false";
         }
     }
     return result;
 }
 
-std::string GatewayModel::profile(const std::string& alias, bool reader) const {
+std::string GatewayModel::profile(const std::string &alias, bool reader) const
+{
     if (alias.empty() || alias == "default") {
-        return reader ? "ACT_QOS_LIB::router_default_reader" : "ACT_QOS_LIB::router_default_writer";
+        return reader ? "ACT_QOS_LIB::router_default_reader"
+                      : "ACT_QOS_LIB::router_default_writer";
     }
     const auto found = config.qos_profiles.find(alias);
     if (found == config.qos_profiles.end()) {
@@ -903,18 +1231,24 @@ std::string GatewayModel::profile(const std::string& alias, bool reader) const {
     return found->second;
 }
 
-router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family) const {
+router::WanReceiveFilter GatewayModel::receive_filter(
+        const std::string &family) const
+{
     std::vector<router::WanInterest> interests;
     std::map<std::string, std::set<std::string>> selected;
-    for (const auto& topic : destinations) {
-        if (family != transport_mapping(topic.first).family) continue;
+    for (const auto &topic : destinations) {
+        if (family != transport_mapping(topic.first).family)
+            continue;
         const auto filter_it = source_filters_.find(topic.first);
-        if (filter_it != source_filters_.end() && !filter_it->second.all_sources) {
-            if (filter_it->second.source_nodes.empty()) continue;
+        if (filter_it != source_filters_.end()
+            && !filter_it->second.all_sources) {
+            if (filter_it->second.source_nodes.empty())
+                continue;
             selected[topic.first] = filter_it->second.source_nodes;
         }
-        for (const auto& binding : topic.second) {
-            if (binding.enabled) interests.push_back(binding.interest);
+        for (const auto &binding : topic.second) {
+            if (binding.enabled)
+                interests.push_back(binding.interest);
         }
     }
     transport_type(family);
@@ -924,45 +1258,65 @@ router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family)
         mappings.push_back(std::move(mapping));
     }
     auto filter = router::wan_receive_filter(
-        family, config.node_name, interests, true, mappings);
+            family,
+            config.node_name,
+            interests,
+            true,
+            mappings);
     std::map<std::string, size_t> source_parameters;
-    for (const auto& entry : selected) {
+    for (const auto &entry : selected) {
         const auto discriminator = "original_topic = '" + entry.first + "'";
-        if (entry.second.empty() || filter.expression.find(discriminator) == std::string::npos) continue;
+        if (entry.second.empty()
+            || filter.expression.find(discriminator) == std::string::npos)
+            continue;
         std::string source_filter;
-        for (const auto& source : entry.second) {
-            auto index = source_parameters.emplace(source, filter.parameters.size());
-            if (index.second) filter.parameters.push_back("'" + source + "'");
-            if (!source_filter.empty()) source_filter += " OR ";
-            source_filter += "source_id = %" + std::to_string(index.first->second);
+        for (const auto &source : entry.second) {
+            auto index =
+                    source_parameters.emplace(source, filter.parameters.size());
+            if (index.second)
+                filter.parameters.push_back("'" + source + "'");
+            if (!source_filter.empty())
+                source_filter += " OR ";
+            source_filter +=
+                    "source_id = %" + std::to_string(index.first->second);
         }
-        const auto guarded = "(" + discriminator + " AND (" + source_filter + "))";
+        const auto guarded =
+                "(" + discriminator + " AND (" + source_filter + "))";
         size_t position = 0;
-        while ((position = filter.expression.find(discriminator, position)) != std::string::npos) {
+        while ((position = filter.expression.find(discriminator, position))
+               != std::string::npos) {
             filter.expression.replace(position, discriminator.size(), guarded);
             position += guarded.size();
         }
     }
     if (!config.presence_participant.empty()) {
-        const auto internal = family == config_family() ? "RouterConfig" :
-            family == health_family() ? "RouterHealth" : "";
+        const auto internal = family == config_family() ? "RouterConfig"
+                : family == health_family()             ? "RouterHealth"
+                                                        : "";
         if (std::string(internal).size()) {
-            filter.expression = "(" + filter.expression + ") OR (source_id <> %0 AND original_topic = '" +
-                                internal + "')";
+            filter.expression = "(" + filter.expression
+                    + ") OR (source_id <> %0 AND original_topic = '" + internal
+                    + "')";
         }
     }
     size_t size = filter.expression.size();
-    for (const auto& parameter : filter.parameters) size += parameter.size() + 1;
-    if (size >= 16384) throw std::runtime_error("Routing Service filter exceeds 16384-byte budget");
+    for (const auto &parameter : filter.parameters)
+        size += parameter.size() + 1;
+    if (size >= 16384)
+        throw std::runtime_error(
+                "Routing Service filter exceeds 16384-byte budget");
     return filter;
 }
 
 router::WanMetadata GatewayModel::metadata(
-        const std::string& topic, const dds::core::xtypes::DynamicData& data) const {
+        const std::string &topic,
+        const dds::core::xtypes::DynamicData &data) const
+{
     router::WanMetadata result;
     bool initialized = false;
-    for (const auto& binding : sources.at(topic)) {
-        if (!binding.enabled) continue;
+    for (const auto &binding : sources.at(topic)) {
+        if (!binding.enabled)
+            continue;
         router::WanMetadata current;
         if (custom_mappings_.count(topic)) {
             current.source_id = config.node_name;
@@ -971,8 +1325,13 @@ router::WanMetadata GatewayModel::metadata(
             current.global = binding.interest.global;
             current.destination_ids = binding.interest.destination_ids;
         } else {
-            current = router::wan_source_metadata(binding.interest, data,
-                    config.node_name, config.router_name, config.node_role, 0);
+            current = router::wan_source_metadata(
+                    binding.interest,
+                    data,
+                    config.node_name,
+                    config.router_name,
+                    config.node_role,
+                    0);
         }
         if (!initialized) {
             result = std::move(current);
@@ -980,17 +1339,22 @@ router::WanMetadata GatewayModel::metadata(
         } else {
             result.control = result.control || current.control;
             result.global = result.global || current.global;
-            for (const auto& destination : current.destination_ids) {
-                if (std::find(result.destination_ids.begin(), result.destination_ids.end(),
-                              destination) == result.destination_ids.end()) {
+            for (const auto &destination : current.destination_ids) {
+                if (std::find(
+                            result.destination_ids.begin(),
+                            result.destination_ids.end(),
+                            destination)
+                    == result.destination_ids.end()) {
                     result.destination_ids.push_back(destination);
                 }
             }
         }
     }
-    if (!initialized) throw std::runtime_error("no enabled source binding for " + topic);
-    if (result.destination_ids.size() > 16) throw std::runtime_error("too many destination IDs");
+    if (!initialized)
+        throw std::runtime_error("no enabled source binding for " + topic);
+    if (result.destination_ids.size() > 16)
+        throw std::runtime_error("too many destination IDs");
     return result;
 }
 
-} // namespace act_rs
+}  // namespace act_rs
