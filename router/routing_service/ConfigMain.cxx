@@ -77,7 +77,7 @@ int main(int argc, char** argv) {
                 const auto filtered = model.periodic_input_profiles.find(topic.first);
                 auto profile = model.profile(binding.qos, source);
                 const std::string family = model.transport_mapping(topic.first).family;
-                if (source && (family == "Periodic" || family == "Status")) {
+                if (source && model.is_periodic_family(family)) {
                     if (filtered != model.periodic_input_profiles.end()) {
                         profile = filtered->second;
                     } else if (profile == "ACT_QOS_LIB::lan_status_1s") {

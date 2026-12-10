@@ -117,9 +117,9 @@ def wan_topic(original):
     contract = os.environ.get("MISSION_WAN_CONTRACT", "legacy")
     if contract == "legacy":
         return original
-    if contract == "six_topic_union":
+    if contract in ("six_topic_union", "six_channel"):
         return {"Mission": "High_Event", "PlatformCommandAck": "High_Event",
-                "PlatformStatus": "High_Periodic"}[original]
+                "PlatformStatus": "Low_Periodic"}[original]
     if contract not in ("two_topic_union", "three_topic_union"):
         raise ValueError(f"Unknown MISSION_WAN_CONTRACT: {contract}")
     periodic = "Periodic" if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service" else "Telemetry"

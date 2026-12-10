@@ -351,9 +351,9 @@ class NativeXmlProviderTests(unittest.TestCase):
             prio_rows = {row[1]: int(row[4]) for row in sections["priorities"]["rows"]}
             self.assertEqual(prio_rows["RouterConfig"], 600)
             self.assertEqual(prio_rows["RouterHealth"], 600)
-            self.assertEqual(prio_rows["Mission"], 400)
+            self.assertEqual(prio_rows["Mission"], 600)
             self.assertEqual(prio_rows["ContactReport"], 250)
-            self.assertEqual(prio_rows["PlatformStatus"], 200)
+            self.assertEqual(prio_rows["PlatformStatus"], 100)
             self.assertEqual(prio_rows["PlatformDetailStatus"], 100)
             self.assertEqual(delivery["topics"]["PlatformDetailStatus"][0]["family"], "Low_Periodic")
 

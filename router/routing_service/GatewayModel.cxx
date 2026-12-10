@@ -361,7 +361,7 @@ GatewayModel::GatewayModel(const std::string& path, const std::string& role,
                 for (const auto& entry : profiles) {
                     const auto topic = entry.first.as<std::string>();
                     const std::string family = transport_mapping(topic).family;
-                    if (family == "Event" || family == "State") {
+                    if (!is_periodic_family(family)) {
                         throw std::runtime_error("LAN input filtering is only supported for Periodic: " + topic);
                     }
                     periodic_input_profiles[topic] = profile(entry.second.as<std::string>(), true);

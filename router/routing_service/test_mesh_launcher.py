@@ -88,8 +88,8 @@ class MeshLauncherTests(unittest.TestCase):
 
     def test_backend_validation_is_independent_of_argument_order(self):
         for options in (
-            ["--router-backend", "routing_service", "--wan-contract", "three_topic_union"],
-            ["--wan-contract", "three_topic_union", "--router-backend", "routing_service"],
+            ["--router-backend", "routing_service", "--wan-contract", "six_channel"],
+            ["--wan-contract", "six_channel", "--router-backend", "routing_service"],
         ):
             with self.subTest(options=options):
                 result = subprocess.run(
@@ -105,9 +105,9 @@ class MeshLauncherTests(unittest.TestCase):
              "--router-backend", "routing_service", "--wan-contract", "legacy"],
             text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("requires --wan-contract three_topic_union or six_topic_union", result.stderr)
+        self.assertIn("requires --wan-contract six_channel", result.stderr)
 
-    def test_default_render_uses_six_topic_union_and_ipv6(self):
+    def test_default_render_uses_six_channel_and_ipv6(self):
         with tempfile.TemporaryDirectory(prefix="default-render-", dir=ROOT / "debug") as directory:
             work = Path(directory) / "render"
             subprocess.run(
@@ -116,7 +116,7 @@ class MeshLauncherTests(unittest.TestCase):
                 env={**os.environ, "CONNEXT_SHARED_DIR": "/home/dgreenberg/rti_connext_dds-7.7.0"},
                 check=True, capture_output=True, text=True)
             ctrl_cfg = yaml.safe_load((work / "control-platform-20.yaml").read_text())
-            self.assertEqual(ctrl_cfg["router"]["wan_contract"], "six_topic_union")
+            self.assertEqual(ctrl_cfg["router"]["wan_contract"], "six_channel")
             self.assertEqual(
                 ctrl_cfg["qos_profiles"]["wan_participant_emane"],
                 "ACT_QOS_LIB::rs_six_topic_participant_emane_v6")

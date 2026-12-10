@@ -1166,7 +1166,7 @@
     </qos_profile>
 
     <!-- =====================================================================
-         RECOMMENDED 6-CHANNEL GATEWAY PROFILES (six_topic_union / WanFrame)
+         RECOMMENDED 6-CHANNEL GATEWAY PROFILES (six_channel / WanFrame)
          Symmetric High (DSCP CS6=48, transport_priority=192) and Low
          (DSCP AF31=26, transport_priority=104) channels across:
            - Event    : RELIABLE, VOLATILE, KEEP_ALL (ordered commands/ACKs)

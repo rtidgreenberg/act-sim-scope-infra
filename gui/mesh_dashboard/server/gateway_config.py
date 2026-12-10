@@ -101,9 +101,9 @@ def _channel_for(family, priority, topic_name):
     if topic_name == "RouterHealth":
         return "periodic_high"
     if family == "event":
-        return "event_high" if priority == "high" else "event_normal"
+        return "event_high" if priority == "high" else "event_low"
     if family == "state":
-        return "state_high" if priority == "high" else "state_normal"
+        return "state_high" if priority == "high" else "state_low"
     return "periodic_high" if priority == "high" else "periodic_low"
 
 

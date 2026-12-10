@@ -254,9 +254,9 @@ def _load_native_xml(path, text, provider_factory):
                   "event_normal": 300, "state_normal": 200, "periodic_normal": 100}
     if contract in ("six_topic_union", "six_channel"):
         priorities = {
-            "event_high": 400, "event_normal": 300,
-            "state_high": 350, "state_normal": 250,
-            "periodic_high": 300, "periodic_normal": 200, "periodic_low": 100,
+            "event_high": 600, "event_normal": 600, "event_low": 300,
+            "state_high": 600, "state_normal": 250, "state_low": 250,
+            "periodic_high": 600, "periodic_normal": 100, "periodic_low": 100,
         }
     elif contract == "two_topic_union":
         priorities.update(event_high=400, event_normal=200, periodic_high=300)

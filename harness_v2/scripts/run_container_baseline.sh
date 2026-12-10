@@ -34,7 +34,7 @@ while [[ $# -gt 0 ]]; do
         --dashboard-port) DASHBOARD_PORT="$2"; shift 2 ;;
         --wan-contract) WAN_CONTRACT="$2"; shift 2 ;;
         --router-backend) ROUTER_BACKEND="$2"; shift 2 ;;
-        --help) echo "Usage: $0 {up|render|smoke|audit|isolation|down} --emane [--topology FILE|--platforms N] [--wan-contract legacy|two_topic_union|three_topic_union|six_topic_union] [--router-backend custom|routing_service] [--with-dashboard] [--dashboard-port PORT] [--workdir DIR] [--test-id ID] [--verbosity 0-3]"; exit 0 ;;
+        --help) echo "Usage: $0 {up|render|smoke|audit|isolation|down} --emane [--topology FILE|--platforms N] [--wan-contract legacy|two_topic_union|three_topic_union|six_channel] [--router-backend custom|routing_service] [--with-dashboard] [--dashboard-port PORT] [--workdir DIR] [--test-id ID] [--verbosity 0-3]"; exit 0 ;;
         *) echo "Unknown option: $1" >&2; exit 1 ;;
     esac
 done
