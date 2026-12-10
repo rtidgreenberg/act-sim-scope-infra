@@ -133,7 +133,7 @@ def _load_native_xml(path, text, provider_factory):
     if required("act.version") != "1":
         raise ValueError(f"{path}: unsupported act.version")
     contract = required("act.wan_contract")
-    if contract not in ("two_topic_union", "three_topic_union", "six_topic_union"):
+    if contract not in ("two_topic_union", "three_topic_union", "six_topic_union", "six_channel"):
         raise ValueError(f"Unknown WAN contract: {contract}")
     monitoring = required("act.monitoring")
     if monitoring not in ("true", "false"):
@@ -237,7 +237,7 @@ def _load_native_xml(path, text, provider_factory):
                 raise ValueError(f"{path}: application LAN port {name} must have an independent route")
     expected = (
         {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"}
-        if contract == "six_topic_union" else
+        if contract in ("six_topic_union", "six_channel") else
         {"Event", "State", "Periodic"} if contract == "three_topic_union" else {"Event", "Status"}
     )
     if set(native["wan"]) != expected or any(set(ports) != {"reader", "writer"}
@@ -252,7 +252,7 @@ def _load_native_xml(path, text, provider_factory):
             groups.setdefault(parts[2], {})[parts[3]] = value
     priorities = {"event_high": 600, "periodic_high": 500, "state_high": 400,
                   "event_normal": 300, "state_normal": 200, "periodic_normal": 100}
-    if contract == "six_topic_union":
+    if contract in ("six_topic_union", "six_channel"):
         priorities = {
             "event_high": 400, "event_normal": 300,
             "state_high": 350, "state_normal": 250,
@@ -268,7 +268,7 @@ def _load_native_xml(path, text, provider_factory):
         channel = binding["channel"]
         if channel not in priorities or (contract == "two_topic_union" and channel.startswith("state_")):
             raise ValueError(f"{path}: unsupported channel: {channel}")
-        if contract == "six_topic_union":
+        if contract in ("six_topic_union", "six_channel"):
             family = {
                 "event": "Low_Event" if channel == "event_low" else "High_Event",
                 "state": "High_State" if channel == "state_high" else "Low_State",
@@ -396,7 +396,7 @@ def _native_delivery_config(path, config, libraries, provider, infinite_duration
                           "settings": native_port_settings(lan, provider, infinite_duration)})
         topics.setdefault(binding["topic"], []).append(value)
     if native["monitoring"]:
-        six_topic = config["router"]["wan_contract"] == "six_topic_union"
+        six_topic = config["router"]["wan_contract"] in ("six_topic_union", "six_channel")
         monitoring_specs = (
             (("RouterConfig", "High_State", "state_high", 600),
              ("RouterHealth", "High_Periodic", "periodic_high", 600))
@@ -427,7 +427,7 @@ def load_delivery_config(path, provider_factory, infinite_duration):
     participants = config["participants"]
     topics = {}
     contract = config["router"].get("wan_contract", "legacy")
-    if contract not in ("legacy", "two_topic_union", "three_topic_union", "six_topic_union"):
+    if contract not in ("legacy", "two_topic_union", "three_topic_union", "six_topic_union", "six_channel"):
         raise ValueError(f"Unknown WAN contract: {contract}")
 
     def add(topic, route, participant, endpoint, profile, enabled=True):

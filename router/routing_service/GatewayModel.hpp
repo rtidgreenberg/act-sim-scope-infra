@@ -14,9 +14,8 @@
 // Content-Filtered Topic (CFT) expressions to Connext and rolls back every
 // channel if any update throws.
 //
-// Recommended WAN contract: "six_topic_union" (6 shared High/Low x Event/
-// State/Periodic channels carrying ZLIB-compressed binary WanFrame envelopes).
-// "two_topic_union" and "three_topic_union" are retained for compatibility.
+// WAN contract: "six_channel" — 6 shared High/Low x Event/State/Periodic
+// channels carrying ZLIB-compressed binary WanFrame envelopes.
 // ---------------------------------------------------------------------------
 
 #include "config/RouteConfigParser.hpp"
@@ -65,8 +64,6 @@ public:
     router::WanReceiveFilter receive_filter(const std::string& family) const;
     std::string profile(const std::string& alias, bool reader) const;
     int publication_priority(const std::string& topic) const;
-    bool three_topic() const;
-    bool six_topic() const;
     std::string health_family() const;
     std::string config_family() const;
     bool is_state_family(const std::string& family) const;

@@ -169,8 +169,9 @@ bool parse_route_config(const std::string &path, RouteConfig &out, std::string &
         out.wan_contract = get_str(router, "wan_contract", "legacy");
         if (out.wan_contract != "legacy" && out.wan_contract != "two_topic_union"
                 && out.wan_contract != "three_topic_union"
-                && out.wan_contract != "six_topic_union") {
-            error = "router.wan_contract must be legacy, two_topic_union, three_topic_union or six_topic_union";
+                && out.wan_contract != "six_topic_union"
+                && out.wan_contract != "six_channel") {
+            error = "router.wan_contract must be legacy, two_topic_union, three_topic_union, six_topic_union or six_channel";
             return false;
         }
         // router.type_name retired (7c, D70): topic types are wire-learned. A leftover
@@ -415,7 +416,9 @@ bool validate_wan_contract(const RouteConfig &cfg, std::string &error) {
     }
     try {
         const bool separate_contacts =
-                cfg.wan_contract == "three_topic_union" || cfg.wan_contract == "six_topic_union";
+                cfg.wan_contract == "three_topic_union" ||
+                cfg.wan_contract == "six_topic_union" ||
+                cfg.wan_contract == "six_channel";
         if (cfg.wan_contract != "two_topic_union" && !separate_contacts) {
             throw std::runtime_error("unknown WAN contract");
         }
@@ -447,7 +450,8 @@ bool validate_wan_contract(const RouteConfig &cfg, std::string &error) {
                 (participant.role.empty() || participant.role == cfg.node_role)) {
                 ++count;
                 const auto profile = cfg.qos_profiles.at(participant.qos_profile_alias);
-                const bool six_topic = cfg.wan_contract == "six_topic_union";
+                const bool six_topic =
+                        cfg.wan_contract == "six_topic_union" || cfg.wan_contract == "six_channel";
                 const std::string required = six_topic ? "ACT_QOS_LIB::rs_six_topic_participant_v6"
                     : separate_contacts ? "ACT_QOS_LIB::wan_three_topic_participant"
                                         : "ACT_QOS_LIB::wan_two_topic_participant";

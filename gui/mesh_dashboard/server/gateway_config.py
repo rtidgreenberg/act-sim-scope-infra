@@ -495,7 +495,7 @@ def _build_properties(norm):
         "act.node": norm["node_name"],
         "act.role": norm["node_role"],
         "act.router": norm["router_name"],
-        "act.wan_contract": "six_topic_union",
+        "act.wan_contract": "six_channel",
         "act.receive_policy": "static",
         "act.monitoring": "true" if norm["monitoring"] else "false",
         "act.teams": ",".join(norm["teams"]),

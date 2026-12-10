@@ -30,7 +30,7 @@ def properties(node, domain, act=False, monitoring=False, types_uri=None):
     result = {
         "act.version": "1", "act.types_uri": str(types_uri or (ACT_TYPES if act else FIXTURE)),
         "act.node": node, "act.role": "platform", "act.router": "rs",
-        "act.wan_contract": "three_topic_union", "act.receive_policy": "static",
+        "act.wan_contract": "six_channel", "act.receive_policy": "static",
         "act.monitoring": "true" if monitoring else "false", "act.admin_participant": "lan",
         "act.lan_participant": "lan", "act.lan_domain": str(domain),
         "act.wan_participant": "wan", "act.wan_domain": "102",
@@ -67,7 +67,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
         return target
 
     def model(self, node="DeviceA", domain=103, act=False, dotted=False,
-              contract="three_topic_union", monitoring=False):
+              contract="six_channel", monitoring=False):
         path = self.work / (node + ".yaml")
         types_uri = self.combined_types_xml() if (monitoring and not act) else None
         config = properties(node, domain, act, monitoring=monitoring, types_uri=types_uri)
@@ -89,11 +89,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
         for port in model["inputs"] + model["outputs"]:
             port["profile"] = "ACT_QOS_LIB::lan_event"
         for family in model["wan"]:
-            family["profile"] = (family["writer_profile"] if contract == "six_topic_union"
-                                 else "ACT_QOS_LIB::" + {
-                "Event": "wan_three_topic_event" if contract == "three_topic_union" else "wan_event",
-                "State": "wan_union_contacts", "Status": "wan_union_periodic",
-                "Periodic": "wan_union_periodic"}[family["name"]])
+            family["profile"] = family["writer_profile"]
         return model
 
     def test_native_model_render_and_frozen_bundle(self):
@@ -104,7 +100,10 @@ class FullTypeConfigurationTests(unittest.TestCase):
         self.assertEqual(prepared["act.binding.command.type"], "DeviceCommand")
         self.assertEqual(prepared["act.binding.status.instance_id"], "device_id")
         self.assertEqual(Path(prepared["act.types_uri"]).read_bytes(), FIXTURE.read_bytes())
-        self.assertEqual({family["name"] for family in model["wan"]}, {"Event", "State", "Periodic"})
+        self.assertEqual(
+            {family["name"] for family in model["wan"]},
+            {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"},
+        )
 
     def test_native_dotted_topic_bundle_preserves_binding_ids(self):
         model = self.model(dotted=True)
@@ -124,8 +123,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
 
     def test_native_registry_rejects_insufficient_capacities(self):
         cases = [
-            (envelope, field, minimum - 1, field)
-            for envelope in ("WanEvent", "WanStatus")
+            ("WanFrame", field, minimum - 1, field)
             for field, minimum in (("source_id", 255), ("original_topic", 255),
                                    ("instance_id", 512), ("source_role", 255), ("run_id", 255))
         ] + [
@@ -163,14 +161,11 @@ class FullTypeConfigurationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_native_registry_rejects_malformed_prepared_schemas(self):
-        for name in ("missing_key", "integer_key", "extra_key", "missing_metadata",
-                     "wrong_metadata", "duplicate_member_id", "duplicate_label", "multiple_labels",
-                     "default_label", "negative_label"):
+        for name in ("missing_key", "integer_key", "extra_key", "missing_metadata", "wrong_metadata"):
             with self.subTest(schema=name):
                 root = ET.parse(FIXTURE).getroot()
                 command = root.find("./types/struct[@name='DeviceCommand']")
-                envelope = root.find("./types/struct[@name='WanEvent']")
-                union = root.find("./types/union[@name='DeviceEvents']")
+                envelope = root.find("./types/struct[@name='WanFrame']")
                 if name == "missing_key":
                     command.find("member[@name='request_id']").attrib.pop("key")
                 elif name == "integer_key":
@@ -183,16 +178,6 @@ class FullTypeConfigurationTests(unittest.TestCase):
                     envelope.remove(envelope.find("member[@name='sent_at_ns']"))
                 elif name == "wrong_metadata":
                     envelope.find("member[@name='schema_version']").set("type", "uint64")
-                elif name == "multiple_labels":
-                    union.find("case").insert(1, ET.Element("caseDiscriminator", value="42"))
-                elif name in ("default_label", "negative_label"):
-                    union.find("case/caseDiscriminator").set(
-                        "value", "default" if name == "default_label" else "-1")
-                else:
-                    case = ET.SubElement(union, "case")
-                    ET.SubElement(case, "caseDiscriminator", value="41" if name == "duplicate_label" else "42")
-                    ET.SubElement(case, "member", name="other", id="17" if name == "duplicate_member_id" else "18",
-                                  type="nonBasic", nonBasicTypeName="DeviceCommand")
                 xml = self.work / (name + ".xml")
                 ET.ElementTree(root).write(xml)
                 config = properties("DeviceA", 103)
@@ -222,16 +207,16 @@ class FullTypeConfigurationTests(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
                          "requires an owned private network namespace")
-    def test_native_six_topic_common_type_custom_round_trip(self):
-        self.native_round_trip(contract="six_topic_union")
+    def test_native_six_channel_custom_round_trip(self):
+        self.native_round_trip(contract="six_channel")
 
     @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
                          "requires an owned private network namespace")
-    def test_native_six_topic_common_type_act_round_trip(self):
-        self.native_round_trip(act=True, contract="six_topic_union")
+    def test_native_six_channel_act_round_trip(self):
+        self.native_round_trip(act=True, contract="six_channel")
 
-    def test_custom_bindings_allow_monitoring_only_for_six_topic_union(self):
-        model = self.model(contract="six_topic_union", monitoring=True)
+    def test_custom_bindings_allow_monitoring_and_reject_legacy_contracts(self):
+        model = self.model(contract="six_channel", monitoring=True)
         self.assertTrue(model["presence"])
         self.assertEqual(model["properties"]["act.monitoring"], "true")
         wan_by_name = {family["name"]: family for family in model["wan"]}
@@ -243,7 +228,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
         self.assertEqual(prepared["act.monitoring"], "true")
         self.assertEqual(prepared["act.binding.command.type"], "DeviceCommand")
 
-        legacy_path = self.work / "legacy_monitored.yaml"
+        legacy_path = self.work / "legacy_contract.yaml"
         legacy_cfg = properties("DeviceA", 103, act=False, monitoring=True,
                                 types_uri=self.combined_types_xml())
         legacy_cfg["act.wan_contract"] = "three_topic_union"
@@ -252,19 +237,14 @@ class FullTypeConfigurationTests(unittest.TestCase):
             [str(self.build / "act_rs_config"), "--properties", str(legacy_path)],
             text=True, capture_output=True, cwd=ROOT)
         self.assertNotEqual(rejected.returncode, 0)
-        self.assertIn("monitoring=false", rejected.stderr)
+        self.assertIn("six_channel", rejected.stderr)
 
     @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
                          "requires an owned private network namespace")
     def test_native_six_topic_custom_with_monitoring(self):
-        self.native_round_trip(contract="six_topic_union", monitoring=True)
+        self.native_round_trip(contract="six_channel", monitoring=True)
 
-    @unittest.skipUnless(os.environ.get("ACT_RS_SCHEMA_ISOLATED") == "1",
-                         "requires an owned private network namespace")
-    def test_native_two_topic_act_round_trip(self):
-        self.native_round_trip(act=True, contract="two_topic_union")
-
-    def native_round_trip(self, act=False, dotted=False, contract="three_topic_union",
+    def native_round_trip(self, act=False, dotted=False, contract="six_channel",
                           monitoring=False):
         import rti.connextdds as dds
 

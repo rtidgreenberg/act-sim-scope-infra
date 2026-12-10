@@ -304,7 +304,7 @@ class NativeXmlProviderTests(unittest.TestCase):
         import rti.connextdds as dds
         import yaml
         config = yaml.safe_load((ROOT / "router/config/control-platform.yaml").read_text())
-        config["router"]["wan_contract"] = "six_topic_union"
+        config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
         config["types"]["xml"] = str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml")
         config["qos_libraries"] = [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")]
@@ -338,7 +338,7 @@ class NativeXmlProviderTests(unittest.TestCase):
             delivery = load_delivery_config(xml_path, dds.QosProvider, dds.Duration.infinite)
             sections = {section["id"]: section for section in system["sections"]}
             overview = {row[0]: row[1] for row in sections["system"]["rows"]}
-            self.assertEqual(overview["WAN contract"], "Six-topic union")
+            self.assertEqual(overview["WAN contract"], "Six-channel (WanFrame)")
             self.assertEqual(overview["Asynchronous WAN bandwidth"], "4000000 bit/s")
             self.assertEqual(overview["WAN flow controller"], "DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY (5000 B / 10 ms)")
             wan_writers = {row[0]: row[-1] for row in sections["wan-qos"]["rows"] if row[1] == "Writer"}

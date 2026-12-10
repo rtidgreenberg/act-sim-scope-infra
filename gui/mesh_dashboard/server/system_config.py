@@ -27,11 +27,11 @@ def load_system_config(path, provider_factory, infinite_duration):
     router = config["router"]
     native = config.get("native")
     contract = router.get("wan_contract", "legacy")
-    if contract not in ("legacy", "two_topic_union", "three_topic_union", "six_topic_union"):
+    if contract not in ("legacy", "two_topic_union", "three_topic_union", "six_topic_union", "six_channel"):
         raise ValueError(f"Unknown WAN contract: {contract}")
     shared = contract != "legacy"
-    six_topic = contract == "six_topic_union"
-    separate_contacts = contract in ("three_topic_union", "six_topic_union")
+    six_topic = contract in ("six_topic_union", "six_channel")
+    separate_contacts = contract in ("three_topic_union", "six_topic_union", "six_channel")
     health_family = ("High_Periodic" if (six_topic and native) else
                      ("Periodic" if native else "Telemetry")) if separate_contacts else "Status"
     aliases = config.get("qos_profiles", {})
@@ -51,9 +51,9 @@ def load_system_config(path, provider_factory, infinite_duration):
                        ["Setting", "Configured value", "Meaning"])
     overview.extend([
         ["WAN contract",
-         "Six-topic union" if six_topic else "Three-topic union" if separate_contacts else
+         "Six-channel (WanFrame)" if six_topic else "Three-topic union" if separate_contacts else
          "Two-topic union" if shared else "Legacy per-topic",
-         "Shared P1 (CS6), P2 (AF41), and P3 (AF31) Event, State and Periodic topics." if six_topic else
+         "Shared High (DSCP 48) and Low (DSCP 26) Event, State, and Periodic channels." if six_topic else
          f"Shared Event, State and {health_family} topics." if separate_contacts else
          "Shared Event and Status topics." if shared else "Application topics have separate WAN endpoints."],
         ["Configuration set", router.get("config_set", "Not specified"), "Deployment configuration family."],

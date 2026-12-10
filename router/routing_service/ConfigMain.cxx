@@ -97,20 +97,14 @@ int main(int argc, char** argv) {
             entry["type"] = model.transport_type(family);
             entry["participant"] = model.wan.name;
             entry["profile"] = explicit_config ? "" : model.profile(alias, true);
-            entry["writer_profile"] = model.six_topic()
-                ? (family == "High_Event" ? "ACT_QOS_LIB::rs_six_topic_high_event"
-                   : family == "High_State" ? "ACT_QOS_LIB::rs_six_topic_high_state"
-                   : family == "High_Periodic" ? "ACT_QOS_LIB::rs_six_topic_high_periodic"
-                   : family == "Low_Event" ? "ACT_QOS_LIB::rs_six_topic_low_event"
-                   : family == "Low_State" ? "ACT_QOS_LIB::rs_six_topic_low_state"
-                                           : "ACT_QOS_LIB::rs_six_topic_low_periodic")
-                : model.three_topic()
-                ? (family == "Event" ? "ACT_QOS_LIB::rs_three_topic_event"
-                   : family == "State" ? "ACT_QOS_LIB::rs_three_topic_state"
-                                       : "ACT_QOS_LIB::rs_three_topic_periodic")
-                : (family == "Event" ? "ACT_QOS_LIB::rs_wan_event"
-                                    : "ACT_QOS_LIB::rs_wan_periodic");
-            if (model.six_topic() && model.is_state_family(family)) {
+            entry["writer_profile"] =
+                family == "High_Event" ? "ACT_QOS_LIB::rs_six_topic_high_event"
+                : family == "High_State" ? "ACT_QOS_LIB::rs_six_topic_high_state"
+                : family == "High_Periodic" ? "ACT_QOS_LIB::rs_six_topic_high_periodic"
+                : family == "Low_Event" ? "ACT_QOS_LIB::rs_six_topic_low_event"
+                : family == "Low_State" ? "ACT_QOS_LIB::rs_six_topic_low_state"
+                                        : "ACT_QOS_LIB::rs_six_topic_low_periodic";
+            if (model.is_state_family(family)) {
                 entry["profile"] = entry["writer_profile"];
             }
             const auto filter = model.receive_filter(family);

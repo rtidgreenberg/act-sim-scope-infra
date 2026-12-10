@@ -22,7 +22,7 @@ int main(int argc, char** argv) {
         Properties properties{
             {"act.version", "1"}, {"act.types_uri", argv[1]},
             {"act.node", "DeviceGateway"}, {"act.role", "platform"}, {"act.router", "rs"},
-            {"act.receive_policy", "static"}, {"act.wan_contract", "three_topic_union"},
+            {"act.receive_policy", "static"}, {"act.wan_contract", "six_channel"},
             {"act.monitoring", "false"}, {"act.admin_participant", "lan"},
             {"act.lan_participant", "lan"}, {"act.lan_domain", "103"},
             {"act.wan_participant", "wan"}, {"act.wan_domain", "102"}};
@@ -41,14 +41,14 @@ int main(int argc, char** argv) {
         add("status", "DeviceUpdates", "DeviceStatus", "device_status", "device_id", "periodic_normal");
         act_rs::GatewayModel model(properties);
         dds::core::QosProvider types(argv[1]);
-        router::WanCodec codec(types, model.codec_mappings());
+        router::WanCodec codec(types, model.codec_mappings(), true);
         check(codec.mapping("DeviceCommands").discriminator == 41);
         check(codec.mapping("DeviceUpdates").discriminator == 73);
-        check(model.transport_mapping("DeviceUpdates").family == "Periodic");
+        check(model.transport_mapping("DeviceUpdates").family == "Low_Periodic");
         check(model.publication_priority("DeviceCommands") == 600);
-        check(model.receive_filter("Event").expression.find("DeviceCommands") != std::string::npos);
-        check(model.receive_filter("Periodic").expression.find("DeviceUpdates") != std::string::npos);
-        check(model.receive_filter("State").expression.find("original_topic = ''") != std::string::npos);
+        check(model.receive_filter("High_Event").expression.find("DeviceCommands") != std::string::npos);
+        check(model.receive_filter("Low_Periodic").expression.find("DeviceUpdates") != std::string::npos);
+        check(model.receive_filter("Low_State").expression.find("original_topic = ''") != std::string::npos);
         check(act_rs::GatewayModel(model.properties()).properties() == model.properties());
         Data command(types->type("DeviceCommand"));
         command.value<std::string>("request_id", "request-9");
@@ -150,24 +150,23 @@ int main(int argc, char** argv) {
             next[key] = value;
             rejected([&] { act_rs::GatewayModel bad(next); });
         };
-        invalid("act.binding.command.type", "WrongCommand");
         invalid("act.binding.command.type", "MissingType");
-        invalid("act.binding.command.branch", "missing_branch");
         invalid("act.binding.command.instance_id", "missing_key");
         invalid("act.binding.command.instance_id", "opcode");
         invalid("act.binding.command.topic_name", "DeviceUpdates");
         invalid("act.binding.command.tx.port", "input_status");
         invalid("act.binding.command.tx.recipients", "invalid_scope");
-        invalid("act.binding.command.channel", "periodic_high");
+        invalid("act.binding.command.channel", "invalid_channel");
         invalid("act.receive_policy", "bogus");
-        invalid("act.monitoring", "true");
+        invalid("act.wan_contract", "three_topic_union");
+        invalid("act.wan_contract", "two_topic_union");
         invalid("act.node", "");
         // Verify generic per-source subscriptions, TX publication gating, and low-rate bandwidth
         {
             auto dyn = model;
             rejected([&] { dyn.set_source_subscription("DeviceCommands", "Control_20", false); });
             dyn.set_source_subscription("DeviceCommands", "Control_20", true);
-            const auto expr = dyn.receive_filter("Event").expression;
+            const auto expr = dyn.receive_filter("High_Event").expression;
             check(expr.find("source_id = %") != std::string::npos);
             dyn.set_source_subscription("DeviceCommands", "Control_20", false);
             check(!dyn.active_subscriptions().count("DeviceCommands"));

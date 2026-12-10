@@ -195,8 +195,8 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
     if (config.node_role != "platform" && config.node_role != "control") {
         throw std::runtime_error("act.role must be platform or control");
     }
-    if (!three_topic() && !six_topic() && config.wan_contract != "two_topic_union") {
-        throw std::runtime_error("unsupported act.wan_contract");
+    if (config.wan_contract != "six_channel") {
+        throw std::runtime_error("unsupported act.wan_contract (expected six_channel)");
     }
     const auto monitoring = required(properties, "act.monitoring");
     if (monitoring != "true" && monitoring != "false") {
@@ -240,22 +240,18 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
         const auto builtin = std::find_if(catalog.begin(), catalog.end(),
                 [&](const router::WanMapping& mapping) { return mapping.topic == topic; });
         if (builtin == catalog.end()) {
-            if (!six_topic() && monitoring != "false") {
-                throw std::runtime_error(
-                    "custom bindings require monitoring=false unless wan_contract=six_topic_union");
-            }
             const auto separator = channel.find('_');
             const auto channel_family = channel.substr(0, separator);
             const std::string family = channel_family == "event" ? "Event" :
                 channel_family == "state" ? "State" :
-                channel_family == "periodic" ? (three_topic() || six_topic() ? "Periodic" : "Status") : "";
-            if (family.empty() || (family == "State" && !three_topic() && !six_topic())) {
+                channel_family == "periodic" ? "Periodic" : "";
+            if (family.empty()) {
                 throw std::runtime_error("unsupported channel for " + topic);
             }
             custom_mappings_[topic] = router::wan_full_type_mapping(
                 dds::core::QosProvider(config.types_xml_path), topic, required(binding, "type"),
                 family == "Event" || family == "State" ? "Event" : "Status",
-                required(binding, "branch"), required(binding, "instance_id"), six_topic());
+                required(binding, "branch"), required(binding, "instance_id"), true);
             custom_families_[topic] = family;
         }
         const auto mapping = builtin == catalog.end() ? custom_mappings_.at(topic) : *builtin;
@@ -267,7 +263,7 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
         const auto family = std::string(transport_mapping(topic).family);
         const auto prefix = is_event_family(family) ? "event_" :
                             is_state_family(family) ? "state_" : "periodic_";
-        const bool allow_low = six_topic() && topic != "RouterHealth" && topic != "RouterConfig";
+        const bool allow_low = topic != "RouterHealth" && topic != "RouterConfig";
         if (channel != std::string(prefix) + "high" &&
             channel != std::string(prefix) + "normal" &&
             !(allow_low && channel == std::string(prefix) + "low")) {
@@ -322,7 +318,7 @@ GatewayModel::GatewayModel(const Properties& properties) : explicit_(true) {
     }
     const auto teams = properties.find("act.teams");
     update_teams(teams == properties.end() ? std::vector<std::string>{} : split(teams->second));
-    router::WanCodec codec{dds::core::QosProvider(config.types_xml_path), codec_mappings(), six_topic()};
+    router::WanCodec codec{dds::core::QosProvider(config.types_xml_path), codec_mappings(), true};
 }
 
 GatewayModel::GatewayModel(const std::string& path, const std::string& role,
@@ -333,9 +329,8 @@ GatewayModel::GatewayModel(const std::string& path, const std::string& role,
         throw std::runtime_error(error);
     }
     if (!name.empty()) config.router_name = name;
-    if (config.wan_contract != "two_topic_union" && !three_topic() && !six_topic()) {
-        throw std::runtime_error(
-                "Routing Service variant requires wan_contract: two_topic_union, three_topic_union or six_topic_union");
+    if (config.wan_contract != "six_channel") {
+        throw std::runtime_error("Routing Service gateway requires wan_contract: six_channel");
     }
     if (!router::validate_wan_contract(config, error) ||
         !router::validate_qos_aliases(config, error)) {
@@ -389,7 +384,7 @@ GatewayModel::GatewayModel(const std::string& path, const std::string& role,
                 const auto topic = priority.first.as<std::string>();
                 router::wan_mapping(topic);
                 const auto level = priority.second.as<std::string>();
-                const bool allow_low = six_topic() && topic != "RouterHealth" && topic != "RouterConfig";
+                const bool allow_low = topic != "RouterHealth" && topic != "RouterConfig";
                 if (level != "high" && level != "normal" && !(allow_low && level == "low")) {
                     throw std::runtime_error("invalid priority for " + topic + ": " + level);
                 }
@@ -471,94 +466,66 @@ void GatewayModel::apply_filters(GatewayModel next,
 }
 
 int GatewayModel::publication_priority(const std::string& topic) const {
-    const auto& level = topic_priorities.at(topic);
-    const bool high = level == "high";
-    if (six_topic()) {
-        const std::string family = transport_mapping(topic).family;
-        if (family == "High_Event" || family == "High_State" || family == "High_Periodic") return 600;
-        if (family == "Low_Event") return 300;
-        if (family == "Low_State") return 250;
-        return 100;
-    }
-    if (three_topic()) {
-        const std::string family = transport_mapping(topic).family;
-        if (is_event_family(family)) return high ? 600 : 300;
-        if (is_state_family(family)) return high ? 400 : 200;
-        return high ? 500 : 100;
-    }
-    return transport_mapping(topic).family == "Event"
-        ? (high ? 400 : 200) : (high ? 300 : 100);
-}
-
-bool GatewayModel::three_topic() const {
-    return config.wan_contract == "three_topic_union";
-}
-
-bool GatewayModel::six_topic() const {
-    return config.wan_contract == "six_topic_union";
+    const std::string family = transport_mapping(topic).family;
+    if (family == "High_Event" || family == "High_State" || family == "High_Periodic") return 600;
+    if (family == "Low_Event") return 300;
+    if (family == "Low_State") return 250;
+    return 100;
 }
 
 std::string GatewayModel::health_family() const {
-    return six_topic() ? "High_Periodic" : three_topic() ? "Periodic" : "Status";
+    return "High_Periodic";
 }
 
 std::string GatewayModel::config_family() const {
-    return six_topic() ? "High_State" : "Event";
+    return "High_State";
 }
 
 bool GatewayModel::is_state_family(const std::string& family) const {
-    return (three_topic() && family == "State") ||
-           (six_topic() && (family == "High_State" || family == "Low_State"));
+    return family == "High_State" || family == "Low_State";
 }
 
 bool GatewayModel::is_periodic_family(const std::string& family) const {
-    return family == "Status" || family == "Periodic" ||
-           family == "High_Periodic" || family == "Low_Periodic";
+    return family == "High_Periodic" || family == "Low_Periodic";
 }
 
 bool GatewayModel::is_event_family(const std::string& family) const {
-    return family == "Event" || family == "High_Event" || family == "Low_Event";
+    return family == "High_Event" || family == "Low_Event";
 }
 
 std::vector<std::string> GatewayModel::families() const {
-    if (six_topic()) {
-        return {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"};
-    }
-    return three_topic() ? std::vector<std::string>{"Event", "State", "Periodic"}
-                         : std::vector<std::string>{"Event", "Status"};
+    return {"High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"};
 }
 
 router::WanMapping GatewayModel::transport_mapping(const std::string& topic) const {
     const auto custom = custom_mappings_.find(topic);
     router::WanMapping mapping = custom != custom_mappings_.end()
         ? custom->second
-        : router::wan_transport_mapping(topic, three_topic() || six_topic());
+        : router::wan_transport_mapping(topic, true);
     if (custom != custom_mappings_.end()) {
         mapping.family = custom_families_.at(topic);
         if (mapping.family == "State") mapping.qos_profile = "wan_contacts";
     } else if (std::string(mapping.family) == "Telemetry") {
         mapping.family = "Periodic";
     }
-    if (six_topic()) {
-        const auto prio = topic_priorities.find(topic);
-        const std::string level = prio != topic_priorities.end() ? prio->second : "";
-        if (topic == "RouterConfig") {
-            mapping.family = "High_State";
-        } else if (topic == "RouterHealth") {
-            mapping.family = "High_Periodic";
-        } else if (std::string(mapping.family) == "Event") {
-            mapping.family = level == "low" ? "Low_Event" : "High_Event";
-        } else if (std::string(mapping.family) == "State") {
-            mapping.family = level == "high" ? "High_State" : "Low_State";
-        } else {
-            mapping.family = level == "high" ? "High_Periodic" : "Low_Periodic";
-        }
+    const auto prio = topic_priorities.find(topic);
+    const std::string level = prio != topic_priorities.end() ? prio->second : "";
+    if (topic == "RouterConfig") {
+        mapping.family = "High_State";
+    } else if (topic == "RouterHealth") {
+        mapping.family = "High_Periodic";
+    } else if (std::string(mapping.family) == "Event") {
+        mapping.family = level == "low" ? "Low_Event" : "High_Event";
+    } else if (std::string(mapping.family) == "State") {
+        mapping.family = level == "high" ? "High_State" : "Low_State";
+    } else {
+        mapping.family = level == "high" ? "High_Periodic" : "Low_Periodic";
     }
     return mapping;
 }
 
 std::vector<router::WanMapping> GatewayModel::codec_mappings() const {
-    if (custom_mappings_.empty()) return router::wan_mappings(six_topic());
+    if (custom_mappings_.empty()) return router::wan_mappings(true);
     std::set<std::string> topics;
     for (const auto& source : sources) topics.insert(source.first);
     for (const auto& destination : destinations) topics.insert(destination.first);
@@ -570,7 +537,7 @@ std::vector<router::WanMapping> GatewayModel::codec_mappings() const {
     for (const auto& topic : topics) {
         const auto custom = custom_mappings_.find(topic);
         result.push_back(custom == custom_mappings_.end()
-                ? router::wan_mapping(topic, six_topic()) : custom->second);
+                ? router::wan_mapping(topic, true) : custom->second);
     }
     return result;
 }
@@ -580,8 +547,7 @@ std::string GatewayModel::transport_type(const std::string& family) const {
     if (std::find(supported.begin(), supported.end(), family) == supported.end()) {
         throw std::runtime_error("unsupported Routing Service WAN family: " + family);
     }
-    if (six_topic()) return "WanFrame";
-    return (is_event_family(family) || is_state_family(family)) ? "WanEvent" : "WanStatus";
+    return "WanFrame";
 }
 
 std::string GatewayModel::input_port(const std::string& topic) const {
@@ -953,16 +919,12 @@ router::WanReceiveFilter GatewayModel::receive_filter(const std::string& family)
     }
     transport_type(family);
     std::vector<router::WanMapping> mappings;
-    if (!custom_mappings_.empty() || six_topic()) {
-        for (auto mapping : codec_mappings()) {
-            mapping = transport_mapping(mapping.topic);
-            if (!six_topic() && mapping.family == "Periodic") mapping.family = "Telemetry";
-            mappings.push_back(std::move(mapping));
-        }
+    for (auto mapping : codec_mappings()) {
+        mapping = transport_mapping(mapping.topic);
+        mappings.push_back(std::move(mapping));
     }
     auto filter = router::wan_receive_filter(
-        (!six_topic() && family == "Periodic") ? "Telemetry" : family,
-        config.node_name, interests, three_topic() || six_topic(), mappings);
+        family, config.node_name, interests, true, mappings);
     std::map<std::string, size_t> source_parameters;
     for (const auto& entry : selected) {
         const auto discriminator = "original_topic = '" + entry.first + "'";

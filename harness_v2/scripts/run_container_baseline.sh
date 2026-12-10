@@ -16,7 +16,7 @@ EMANE_ENABLED=0
 TOPOLOGY=
 WITH_DASHBOARD=0
 DASHBOARD_PORT=8080
-WAN_CONTRACT=six_topic_union
+WAN_CONTRACT=six_channel
 ROUTER_BACKEND=routing_service
 PLATFORM_IDS=()
 declare -A EMANE_NEM_ID EMANE_IP EMANE_CONTROL_IP
@@ -40,15 +40,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$WAN_CONTRACT" in
-    legacy|two_topic_union|three_topic_union|six_topic_union) ;;
-    *) echo "--wan-contract must be legacy, two_topic_union, three_topic_union or six_topic_union" >&2; exit 1 ;;
+    legacy|two_topic_union|three_topic_union|six_channel) ;;
+    *) echo "--wan-contract must be legacy, two_topic_union, three_topic_union or six_channel" >&2; exit 1 ;;
 esac
 case "$ROUTER_BACKEND" in
     custom|routing_service) ;;
     *) echo "--router-backend must be custom or routing_service" >&2; exit 1 ;;
 esac
-if [[ "$ROUTER_BACKEND" == routing_service && "$WAN_CONTRACT" != three_topic_union && "$WAN_CONTRACT" != six_topic_union ]]; then
-    echo "Routing Service mesh requires --wan-contract three_topic_union or six_topic_union" >&2
+if [[ "$ROUTER_BACKEND" == routing_service && "$WAN_CONTRACT" != six_channel ]]; then
+    echo "Routing Service mesh requires --wan-contract six_channel" >&2
     exit 1
 fi
 
@@ -143,7 +143,7 @@ apply_wan_contract() {
         -e 's/ACT_QOS_LIB::wan_router_participant_emane\b/ACT_QOS_LIB::wan_two_topic_participant_emane/g' \
         -e 's/ACT_QOS_LIB::wan_router_participant\b/ACT_QOS_LIB::wan_two_topic_participant/g' \
         -e 's/ACT_QOS_LIB::wan_periodic\b/ACT_QOS_LIB::wan_union_periodic/g' "$1"
-    [[ "$WAN_CONTRACT" == three_topic_union || "$WAN_CONTRACT" == six_topic_union ]] || return 0
+    [[ "$WAN_CONTRACT" == three_topic_union || "$WAN_CONTRACT" == six_channel ]] || return 0
     python3 - "$1" "$WAN_CONTRACT" <<'PY'
 import sys
 import yaml
@@ -153,7 +153,7 @@ with open(path) as source:
     config = yaml.safe_load(source)
 config["router"]["wan_contract"] = contract
 aliases = config["qos_profiles"]
-if contract == "six_topic_union":
+if contract == "six_channel":
     for alias, profile in aliases.items():
         if profile == "ACT_QOS_LIB::wan_two_topic_participant_emane":
             aliases[alias] = "ACT_QOS_LIB::rs_six_topic_participant_emane_v6"
@@ -252,7 +252,7 @@ traffic_monitor_environment_yaml() {
     for id in $(platform_ids); do
         nodes+=",Platform_${id}=${EMANE_IP[platform_${id}]}"
     done
-    if [[ "$WAN_CONTRACT" == six_topic_union ]]; then
+    if [[ "$WAN_CONTRACT" == six_channel ]]; then
         nodes+=",Control_20=fd42:88::${EMANE_NEM_ID[control_20]}"
         for id in $(platform_ids); do
             nodes+=",Platform_${id}=fd42:88::${EMANE_NEM_ID[platform_${id}]}"

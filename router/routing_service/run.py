@@ -230,9 +230,8 @@ def render(model, config, library, data_plane_only):
         cft = child(incoming, "content_filter")
         expression = family["expression"]
         if not data_plane_only:
-            contract = model.get("wan_contract") or model["properties"].get("act.wan_contract")
-            internal = ("RouterConfig" if family["name"] == ("High_State" if contract == "six_topic_union" else "Event") else
-                        "RouterHealth" if family["name"] in ("High_Periodic", "Periodic", "Status") else None)
+            internal = ("RouterConfig" if family["name"] == "High_State" else
+                        "RouterHealth" if family["name"] == "High_Periodic" else None)
             if internal and f"original_topic = '{internal}'" not in expression:
                 expression = (f"({expression}) OR "
                               f"(source_id <> %0 AND original_topic = '{internal}')")
@@ -316,8 +315,8 @@ def preflight(path, service_name="ACTGateway"):
         raise ValueError("act.monitoring must be true or false")
     if properties.get("act.receive_policy", "static") not in ("static", "dynamic", "mission"):
         raise ValueError("act.receive_policy must be static or dynamic")
-    if properties["act.wan_contract"] not in ("two_topic_union", "three_topic_union", "six_topic_union"):
-        raise ValueError("unsupported act.wan_contract")
+    if properties["act.wan_contract"] != "six_channel":
+        raise ValueError("unsupported act.wan_contract (expected six_channel)")
     participants = service.findall("./domain_route/participant")
     lan = [item for item in participants
            if item.attrib.get("name") == properties["act.lan_participant"]]
@@ -379,9 +378,7 @@ def preflight(path, service_name="ACTGateway"):
             raise ValueError(f"duplicate binding topic: {topic}")
         topics.add(topic)
         allowed_channels = {family + "_" + priority for family in ("event", "state", "periodic")
-                            for priority in ("high", "normal")}
-        if properties["act.wan_contract"] == "six_topic_union":
-            allowed_channels.add("periodic_low")
+                            for priority in ("high", "normal", "low")}
         if channel not in allowed_channels:
             raise ValueError(f"unsupported channel: {channel}")
         directions = 0
@@ -485,12 +482,7 @@ def _preflight_independent(root, service, service_name):
             flat.append(copy.deepcopy(endpoint))
     if hub is None:
         raise ValueError("missing always-on WAN hub")
-    contract = common.get("act.wan_contract")
-    families = (
-        ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic")
-        if contract == "six_topic_union" else
-        ("Event", "State", "Periodic") if contract == "three_topic_union" else ("Event", "Status")
-    )
+    families = ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic")
     expected = {("input", "wan_in_" + family) for family in families}
     expected.update(("output", "wan_out_" + family) for family in families)
     if common.get("act.monitoring") == "true":
@@ -510,9 +502,7 @@ def _preflight_independent(root, service, service_name):
             raise ValueError("hub ports require an explicit XML QoS profile")
         if wan_port:
             family = endpoint.attrib["name"].split("_", 2)[2]
-            if endpoint.findtext("topic_name") != family or endpoint.findtext("registered_type_name") != (
-                    "WanFrame" if contract == "six_topic_union" else
-                    "WanEvent" if family in ("Event", "State") else "WanStatus"):
+            if endpoint.findtext("topic_name") != family or endpoint.findtext("registered_type_name") != "WanFrame":
                 raise ValueError("hub WAN port topic/type mismatch")
     for route in routes:
         sessions[0].remove(route)

@@ -47,7 +47,7 @@ public:
     dds::sub::DataReader<Data> status_reader() const override;
     void write_status(const Data& frame) override;
     void write_config(const Data& frame) override;
-    bool config_is_transient_local() const override { return model_.six_topic(); }
+    bool config_is_transient_local() const override { return true; }
     std::vector<RouterWriterFilterObservation> writer_filter_observations() const override;
     void collect_wan_stats(router::LinkStatsSink& sink) override;
 
