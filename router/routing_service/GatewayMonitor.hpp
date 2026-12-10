@@ -1,5 +1,18 @@
 #pragma once
 
+// ---------------------------------------------------------------------------
+// GatewayMonitor — LAN-only control plane & health/link monitoring.
+//
+// Exposes two strictly local LAN interfaces (never forwarded over the WAN):
+//   1. Control In:  Connext Request-Reply service "GatewayControl"
+//      (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_SOURCE_SUBSCRIPTIONS,
+//       GW_SET_PUBLICATIONS, GW_SET_TOPIC_MIN_SEPARATION,
+//       GW_SET_TOPIC_PRIORITY, GW_SET_BANDWIDTH_BPS, GW_GET_AVAILABLE_TOPICS).
+//   2. Status Out:  Four DDS monitoring topics — GwStatus, GwMeshStatus,
+//      GwLinkStats, and GwDiagnostics — plus passive RTT piggybacked on the
+//      5 s RouterHealth heartbeat (High_Periodic).
+// ---------------------------------------------------------------------------
+
 #include "GatewayModel.hpp"
 #include "GatewayPorts.hpp"
 #include "core/LinkStatsCollector.hpp"

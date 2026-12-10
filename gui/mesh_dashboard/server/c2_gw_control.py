@@ -1,24 +1,27 @@
 #!/usr/bin/env python3
-"""Minimal DDS<->HTTP/WebSocket bridge for gui/mesh_dashboard/, replacing RTI Web
-Integration Service (WIS). Design/rationale:
-docs/cpp_router/mesh-dashboard-bridge-implementation-plan.md.
+"""C2 Gateway Orchestrator & Dashboard Bridge (c2_gw_control.py).
 
-Reads ActRouterMeshStatus (control_lan, domain 20 by default) and serves it as:
-  GET  /api/mesh_status        -> [{"data": {...}}, ...]  (current cached samples)
+Customer-example C2 integration for the Connext ACT Gateway on the C2 LAN
+(domain 20). Combines the C2 mission-state orchestrator with the HTTP/WebSocket
+dashboard bridge so Control_20 has a single owner for dynamic filtering.
+
+Key customer-example C2 orchestrator hooks in DdsBridge:
+  - self.c2_tracker               : C2MissionTracker (loaded from mission_policy.yaml)
+  - get_gateway_topics()          : calls GW_GET_AVAILABLE_TOPICS on Control_20
+  - _reconcile_c2_subscriptions() : pushes per-platform GW_SET_SUBSCRIPTIONS on
+                                    mission transitions and gateway restarts
+  - set_platform_topic()          : applies operator toggles via GW_SET_SOURCE_SUBSCRIPTIONS
+  - send_gateway_control()        : generic LAN GatewayControl RPC dispatcher
+
+HTTP / WebSocket endpoints served for gui/mesh_dashboard/static/:
+  GET  /api/mesh_status        -> [{"data": {...}}, ...]  (GwMeshStatus cache)
+  GET  /api/gateway_topics     -> live GW_GET_AVAILABLE_TOPICS from Control_20
   GET  /ws                     -> WebSocket; pushes {"data": {...}} per new sample
-  GET/POST /api/platform_topics -> inspect/update C2's committed report selections
-  POST /api/team_assignment    -> body {"platform_node": ..., "team_name": ...};
-                                   writes one Team sample, 204 on success
+  GET/POST /api/platform_topics -> inspect (GW_GET_AVAILABLE_TOPICS) / toggle
+                                   (GW_SET_SOURCE_SUBSCRIPTIONS) C2 report filters
+  POST /api/team_assignment    -> writes one Team sample on High_State, 204 on success
   POST /api/mission_validate   -> {targets, waypoints}; returns a five-minute plan_id
-  POST /api/mission_commands   -> {operation, plan_id} for validated routes, or legacy
-                                   {operation, targets, waypoints}; cancel/RTB omit
-                                   waypoints. Returns {commands, errors}, 200/207.
-Also serves the static dashboard page (gui/mesh_dashboard/static/) at "/".
-
-The "data" envelope on the REST/WebSocket responses matches what mesh_graph.js's
-ingestSampleArray() already expects (it was written against WIS's own REST1/WS
-envelope shape), so the front-end's sample-parsing code needed no changes -- only
-the URL/connection plumbing did.
+  POST /api/mission_commands   -> {operation, plan_id} or {operation, targets, ...}
 """
 import argparse
 import asyncio

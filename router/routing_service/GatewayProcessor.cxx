@@ -1,3 +1,18 @@
+// ---------------------------------------------------------------------------
+// GatewayProcessor — RTI Routing Service C++11 Processor Plugin.
+//
+// Bridges local LAN application topics onto the 6 shared WAN channels
+// (High/Low x Event/State/Periodic) using compressed binary WanFrame
+// envelopes with typed outer routing headers.
+//
+// Execution model:
+//   - "hub" route (IMMEDIATE): owns the 6 shared WAN endpoints, GatewayMonitor,
+//     and the periodic pump() loop.
+//   - "tx" / "rx" routes (ON_DOMAIN_MATCH): attach and detach local LAN
+//     DataReaders/DataWriters dynamically into GatewayPorts as local apps
+//     appear/disappear, inheriting any active LAN TX TimeBasedFilter rate cap.
+// ---------------------------------------------------------------------------
+
 #include "GatewayModel.hpp"
 #include "GatewayMonitor.hpp"
 #include "core/Log.hpp"

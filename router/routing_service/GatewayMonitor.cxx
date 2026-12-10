@@ -1,3 +1,13 @@
+// ---------------------------------------------------------------------------
+// GatewayMonitor implementation — LAN Request-Reply control + monitoring.
+//
+// Key Connext 7.7 runtime APIs demonstrated here:
+//   - ContentFilteredTopic::filter()         : live sender-side CFT updates
+//   - rti::pub::find_flow_controller()       : live token-bucket bandwidth/period
+//   - DataReader::qos() + TimeBasedFilter    : live LAN TX per-topic rate cap
+//   - rti::request::Replier                  : synchronous LAN RPC service
+// ---------------------------------------------------------------------------
+
 #include "GatewayMonitor.hpp"
 #include "core/Log.hpp"
 #include "core/WanWriterObservations.hpp"

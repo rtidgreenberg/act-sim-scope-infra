@@ -4,10 +4,39 @@
   xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.3.0/rti_dds_qos_profiles.xsd">
 
   <!--
-    Production runtime profiles for the custom router and native Routing Service.
-    Keep shared bases and legacy/two-topic, three-topic and six-topic policies here.
-    Test overrides and experimental discovery/compression profiles belong in
-    test fixtures or spikes, not in this production library.
+    ==========================================================================
+    Connext ACT — Production DDS QoS Profile Library (ACT_QOS_LIB)
+    ==========================================================================
+    All fixed DDS QoS policies live in this XML file (never hardcoded in C++
+    or Python).
+
+    CUSTOMER QUICK-START (Recommended 6-Channel Gateway Deployment):
+      1. Participant factory:
+           disable_observability_factory  (default; blocks Monitoring Lib 2.0
+                                           multicast discovery leaks on WAN)
+      2. WAN Participant (Domain 200, IPv6 unicast, MASK_NONE builtin channels):
+           rs_six_topic_participant_v6        (loopback / single-host)
+           rs_six_topic_participant_emane_v6  (RF / EMANE, bounded [0-1]@ peers)
+      3. Shared 6-Channel WAN DataWriters/DataReaders (HPF shared token bucket):
+           High (DSCP 48, preempts Low):
+             rs_six_topic_high_event    - RELIABLE, KEEP_ALL, 600s lifespan
+             rs_six_topic_high_state    - RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1)
+             rs_six_topic_high_periodic - BEST_EFFORT, KEEP_LAST(1)
+           Low (DSCP 26, yields to High):
+             rs_six_topic_low_event     - RELIABLE, KEEP_ALL
+             rs_six_topic_low_state     - RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1)
+             rs_six_topic_low_periodic  - BEST_EFFORT, KEEP_LAST(1)
+      4. Local LAN App & Monitoring Profiles:
+           lan_event, lan_state, lan_status, router_mesh_status,
+           router_admin_status, router_link_stats
+
+    KEY DESIGN INVARIANTS:
+      - Infinite writer liveliness on WAN endpoints: finite writer liveliness
+        disables sender-side Content-Filtered Topics (CFTs) in Connext 7.7.
+        Reachability is tracked separately via 5s RouterHealth heartbeats.
+      - Shared HPF token bucket (RS_FLOW_BYTES_PER_PERIOD / RS_FLOW_PERIOD_*):
+        runtime GW_SET_BANDWIDTH_BPS scales period when bytes_per_token < 1024.
+      - Legacy two-topic / three-topic profiles remain below for compatibility.
   -->
 
   <configuration_variables>
@@ -1136,9 +1165,14 @@
       </datawriter_qos>
     </qos_profile>
 
-    <!-- Six-topic runtime UDPv6 participant and writers:
-         P1_Event/P1_Periodic, P2_Event/P2_State/P2_Periodic, P3_Periodic.
-         DSCP markings: CS6=48, AF41=34, AF31=26. -->
+    <!-- =====================================================================
+         RECOMMENDED 6-CHANNEL GATEWAY PROFILES (six_topic_union / WanFrame)
+         Symmetric High (DSCP CS6=48, transport_priority=192) and Low
+         (DSCP AF31=26, transport_priority=104) channels across:
+           - Event    : RELIABLE, VOLATILE, KEEP_ALL (ordered commands/ACKs)
+           - State    : RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1) (latest + replay)
+           - Periodic : BEST_EFFORT, VOLATILE, KEEP_LAST(1) (freshest telemetry)
+         ===================================================================== -->
     <qos_profile name="rs_six_topic_participant_v6" base_name="ACT_QOS_LIB::wan_router_participant">
       <domain_participant_qos>
         <discovery_config>

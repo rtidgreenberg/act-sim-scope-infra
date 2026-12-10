@@ -1,15 +1,22 @@
-// ActTypes.idl — single source of truth for ALL ACT system DDS types.
+// ActTypes.idl — DDS data model for Connext ACT Gateways and the ACT example apps.
 //
-// Contains both application payload types (base_type, control_command, platform_status,
-// etc.) and router admin/infrastructure types (RouterCommand, RouterStatus, RouterHealth,
-// etc.). The XML representation (ActTypes.xml, generated via `rtiddsgen -convertToXml`)
-// is committed alongside and must be regenerated after any change to this file.
+// INTERFACE MAP (Product vs. Customer Example):
+//   1. Connext ACT Gateway Product Contract (application-agnostic):
+//        - LAN Control RPC : GatewayControlOp, GatewayTopicSubscription,
+//                            GatewayTopicInfo, GatewayControlRequest,
+//                            GatewayControlReply
+//        - LAN Monitoring  : RouterStatus (GwStatus), RouterMeshStatus
+//                            (GwMeshStatus), RouterLinkStats (GwLinkStats),
+//                            RouterDiagnostics (GwDiagnostics),
+//                            LinkDegradationThresholds (GwLinkThresholds)
+//        - WAN Wire Frame  : WanFrame, WanAudience, RouterHealth, RouterConfig
+//   2. Customer Application Example Types (bring your own types in production):
+//        - Mission / C2    : control_command, control_command_ack, TeamAssignment
+//        - Platform State  : platform_init_status, platform_mission_status,
+//                            platform_detail_status, contact_report, etc.
 //
-// No IDL module wrapper: types are kept flat to match the wire names already in use
-// across the system.
-//
-// Regenerate XML:
-//   $NDDSHOME/bin/rtiddsgen -convertToXml -d harness_v2/datamodel/gen harness_v2/datamodel/ActTypes.idl
+// Regenerate XML after any IDL edit:
+//   $NDDSHOME/bin/rtiddsgen -convertToXml -replace -d harness_v2/datamodel/gen harness_v2/datamodel/ActTypes.idl
 
 // ============================================================================
 // Application payload types
