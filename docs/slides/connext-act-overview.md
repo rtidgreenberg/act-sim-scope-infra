@@ -4,7 +4,7 @@ theme: rti
 paginate: true
 size: landscape
 title: Connext ACT — User Guide & Architecture Overview
-description: Plain-language guide to Connext ACT channels, setup in the Config UI, runtime control, and DDIL resilience
+description: Plain-language guide to Connext ACT channels, runtime control, monitoring, and DDIL resilience
 footer: "RTI Connext ACT | User Overview | 2026-12-09"
 style: |
   section { justify-content: flex-start; font-size: 22px; }
@@ -76,21 +76,6 @@ Combining the **3 data patterns** with **2 priority tiers** gives **6 shared WAN
 
 - **Fixed WAN transport, flexible LAN topics:** Any number of custom LAN topics map onto the same **6 shared WAN channels** — adding a new topic never changes the WAN schema.
 - **End-to-end bandwidth protection:** `TimeBasedFilter` caps LAN TX rates, sender-side CFTs drop unneeded receivers before transmission, and the shared HPF token bucket lets `High_*` preempt `Low_*` under congestion.
-
----
-
-# Configuring the Connext ACT Gateway
-
-Each node runs a single **Connext ACT Gateway** driven by one declarative XML + QoS profile (generated directly or via the optional Config UI):
-
-1. **WAN link & discovery parameters:**
-   - Set the WAN domain, unicast peer list, shared bandwidth budget (e.g., `2 Mbps` tactical RF, `256 kbps` constrained RF, or SATCOM), and blackout timeout (`WAN_TIMEOUT_SEC`).
-2. **LAN-to-WAN topic mapping:**
-   - Map each local LAN topic to one of the **6 channels** (`High`/`Low` × `Event`/`State`/`Periodic`), flow direction (`LAN → WAN`, `WAN → LAN`, or both), and audience scope (`global`, `control`, `team`, or `addressed`).
-3. **Pre-launch validation:**
-   - Validated inline against `act_rs_config`, `preflight`, and Connext `QosProvider` so misconfigured QoS, missing types, or conflicting routes are caught before startup.
-
-> **Zero LAN app changes:** LAN routes use `ON_DOMAIN_MATCH` + `auto_configure_qos` to adapt to local apps while the WAN side stays locked to explicit XML profiles.
 
 ---
 

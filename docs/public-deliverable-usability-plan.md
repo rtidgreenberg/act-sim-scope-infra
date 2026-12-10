@@ -182,6 +182,82 @@ truth:
    - Extend the dashboard's **Config** tab to edit XML `$(VAR)` / `.env` + topic
      bindings, auto-discover LAN topics, run `preflight` + `QosProvider` checks, and
      export a runnable bundle.
-4. **Milestone U4 — Package into Legacy Harness Public Repo:**
+4. **Milestone U4 — Package into Public Deliverable Repo (`references/public_deliverable`, In Progress):**
+   - Submodule renamed from `references/legacy_harness` → `references/public_deliverable`
+     (`https://github.com/rticommunity/rticonnextdds-usecases-act.git`, branch `dev`,
+     checked out at `e1f0709`).
    - Extract clean `GatewayTypes.xml` (no ACT sim types), `libact_gateway_processor.so`,
-     `act_qos_profiles.xml`, reference reconciler, Web UI, and a 5-minute Quickstart.
+     `act_qos_profiles.xml`, reference orchestrators (`platform_gw_control.py`,
+     `c2_gw_control.py`, `mission_policy.yaml`), Web UI, and 5-minute Quickstart
+     conforming to `references/public_deliverable/.clang-format`, `.clang-tidy`, and `LICENSE`.
+
+---
+
+## 6. Session Handoff (2026-12-10)
+
+### Completed & Pushed to `main` (through `8dddb69`)
+1. **Application-agnostic gateway & customer-example orchestrators (`bc2e12a`..`cf325c2`):**
+   - Removed all ACT-specific mission-state sniffing, hardcoded topic priorities/scopes,
+     and artificial caps from `GatewayModel`, `GatewayProcessor`, `GatewayMonitor`, and `run.py`.
+   - Generalized `GatewayControl` LAN Request-Reply RPCs (`GW_SET_TEAMS`,
+     `GW_SET_SUBSCRIPTIONS`, `GW_SET_SOURCE_SUBSCRIPTIONS`, `GW_SET_PUBLICATIONS`,
+     `GW_SET_TOPIC_PRIORITY`, `GW_SET_BANDWIDTH_BPS`, `GW_SET_TOPIC_MIN_SEPARATION`,
+     `GW_GET_AVAILABLE_TOPICS`) and added first-class state fields (`active_teams`,
+     `active_subscriptions`, `active_publications`, `async_bandwidth_bps`) on `RouterStatus`.
+   - Added `harness_v2/config/mission_policy.yaml` + `harness_v2/scripts/gw_orchestrator_policy.py`
+     (`MissionPolicy`, `PlatformMissionTracker`, `C2MissionTracker`, `GatewayControlClient`).
+   - Consolidated C2 orchestration + `GET /api/gateway_topics` + live `GET/POST /api/platform_topics`
+     into `gui/mesh_dashboard/server/c2_gw_control.py` (renamed from `mesh_bridge.py`,
+     mirroring `platform_gw_control.py`).
+   - Verified live over a 3-platform and 6-platform EMANE mesh + live browser screenshots
+     (idle minimal filters, active-mission per-platform CFTs, UI toggle + `WAN filter verified on`).
+2. **Standardized on `six_channel` binary `WanFrame` (`dde1962`, `58e0963`):**
+   - Removed `two_topic_union` / `three_topic_union` / `WanEvent` / `WanStatus` from
+     `router/routing_service/` (`GatewayModel`, `GatewayMonitor`, `GatewayProcessor`,
+     `ConfigMain`, `run.py`) and updated `run_container_baseline.sh`, `delivery_config.py`,
+     `system_config.py`, `gateway_config.py`, and `test_mesh_launcher.py`.
+3. **Slides & block diagrams (`32672ce`, `d247f2d`):**
+   - Added RTI-styled SVG diagrams `docs/slides/assets/connext-act-channels.svg` and
+     `docs/slides/assets/connext-act-control-interface.svg` to `docs/slides/connext-act-overview.md`
+     (13 landscape slides) and updated `docs/slides/connext-act-design-decisions.md` (PDF + PPTX).
+4. **Public deliverable submodule (`8dddb69`):**
+   - Renamed and initialized `references/public_deliverable` (`e1f0709`).
+
+### Currently Uncommitted in Working Tree (Verified Green — Ready to Review & Commit)
+- **RTI Coding Style & Disclaimer Headers:** Formatted all 8 C++ files in
+  `router/routing_service/` with `clang-format 23.1.5` using
+  `references/public_deliverable/.clang-format` and added the RTI example-code
+  disclaimer header to all 15 deliverable files (C++, IDL, QoS XML, Python, YAML).
+- **Removed `WriteParams::priority()` boilerplate:** Moved constant channel priorities
+  (`High_* = 600`, `Low_Event = 300`, `Low_State = 250`, `Low_Periodic = 100`) into
+  `<publish_mode><priority>` in `harness_v2/qos/act_qos_profiles.xml`; WAN writes in
+  `GatewayProcessor.cxx` and `GatewayMonitor.cxx` now use plain `writer.write(frame)` /
+  `dispose_instance(handle)` / `unregister_instance(handle)`.
+- **Removed legacy combined-mode (`!independent_`) paths** from `GatewayProcessor.cxx`
+  (`act.runtime_mode=independent` is now required).
+- **Cleaned up 6-channel QoS inheritance & UDPv6 MTU in `act_qos_profiles.xml`:**
+  - Replaced `rs_three_topic_*` hop (which inherited `<multi_channel>` and disabled
+    writer-side CFTs unless explicitly cleared) with 3 direct semantic bases
+    (`rs_six_topic_event_base`, `rs_six_topic_state_base` from `wan_event`;
+    `rs_six_topic_periodic_base` from `wan_union_periodic`).
+  - Parameterized `WAN_MESSAGE_SIZE_MAX` (default `1400`) in `<configuration_variables>`,
+    `rs_six_topic_participant_v6`, `run_container_baseline.sh`, `delivery_config.py`,
+    and `system_config.py`.
+- **Connext AI issue logged:** Appended 2026-12-10 entry in
+  `docs/connext-ai-issues/connext-ai-issues.md` documenting Connext 7.7.0's
+  `bytes_per_token >= 1024` consistency requirement on `FlowControllerTokenBucketProperty`.
+- **Verification on uncommitted tree:** `QosProvider OK`, 10/10 C++ unit tests
+  (`router/run_tests.sh`), live `test_native_six_topic_custom_with_monitoring` E2E
+  (sender-side CFT `pushed_samples == 0`, `256 kbps` bandwidth, `500 ms` TimeBasedFilter),
+  8/8 `test_native_routing_config.py`, and 5/5 `test_mesh_launcher.py` all passed.
+
+### Next Steps for New Session
+1. Review and commit/push the uncommitted working tree (note: commit/push
+   `docs/connext-ai-issues` submodule first, then re-pin in parent repo).
+2. Migrate `references/public_deliverable` (on a branch of
+   `rticonnextdds-usecases-act`) to the new `six_channel` `WanFrame` processor,
+   cleaned QoS XML, LAN `GatewayControl` orchestrators, and updated public docs
+   (`README.md`, `QUICKSTART.md`, `TECHNICAL_DETAILS.md`), checking `.clang-tidy`
+   before publishing.
+3. *(Optional)* Migrate legacy 2/3-topic tests in `router/routing_service/test_config.py`
+   and `router/test_e2e/test_routing_service*.py` to `six_channel`.
