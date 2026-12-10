@@ -29,7 +29,7 @@ CASES = [
     ("PlatformDebugStatus", "platform_debug_status", "source", "platform"),
     ("PlatformThrusterStatus", "platform_thruster_status", "source", "platform"),
     ("PlatformPowerStatus", "platform_power_status", "source", "platform"),
-    ("ActRouterDiagnostics", "RouterDiagnostics", "router", "platform"),
+    ("GwDiagnostics", "RouterDiagnostics", "router", "platform"),
 ]
 
 

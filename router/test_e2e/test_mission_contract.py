@@ -440,18 +440,14 @@ def test_inventory_uses_confirmed_squads_homes_and_presence(backend, mission_mod
     assert not backend.mission_inventory_snapshot()["platforms"][0]["available"]
 
 
-@pytest.mark.parametrize("missing", ["stale", "position", "presence", "mesh", "unknown"])
+@pytest.mark.parametrize("missing", ["position", "dead", "unknown"])
 def test_unavailable_positions_prevent_validation_and_publication(backend, mission_modules, missing):
     module, _ = mission_modules
     target = "Platform_30"
-    if missing == "stale":
-        backend.platform_cache[target]["init_updated_at"] = 1
-    elif missing == "position":
+    if missing == "position":
         backend.platform_cache[target]["init"] = {}
-    elif missing == "presence":
-        backend.cache["Control_20"]["peers"][0]["presence"] = "PRESENCE_STALE"
-    elif missing == "mesh":
-        backend.mesh_updated_at["Control_20"] = 1
+    elif missing == "dead":
+        backend.cache["Control_20"]["peers"][0]["presence"] = "PRESENCE_DEAD"
     else:
         target = "Platform_99"
     with pytest.raises(module.MissionConflict, match=target):
@@ -459,6 +455,15 @@ def test_unavailable_positions_prevent_validation_and_publication(backend, missi
     with pytest.raises(module.MissionConflict, match=target):
         backend.write_mission_command(route_request([target]))
     assert not backend.samples
+
+
+def test_stale_peer_with_known_position_allows_ddil_queueing(backend):
+    backend.cache["Control_20"]["peers"][0]["presence"] = "PRESENCE_STALE"
+    backend.platform_cache["Platform_30"]["init_updated_at"] = 1
+    validated = backend.validate_mission_plan({
+        "targets": ["Platform_30"], "waypoints": [[32.68, -117.33]]
+    })
+    assert [plan["target"] for plan in validated["plans"]] == ["Platform_30"]
 
 
 def test_validated_plan_has_no_writes_expires_and_is_bounded(backend, mission_modules, monkeypatch):
@@ -1137,11 +1142,11 @@ def test_http_validation_and_partial_publication_contract(backend, mission_modul
             response = await client.post("/api/mission_commands", json={
                 "operation": "cancel", "targets": ["Platform_30"], "waypoints": []})
             assert response.status == 400
-            backend.platform_cache["Platform_30"]["init_updated_at"] = 1
+            backend.cache["Control_20"]["peers"][0]["presence"] = "PRESENCE_DEAD"
             response = await client.post("/api/mission_validate", json={
                 "targets": ["Platform_30"], "waypoints": [[32.68, -117.33]]})
-            assert response.status == 409 and "stale" in (await response.json())["error"]
-            backend.platform_cache["Platform_30"]["init_updated_at"] = int(time.time() * 1000)
+            assert response.status == 409
+            backend.cache["Control_20"]["peers"][0]["presence"] = "PRESENCE_ALIVE"
             def write(sample):
                 if sample["destination"] == "Platform_31":
                     raise RuntimeError("DDS write failed")
