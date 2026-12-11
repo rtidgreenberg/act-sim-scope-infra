@@ -39,19 +39,21 @@ to use the software.
              rs_six_topic_low_state     - RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1)
              rs_six_topic_low_periodic  - BEST_EFFORT, KEEP_LAST(1)
       4. Local LAN App & Monitoring Profiles:
-           lan_event, lan_state, lan_status, router_mesh_status,
-           router_admin_status, router_link_stats
+           lan_event, lan_state, lan_status, router_admin_status (GwStatus)
 
     KEY DESIGN INVARIANTS:
       - Infinite writer liveliness on WAN endpoints: finite writer liveliness
         disables sender-side Content-Filtered Topics (CFTs) in Connext 7.7.
-        Reachability is tracked separately via 5s RouterHealth heartbeats.
+        Reachability is tracked separately via 5 s RouterHealth heartbeats.
       - Shared HPF token bucket (RS_FLOW_BYTES_PER_PERIOD / RS_FLOW_PERIOD_*):
         runtime GW_SET_BANDWIDTH_BPS scales period when bytes_per_token < 1024.
-      - Legacy two-topic / three-topic profiles remain below for compatibility.
+      - No <multi_channel> on 6-channel WAN writers: priority separation uses
+        fixed <publish_mode><priority> per channel so writer-side CFTs stay active.
   -->
 
+  <!-- Default values for $(VAR) substitutions; overridden via environment variables. -->
   <configuration_variables>
+    <!-- Default participant display name and role tag for LAN applications. -->
     <element>
       <name>ACT_PARTICIPANT_NAME</name>
       <value>act-process</value>
@@ -60,18 +62,7 @@ to use the software.
       <name>ACT_PARTICIPANT_ROLE</name>
       <value>act.process</value>
     </element>
-    <element>
-      <name>CONTROL_LAN_PEER1</name>
-      <value>127.0.0.1</value>
-    </element>
-    <element>
-      <name>CONTROL_LAN_PEER2</name>
-      <value>127.0.0.1</value>
-    </element>
-    <element>
-      <name>CONTROL_LAN_PEER3</name>
-      <value>127.0.0.1</value>
-    </element>
+    <!-- Unicast discovery peers for platform-local LAN participants. -->
     <element>
       <name>PLATFORM_LAN_PEER1</name>
       <value>127.0.0.1</value>
@@ -84,6 +75,7 @@ to use the software.
       <name>PLATFORM_LAN_PEER3</name>
       <value>127.0.0.1</value>
     </element>
+    <!-- IPv4 unicast WAN discovery peer slots (up to 11 peers). -->
     <element>
       <name>WAN_PEER</name>
       <value>127.0.0.1</value>
@@ -128,6 +120,7 @@ to use the software.
       <name>WAN_PEER11</name>
       <value>127.0.0.1</value>
     </element>
+    <!-- IPv6 unicast WAN discovery peer slots for 6-channel gateways (up to 11 peers). -->
     <element>
       <name>WAN_PEER_V6</name>
       <value>::1</value>
@@ -172,34 +165,43 @@ to use the software.
       <name>WAN_PEER_V6_11</name>
       <value>::1</value>
     </element>
+    <!-- WAN RTPS reliability, blackout timeout, and datagram MTU tuning:
+         WAN_HB_RETRIES = ceil(WAN_TIMEOUT_SEC / WAN_HB_PERIOD_SEC) = 100 retries x 3 s = 300 s. -->
     <element>
       <name>WAN_HB_RETRIES</name>
       <value>100</value>
     </element>
+    <!-- 0 disables multicast receive on WAN so discovery stays strictly unicast. -->
     <element>
       <name>WAN_RECEIVE_MULTICAST</name>
       <value>0</value>
     </element>
+    <!-- IP multicast hop limit when multicast is enabled. -->
     <element>
       <name>WAN_TTL</name>
       <value>6</value>
     </element>
+    <!-- Periodic RTPS heartbeat interval in seconds for reliable WAN writers. -->
     <element>
       <name>WAN_HB_PERIOD_SEC</name>
       <value>3</value>
     </element>
+    <!-- Blackout tolerance (seconds) before marking an unreachable WAN peer DEAD. -->
     <element>
       <name>WAN_TIMEOUT_SEC</name>
       <value>300</value>
     </element>
+    <!-- Maximum time (seconds) a reliable WAN DataWriter::write() may block when full. -->
     <element>
       <name>WAN_MAX_BLOCKING_SEC</name>
       <value>15</value>
     </element>
+    <!-- Max UDPv6 datagram payload size in bytes (fits standard 1500 B Ethernet/EMANE MTU). -->
     <element>
       <name>WAN_MESSAGE_SIZE_MAX</name>
       <value>1400</value>
     </element>
+    <!-- Shared WAN HPF token-bucket pacing (default: 5000 B / 10 ms = 4 Mbps). -->
     <element>
       <name>RS_FLOW_BYTES_PER_PERIOD</name>
       <value>5000</value>
@@ -239,6 +241,8 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
+    <!-- Base LAN participant: denies the emane0 radio interface so LAN DDS traffic
+         never leaks onto the WAN RF link. -->
     <qos_profile name="lan_participant_base"
                  base_name="ACT_QOS_LIB::participant_discovery_base">
       <domain_participant_qos>
@@ -252,6 +256,7 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
+    <!-- UDPv4-only LAN participant for journal/audit observers (avoids SHMEM segments). -->
     <qos_profile name="router_journal_participant"
                  base_name="ACT_QOS_LIB::lan_participant_base">
       <domain_participant_qos>
@@ -261,8 +266,7 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
-    <!-- LAN participant and application endpoint policies. -->
-
+    <!-- LAN participant restricted to loopback (127.0.0.1) UDPv4 for co-located platform apps. -->
     <qos_profile name="lan_transport_loopback" base_name="ACT_QOS_LIB::lan_participant_base">
       <domain_participant_qos>
         <transport_builtin>
@@ -276,6 +280,7 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
+    <!-- Platform-side router LAN participant: requests TypeObjects for all discovered topics. -->
     <qos_profile name="lan_router_participant" base_name="ACT_QOS_LIB::lan_transport_loopback">
       <domain_participant_qos>
         <discovery_config>
@@ -284,6 +289,7 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
+    <!-- Control-side router LAN participant: requests TypeObjects across all non-EMANE LAN NICs. -->
     <qos_profile name="lan_control_router_participant" base_name="ACT_QOS_LIB::lan_participant_base">
       <domain_participant_qos>
         <discovery_config>
@@ -292,6 +298,7 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
+    <!-- Platform application LAN participant: loopback UDPv4 with configurable peer list. -->
     <qos_profile name="lan_platform_participant" base_name="ACT_QOS_LIB::lan_transport_loopback">
 
       <domain_participant_qos>
@@ -932,7 +939,7 @@ to use the software.
 
         <deadline>
           <period>
-            <sec>2</sec>
+            <sec>10</sec>
             <nanosec>0</nanosec>
           </period>
         </deadline>
@@ -940,7 +947,7 @@ to use the software.
         <liveliness>
           <kind>AUTOMATIC_LIVELINESS_QOS</kind>
           <lease_duration>
-            <sec>3</sec>
+            <sec>15</sec>
             <nanosec>0</nanosec>
           </lease_duration>
         </liveliness>
@@ -961,7 +968,7 @@ to use the software.
 
         <deadline>
           <period>
-            <sec>2</sec>
+            <sec>10</sec>
             <nanosec>0</nanosec>
           </period>
         </deadline>
@@ -969,7 +976,7 @@ to use the software.
         <liveliness>
           <kind>AUTOMATIC_LIVELINESS_QOS</kind>
           <lease_duration>
-            <sec>3</sec>
+            <sec>15</sec>
             <nanosec>0</nanosec>
           </lease_duration>
         </liveliness>
@@ -1018,19 +1025,23 @@ to use the software.
       </datareader_qos>
     </qos_profile>
 
-    <!-- Runtime Routing Service controller shared by all WAN writer families.
-         Default allowance: 5000 bytes per 10 ms (4 Mbps), not RF airtime. -->
+    <!-- Shared WAN HPF token-bucket FlowController attached to the Routing Service WAN
+         participant. Default budget: 5000 B per 10 ms (4 Mbps); live GW_SET_BANDWIDTH_BPS
+         adjusts bytes_per_token (>= 1024) and period dynamically. -->
     <qos_profile name="rs_priority_participant">
       <domain_participant_qos>
         <resource_limits>
+          <!-- Room for flow-controller properties plus runtime transport/discovery properties. -->
           <participant_property_list_max_length>64</participant_property_list_max_length>
         </resource_limits>
         <property>
           <value>
+            <!-- Highest-Priority-First: High_* channels always drain ahead of Low_*. -->
             <element>
               <name>dds.flow_controller.token_bucket.act_rs.scheduling_policy</name>
               <value>DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY</value>
             </element>
+            <!-- Single-token bucket prevents burst accumulation across idle intervals. -->
             <element>
               <name>dds.flow_controller.token_bucket.act_rs.token_bucket.max_tokens</name>
               <value>1</value>
@@ -1043,10 +1054,12 @@ to use the software.
               <name>dds.flow_controller.token_bucket.act_rs.token_bucket.tokens_leaked_per_period</name>
               <value>0</value>
             </element>
+            <!-- Bytes released per pacing period (must stay >= 1024 in Connext 7.7). -->
             <element>
               <name>dds.flow_controller.token_bucket.act_rs.token_bucket.bytes_per_token</name>
               <value>$(RS_FLOW_BYTES_PER_PERIOD)</value>
             </element>
+            <!-- Pacing interval (sec + nanosec). -->
             <element>
               <name>dds.flow_controller.token_bucket.act_rs.token_bucket.period.sec</name>
               <value>$(RS_FLOW_PERIOD_SEC)</value>
@@ -1058,127 +1071,6 @@ to use the software.
           </value>
         </property>
       </domain_participant_qos>
-    </qos_profile>
-
-    <!-- Two-topic Routing Service writers: physical Event and Status. -->
-    <qos_profile name="rs_wan_event" base_name="ACT_QOS_LIB::wan_event">
-      <datawriter_qos>
-        <publish_mode>
-          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
-          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
-          <priority>-1</priority>
-        </publish_mode>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element>
-              <filter_expression>@priority &gt;= 300</filter_expression>
-              <priority>-1</priority>
-              <multicast_settings/>
-            </element>
-            <element>
-              <filter_expression>@priority &lt; 300</filter_expression>
-              <priority>-1</priority>
-              <multicast_settings/>
-            </element>
-          </channels>
-        </multi_channel>
-      </datawriter_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_wan_periodic" base_name="ACT_QOS_LIB::wan_union_periodic">
-      <datawriter_qos>
-        <publish_mode>
-          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
-          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
-          <priority>-1</priority>
-        </publish_mode>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element>
-              <filter_expression>@priority &gt;= 200</filter_expression>
-              <priority>-1</priority>
-              <multicast_settings/>
-            </element>
-            <element>
-              <filter_expression>@priority &lt; 200</filter_expression>
-              <priority>-1</priority>
-              <multicast_settings/>
-            </element>
-          </channels>
-        </multi_channel>
-      </datawriter_qos>
-    </qos_profile>
-
-    <!-- Three-topic Routing Service writers: physical Event, State and Periodic.
-         Zlib applies only to these writers and their six-topic descendants. -->
-    <qos_profile name="rs_three_topic_event" base_name="ACT_QOS_LIB::wan_three_topic_event">
-      <datawriter_qos>
-        <representation>
-          <compression_settings>
-            <compression_ids>ZLIB</compression_ids>
-            <writer_compression_level>BEST_SPEED</writer_compression_level>
-            <writer_compression_threshold>0</writer_compression_threshold>
-          </compression_settings>
-        </representation>
-        <publish_mode>
-          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
-        </publish_mode>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 500</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 500</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
-      </datawriter_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_three_topic_state" base_name="ACT_QOS_LIB::wan_union_contacts">
-      <datawriter_qos>
-        <representation>
-          <compression_settings>
-            <compression_ids>ZLIB</compression_ids>
-            <writer_compression_level>BEST_SPEED</writer_compression_level>
-            <writer_compression_threshold>0</writer_compression_threshold>
-          </compression_settings>
-        </representation>
-        <publish_mode>
-          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
-        </publish_mode>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 300</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 300</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
-      </datawriter_qos>
-    </qos_profile>
-
-    <qos_profile name="rs_three_topic_periodic" base_name="ACT_QOS_LIB::wan_union_periodic">
-      <datawriter_qos>
-        <representation>
-          <compression_settings>
-            <compression_ids>ZLIB</compression_ids>
-            <writer_compression_level>BEST_SPEED</writer_compression_level>
-            <writer_compression_threshold>0</writer_compression_threshold>
-          </compression_settings>
-        </representation>
-        <publish_mode>
-          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
-          <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
-          <priority>-1</priority>
-        </publish_mode>
-        <multi_channel>
-          <filter_name>DDSPRIFLTR</filter_name>
-          <channels>
-            <element><filter_expression>@priority &gt;= 400</filter_expression><priority>-1</priority><multicast_settings/></element>
-            <element><filter_expression>@priority &lt; 400</filter_expression><priority>-1</priority><multicast_settings/></element>
-          </channels>
-        </multi_channel>
-      </datawriter_qos>
     </qos_profile>
 
     <!-- =====================================================================
@@ -1193,7 +1085,7 @@ to use the software.
       <domain_participant_qos>
         <discovery_config>
           <!-- Fixed binary WanFrame is preloaded locally; disable ServiceRequest and
-               TypeLookup builtin channels on WAN (WAN-03). -->
+               TypeLookup builtin channels on WAN. -->
           <enabled_builtin_channels>MASK_NONE</enabled_builtin_channels>
         </discovery_config>
         <resource_limits>
@@ -1243,10 +1135,8 @@ to use the software.
         <discovery>
           <!-- Limit unicast discovery probing to participant indices 0..1 (2 slots per node):
                each EMANE container has its own IPv6 address with one WAN router at index 0
-               plus room for one temporary diagnostic participant at index 1. Leaving the
-               inherited [0-15]@ range causes 15 wasted SPDP2 unicast probes per peer every
-               30 s plus ICMPv6 Port Unreachable bounces across the RF channel (cut SPDP2 on
-               Control_20 from 54.0 kbps to 1.5 kbps in Run 4). -->
+               plus room for one temporary diagnostic participant at index 1, avoiding wasted
+               SPDP2 unicast probes and ICMPv6 Port Unreachable bounces over the RF channel. -->
           <initial_peers>
             <element>[0-1]@builtin.udpv6://$(WAN_PEER_V6)</element>
             <element>[0-1]@builtin.udpv6://$(WAN_PEER_V6_2)</element>
@@ -1264,12 +1154,11 @@ to use the software.
       </domain_participant_qos>
     </qos_profile>
 
-    <!-- Three semantic bases for the 6-channel WanFrame gateway:
-         Event    (RELIABLE / VOLATILE / KEEP_ALL / 600s lifespan)
-         State    (RELIABLE / TRANSIENT_LOCAL / KEEP_LAST(1))
-         Periodic (BEST_EFFORT / VOLATILE / KEEP_LAST(1)) -->
+    <!-- Six-channel Event base: RELIABLE, VOLATILE, KEEP_ALL with ZLIB compression,
+         600 s store-and-forward lifespan, and 0.5 s fast repair heartbeats. -->
     <qos_profile name="rs_six_topic_event_base" base_name="ACT_QOS_LIB::wan_event">
       <datawriter_qos>
+        <!-- Compress WanFrame payloads with fast ZLIB (level 1, threshold 0 = all samples). -->
         <representation>
           <compression_settings>
             <compression_ids>ZLIB</compression_ids>
@@ -1277,11 +1166,12 @@ to use the software.
             <writer_compression_threshold>0</writer_compression_threshold>
           </compression_settings>
         </representation>
+        <!-- Asynchronous publish routed through the shared HPF WAN token bucket. -->
         <publish_mode>
           <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
           <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
         </publish_mode>
-        <!-- TTL-bounded store-and-forward for queued commands across outages. -->
+        <!-- Expire queued events after 600 s so stale commands do not flood after long outages. -->
         <lifespan>
           <duration>
             <sec>600</sec>
@@ -1290,6 +1180,7 @@ to use the software.
         </lifespan>
         <protocol>
           <rtps_reliable_writer>
+            <!-- Cap repair bursts per NACK to 64 KiB so repairs do not starve High_* traffic. -->
             <max_bytes_per_nack_response>65536</max_bytes_per_nack_response>
             <!-- Fast repair when >= 1 event is unacked; 600 retries x 0.5 s preserves
                  the full 300 s WAN_TIMEOUT_SEC outage window without early reader inactivity. -->
@@ -1303,6 +1194,9 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
+    <!-- Six-channel State base: RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1) per instance key
+         with ZLIB compression so late-joining or restarted peers automatically receive
+         the latest state snapshot. -->
     <qos_profile name="rs_six_topic_state_base" base_name="ACT_QOS_LIB::wan_event">
       <datawriter_qos>
         <representation>
@@ -1316,7 +1210,9 @@ to use the software.
           <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
           <flow_controller_name>dds.flow_controller.token_bucket.act_rs</flow_controller_name>
         </publish_mode>
+        <!-- Writer keeps only the latest value per instance key; newer state supersedes older. -->
         <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+        <!-- Replay latest state to late-joining or reconnecting peers automatically. -->
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
         <protocol>
           <rtps_reliable_writer>
@@ -1325,10 +1221,13 @@ to use the software.
         </protocol>
       </datawriter_qos>
       <datareader_qos>
+        <!-- Match TRANSIENT_LOCAL writer durability to receive historical state on join. -->
         <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
       </datareader_qos>
     </qos_profile>
 
+    <!-- Six-channel Periodic base: BEST_EFFORT, VOLATILE, KEEP_LAST(1) with ZLIB compression
+         and shared HPF token-bucket pacing (freshest reading wins, no retries). -->
     <qos_profile name="rs_six_topic_periodic_base" base_name="ACT_QOS_LIB::wan_union_periodic">
       <datawriter_qos>
         <representation>
@@ -1345,7 +1244,10 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
-    <!-- Six symmetric channels: High (DSCP CS6=48, priority 600) + Low (DSCP AF31=26) -->
+    <!-- Six symmetric WAN channels:
+         - High_* channels: HPF priority 600, IPv6 Traffic Class 192 (DSCP CS6=48).
+         - Low_*  channels: HPF priority 300/250/100 (Event > State > Periodic),
+           IPv6 Traffic Class 104 (DSCP AF31=26). -->
     <qos_profile name="rs_six_topic_high_event" base_name="ACT_QOS_LIB::rs_six_topic_event_base">
       <datawriter_qos>
         <publish_mode><priority>600</priority></publish_mode>
@@ -1388,8 +1290,8 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
-    <!-- Runtime reader lifecycle and LAN administration/diagnostics.
-         Lifecycle retention is composed into union adapter inputs. -->
+    <!-- Retain disposed/no-writer instances indefinitely on gateway input readers so
+         lifecycle events (dispose/unregister) are forwarded across the WAN. -->
     <qos_profile name="router_lifecycle_reader">
       <datareader_qos>
         <reader_data_lifecycle>
@@ -1405,6 +1307,8 @@ to use the software.
       </datareader_qos>
     </qos_profile>
 
+    <!-- Fallback LAN reader profile when a route omits an explicit reader_qos alias
+         (BEST_EFFORT / VOLATILE matches both reliable and best-effort LAN writers). -->
     <qos_profile name="router_default_reader" base_name="BuiltinQosLib::Generic.Common">
       <datareader_qos>
         <reliability>
@@ -1420,6 +1324,8 @@ to use the software.
       </datareader_qos>
     </qos_profile>
 
+    <!-- Fallback LAN writer profile when a route omits an explicit writer_qos alias
+         (RELIABLE / TRANSIENT_LOCAL matches both reliable and best-effort LAN readers). -->
     <qos_profile name="router_default_writer" base_name="BuiltinQosLib::Generic.Common">
       <datawriter_qos>
         <reliability>
@@ -1435,6 +1341,7 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
+    <!-- LAN reader for router_main admin commands (RELIABLE, VOLATILE, KEEP_LAST 16). -->
     <qos_profile name="router_admin_command" base_name="ACT_QOS_LIB::lan_event">
       <datareader_qos>
         <reliability>
@@ -1450,6 +1357,7 @@ to use the software.
       </datareader_qos>
     </qos_profile>
 
+    <!-- LAN writer for router_main admin command acknowledgments (RELIABLE, VOLATILE). -->
     <qos_profile name="router_admin_command_ack" base_name="ACT_QOS_LIB::lan_event">
       <datawriter_qos>
         <reliability>
@@ -1465,6 +1373,7 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
+    <!-- LAN writer for router_main controller decision journal (RELIABLE, KEEP_LAST 256). -->
     <qos_profile name="router_controller_journal" base_name="ACT_QOS_LIB::lan_event">
       <datawriter_qos>
         <reliability>
@@ -1476,6 +1385,7 @@ to use the software.
         </history>
         <protocol>
           <rtps_reliable_writer>
+            <!-- Unlimited send window on local LAN so bursts of journal entries do not block. -->
             <min_send_window_size>-1</min_send_window_size>
             <max_send_window_size>-1</max_send_window_size>
           </rtps_reliable_writer>
@@ -1483,6 +1393,7 @@ to use the software.
       </datawriter_qos>
     </qos_profile>
 
+    <!-- LAN endpoint for router_main link-stats samples (RELIABLE, TRANSIENT_LOCAL, depth 8). -->
     <qos_profile name="router_link_stats" base_name="ACT_QOS_LIB::lan_event">
       <datawriter_qos>
         <reliability>
