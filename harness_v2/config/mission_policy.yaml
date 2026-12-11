@@ -50,4 +50,3 @@ control:
     - PlatformThrusterStatus
     - PlatformPowerStatus
     - ContactReport
-    - GwDiagnostics

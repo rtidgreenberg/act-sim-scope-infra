@@ -504,33 +504,33 @@ GatewayModel::GatewayModel(
                 throw std::runtime_error(
                         "unknown routing_service setting: " + key);
             }
-            if (settings["receive_policy"]) {
-                const auto policy_val =
-                        settings["receive_policy"].as<std::string>();
-                if (policy_val != "static" && policy_val != "dynamic"
-                    && policy_val != "mission") {
-                    throw std::runtime_error(
-                            "routing_service.receive_policy must be static or "
-                            "dynamic");
-                }
+        }
+        if (settings["receive_policy"]) {
+            const auto policy_val =
+                    settings["receive_policy"].as<std::string>();
+            if (policy_val != "static" && policy_val != "dynamic"
+                && policy_val != "mission") {
+                throw std::runtime_error(
+                        "routing_service.receive_policy must be static or "
+                        "dynamic");
             }
-            if (settings["periodic_input_profiles"]) {
-                const auto profiles = settings["periodic_input_profiles"];
-                if (!profiles.IsMap())
+        }
+        if (settings["periodic_input_profiles"]) {
+            const auto profiles = settings["periodic_input_profiles"];
+            if (!profiles.IsMap())
+                throw std::runtime_error(
+                        "periodic_input_profiles must be a mapping");
+            for (const auto &entry : profiles) {
+                const auto topic = entry.first.as<std::string>();
+                const std::string family = transport_mapping(topic).family;
+                if (!is_periodic_family(family)) {
                     throw std::runtime_error(
-                            "periodic_input_profiles must be a mapping");
-                for (const auto &entry : profiles) {
-                    const auto topic = entry.first.as<std::string>();
-                    const std::string family = transport_mapping(topic).family;
-                    if (!is_periodic_family(family)) {
-                        throw std::runtime_error(
-                                "LAN input filtering is only supported for "
-                                "Periodic: "
-                                + topic);
-                    }
-                    periodic_input_profiles[topic] =
-                            profile(entry.second.as<std::string>(), true);
+                            "LAN input filtering is only supported for "
+                            "Periodic: "
+                            + topic);
                 }
+                periodic_input_profiles[topic] =
+                        profile(entry.second.as<std::string>(), true);
             }
         }
         if (settings["async_bandwidth_bps"]) {
@@ -921,47 +921,6 @@ void GatewayModel::set_subscriptions(const std::vector<std::string> &topics)
     *this = std::move(next);
 }
 
-void GatewayModel::set_source_subscriptions(
-        const std::map<std::string, SourceSubscription> &subs,
-        bool replace_all)
-{
-    auto next = *this;
-    for (const auto &entry : subs) {
-        if (!next.destinations.count(entry.first)) {
-            throw std::runtime_error(
-                    "unknown RX subscription topic: " + entry.first);
-        }
-        for (const auto &src : entry.second.source_nodes) {
-            if (src.empty() || src.size() > 255
-                || src.find('\'') != std::string::npos
-                || src.find('\0') != std::string::npos) {
-                throw std::runtime_error("invalid source node name: " + src);
-            }
-        }
-    }
-    if (replace_all) {
-        next.source_filters_.clear();
-        for (auto &entry : next.destinations) {
-            for (auto &binding : entry.second)
-                binding.enabled = false;
-        }
-    }
-    for (const auto &entry : subs) {
-        const bool enabled =
-                entry.second.all_sources || !entry.second.source_nodes.empty();
-        for (auto &binding : next.destinations.at(entry.first)) {
-            binding.enabled = enabled;
-        }
-        if (entry.second.all_sources) {
-            next.source_filters_.erase(entry.first);
-        } else {
-            next.source_filters_[entry.first] = entry.second;
-        }
-    }
-    next.validate_interests();
-    *this = std::move(next);
-}
-
 void GatewayModel::set_source_subscription(
         const std::string &topic,
         const std::string &source,
@@ -1044,6 +1003,128 @@ void GatewayModel::set_topic_priority(
     *this = std::move(next);
 }
 
+void GatewayModel::set_topic_channel(
+        const std::string &topic,
+        const std::string &wan_channel)
+{
+    if (wan_channel.empty()) {
+        return;
+    }
+    const std::string current = transport_mapping(topic).family;
+    const bool same_pattern =
+            (is_event_family(current) && is_event_family(wan_channel))
+            || (is_state_family(current) && is_state_family(wan_channel))
+            || (is_periodic_family(current) && is_periodic_family(wan_channel));
+    if (!same_pattern) {
+        throw std::runtime_error(
+                "wan_channel " + wan_channel
+                + " does not match data pattern for topic " + topic + " ("
+                + current + ")");
+    }
+    const std::string priority =
+            wan_channel.compare(0, 5, "High_") == 0 ? "high" : "low";
+    set_topic_priority(topic, priority);
+}
+
+std::map<std::string, uint32_t> GatewayModel::apply_publications(
+        const std::vector<GatewayPublication> &pubs,
+        bool replace_all)
+{
+    auto next = *this;
+    std::set<std::string> listed;
+    std::map<std::string, uint32_t> rate_changes;
+    for (const auto &item : pubs) {
+        if (!next.sources.count(item.topic_name)) {
+            throw std::runtime_error(
+                    "unknown TX publication topic: " + item.topic_name);
+        }
+        listed.insert(item.topic_name);
+        for (auto &binding : next.sources.at(item.topic_name)) {
+            binding.enabled = item.enabled;
+        }
+        if (!item.wan_channel.empty()) {
+            next.set_topic_channel(item.topic_name, item.wan_channel);
+        }
+        if (item.min_separation_ms >= 0) {
+            const uint32_t ms = static_cast<uint32_t>(item.min_separation_ms);
+            next.set_topic_min_separation_ms(item.topic_name, ms);
+            rate_changes[item.topic_name] = ms;
+        }
+    }
+    if (replace_all) {
+        for (auto &entry : next.sources) {
+            if (!listed.count(entry.first)) {
+                for (auto &binding : entry.second) {
+                    binding.enabled = false;
+                }
+            }
+        }
+    }
+    next.validate_interests();
+    *this = std::move(next);
+    return rate_changes;
+}
+
+void GatewayModel::apply_subscriptions(
+        const std::vector<GatewaySubscription> &subs,
+        bool replace_all)
+{
+    auto next = *this;
+    std::set<std::string> listed;
+    for (const auto &item : subs) {
+        if (!next.destinations.count(item.topic_name)) {
+            throw std::runtime_error(
+                    "unknown RX subscription topic: " + item.topic_name);
+        }
+        for (const auto &src : item.source_nodes) {
+            if (src.empty() || src.size() > 255
+                || src.find('\'') != std::string::npos
+                || src.find('\0') != std::string::npos) {
+                throw std::runtime_error("invalid source node name: " + src);
+            }
+        }
+        listed.insert(item.topic_name);
+        if (!item.enabled) {
+            for (auto &binding : next.destinations.at(item.topic_name)) {
+                binding.enabled = false;
+            }
+            next.source_filters_.erase(item.topic_name);
+        } else if (item.all_sources) {
+            for (auto &binding : next.destinations.at(item.topic_name)) {
+                binding.enabled = true;
+            }
+            next.source_filters_.erase(item.topic_name);
+        } else {
+            SourceSubscription sub;
+            sub.all_sources = false;
+            for (const auto &src : item.source_nodes) {
+                sub.source_nodes.insert(src);
+            }
+            const bool active = !sub.source_nodes.empty();
+            for (auto &binding : next.destinations.at(item.topic_name)) {
+                binding.enabled = active;
+            }
+            if (active) {
+                next.source_filters_[item.topic_name] = std::move(sub);
+            } else {
+                next.source_filters_.erase(item.topic_name);
+            }
+        }
+    }
+    if (replace_all) {
+        for (auto &entry : next.destinations) {
+            if (!listed.count(entry.first)) {
+                for (auto &binding : entry.second) {
+                    binding.enabled = false;
+                }
+                next.source_filters_.erase(entry.first);
+            }
+        }
+    }
+    next.validate_interests();
+    *this = std::move(next);
+}
+
 void GatewayModel::set_bandwidth_bps(uint32_t bps)
 {
     if (bps < 8000) {
@@ -1060,15 +1141,15 @@ void GatewayModel::set_topic_min_separation_ms(
         throw std::runtime_error(
                 "unknown TX topic for TimeBasedFilter: " + topic);
     }
+    if (min_separation_ms == 0) {
+        tx_min_separation_ms_.erase(topic);
+        return;
+    }
     if (is_event_family(transport_mapping(topic).family)) {
         throw std::runtime_error(
                 "TimeBasedFilter is not supported on Event topic: " + topic);
     }
-    if (min_separation_ms == 0) {
-        tx_min_separation_ms_.erase(topic);
-    } else {
-        tx_min_separation_ms_[topic] = min_separation_ms;
-    }
+    tx_min_separation_ms_[topic] = min_separation_ms;
 }
 
 uint32_t GatewayModel::tx_min_separation_ms(const std::string &topic) const

@@ -17,13 +17,10 @@ GatewayControl RPC API to drive dynamic team and mission-state filtering:
 Subscribes on the platform LAN domain to:
   - Team (TeamAssignment, delivered from C2 over High_State TRANSIENT_LOCAL)
   - PlatformMissionStatus (local mission state driving IDLE vs. Active Mission filters)
-  - GwLinkStats (RouterLinkStats)
-  - GwMeshStatus (RouterMeshStatus)
-  - GwStatus (RouterStatus)
-  - GwLinkThresholds (LinkDegradationThresholds)
+  - GwStatus (RouterStatus, single unified LAN gateway status topic)
 
 Controls the local gateway via the RTI Connext Request-Reply API
-(service_name="GatewayControl", GatewayControlRequest / GatewayControlReply).
+(service_name="GatewayControl", 5-op GatewayControlRequest / GatewayControlReply).
 
 Usage:
     python3 platform_gw_control.py --domain 30 --node Platform_30 \
@@ -38,7 +35,6 @@ import time
 from pathlib import Path
 
 import rti.connextdds as dds
-import rti.rpc as rpc
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
@@ -146,21 +142,6 @@ def main():
         dds.DynamicData.Topic(participant, "GwStatus", provider.type("RouterStatus")),
         qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_status"),
     )
-    mesh_reader = dds.DynamicData.DataReader(
-        subscriber,
-        dds.DynamicData.Topic(participant, "GwMeshStatus", provider.type("RouterMeshStatus")),
-        qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_mesh_status"),
-    )
-    link_stats_reader = dds.DynamicData.DataReader(
-        subscriber,
-        dds.DynamicData.Topic(participant, "GwLinkStats", provider.type("RouterLinkStats")),
-        qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_link_stats"),
-    )
-    thresholds_reader = dds.DynamicData.DataReader(
-        subscriber,
-        dds.DynamicData.Topic(participant, "GwLinkThresholds", provider.type("LinkDegradationThresholds")),
-        qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
-    )
 
     client = GatewayControlClient(participant, provider, args.node)
 
@@ -168,24 +149,17 @@ def main():
     tracked_subs = None
     last_gw_rev = 0
     next_retry_at = 0.0
-    latest_mesh = None
-    latest_link_stats = {}
-    destination_ids = {args.node}
 
     def discover_rx_topics() -> bool:
         try:
-            reply = client.get_available_topics()
+            reply = client.get_topics()
             if reply is None or not bool(reply["accepted"]):
                 return False
-            rx_topics = [
-                str(item["topic_name"])
-                for item in reply["available_topics"]
-                if str(item["direction"]) == "rx"
-            ]
+            rx_topics = [str(item["topic_name"]) for item in reply["subscriptions"]]
             tracker.set_available_rx_topics(rx_topics)
             return True
         except Exception as exc:
-            print(f"[platform_gw_control] GW_GET_AVAILABLE_TOPICS failed: {exc}", flush=True)
+            print(f"[platform_gw_control] GW_GET_TOPICS failed: {exc}", flush=True)
             return False
 
     running = True
@@ -197,14 +171,12 @@ def main():
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
 
+    # Event-driven WaitSet wakes immediately on Team, Mission, or GwStatus updates,
+    # with a 500 ms timeout for retrying pending GatewayControl RPCs.
     waitset = dds.WaitSet()
     waitset += dds.ReadCondition(team_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(mission_reader, dds.DataState.any_data)
     waitset += dds.ReadCondition(gw_status_reader, dds.DataState.any_data)
-    waitset += dds.ReadCondition(mesh_reader, dds.DataState.any_data)
-    waitset += dds.ReadCondition(link_stats_reader, dds.DataState.any_data)
-    waitset += dds.ReadCondition(thresholds_reader, dds.DataState.any_data)
-    latest_thresholds = None
 
     print(f"[platform_gw_control] {args.node} domain={args.domain} "
           f"router={args.router_name} policy={args.policy}",
@@ -216,6 +188,7 @@ def main():
         except dds.TimeoutError:
             pass
 
+        # Detect gateway restart via state_revision reset and re-apply desired policy.
         for sample in gw_status_reader.take():
             if not sample.info.valid or sample.data["target_node"] != args.node:
                 continue
@@ -225,22 +198,6 @@ def main():
                 tracked_subs = None
                 next_retry_at = 0.0
             last_gw_rev = rev
-            destination_ids = {args.node}
-            for name in list(sample.data["active_teams"] or []):
-                if name not in ("SHARED", "*"):
-                    destination_ids.add(str(name))
-
-        for sample in mesh_reader.take():
-            if sample.info.valid:
-                latest_mesh = sample.data
-
-        for sample in link_stats_reader.take():
-            if sample.info.valid:
-                latest_link_stats[str(sample.data["peer_router"])] = sample.data
-
-        for sample in thresholds_reader.take():
-            if sample.info.valid:
-                latest_thresholds = sample.data
 
         for sample in team_reader.take():
             if not sample.info.valid:
@@ -289,7 +246,11 @@ def main():
         desired_subs = tracker.desired_subscriptions()
         if desired_subs != tracked_subs and now >= next_retry_at:
             try:
-                reply = client.set_subscriptions(desired_subs)
+                payload = [
+                    {"topic_name": t, "enabled": True, "all_sources": True, "source_nodes": []}
+                    for t in desired_subs
+                ]
+                reply = client.set_subscriptions(payload, replace_all=True)
                 accepted = reply is not None and bool(reply["accepted"])
                 rev = int(reply["state_revision"]) if reply is not None else 0
                 message = str(reply["message"]) if reply is not None else "timeout"

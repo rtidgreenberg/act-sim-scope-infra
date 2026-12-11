@@ -16,13 +16,13 @@
 // GatewayMonitor — LAN-only control plane & health/link monitoring.
 //
 // Exposes two strictly local LAN interfaces (never forwarded over the WAN):
-//   1. Control In:  Connext Request-Reply service "GatewayControl"
-//      (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_SOURCE_SUBSCRIPTIONS,
-//       GW_SET_PUBLICATIONS, GW_SET_TOPIC_MIN_SEPARATION,
-//       GW_SET_TOPIC_PRIORITY, GW_SET_BANDWIDTH_BPS, GW_GET_AVAILABLE_TOPICS).
-//   2. Status Out:  Four DDS monitoring topics — GwStatus, GwMeshStatus,
-//      GwLinkStats, and GwDiagnostics — plus passive RTT piggybacked on the
-//      5 s RouterHealth heartbeat (High_Periodic).
+//   1. Control In:  Connext Request-Reply service "GatewayControl" (5 ops:
+//      GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_PUBLICATIONS,
+//      GW_SET_BANDWIDTH_BPS, GW_GET_TOPICS).
+//   2. Status Out:  Single unified LAN topic "GwStatus" (active teams,
+//      publications, subscriptions, bandwidth, local process health, peer
+//      presence/RTT, and RTPS link stats). Compact process health is also
+//      folded into the 5 s RouterHealth heartbeat on High_Periodic.
 // ---------------------------------------------------------------------------
 
 #include "GatewayModel.hpp"
@@ -96,7 +96,6 @@ private:
             const dds::sub::SampleInfo &request_info);
     void update_teams(const std::vector<std::string> &teams);
     void check_deadline();
-    void publish_diagnostics(const RouterDiagnostics &diagnostics);
     static std::string key(const std::string &topic, bool source);
 
     Route &route_;
@@ -129,9 +128,15 @@ private:
     uint64_t dispatch_count_ = 0;
     uint64_t dispatch_sum_us_ = 0;
     uint32_t dispatch_max_us_ = 0;
+    double last_cpu_pct_ = 0.0;
+    uint64_t last_rss_kib_ = 0;
+    uint32_t last_dispatch_avg_us_ = 0;
+    uint32_t last_dispatch_max_us_ = 0;
+    uint32_t last_wan_writer_q_ = 0;
+    uint32_t last_wan_reader_q_ = 0;
+    std::vector<RouterLinkStats> last_link_stats_;
     uint64_t revision_ = 1;
     uint64_t heartbeat_ = 0;
-    uint64_t diagnostics_ = 0;
     int deadline_total_ = 0;
     std::string command_id_;
 };

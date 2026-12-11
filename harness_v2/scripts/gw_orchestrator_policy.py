@@ -13,24 +13,14 @@
 
 Translates application-owned mission states (e.g. IDLE vs. active mission phases)
 into generic GatewayControl RPC payloads (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS,
-GW_SET_SOURCE_SUBSCRIPTIONS, GW_SET_PUBLICATIONS, GW_SET_BANDWIDTH_BPS).
+GW_SET_PUBLICATIONS, GW_SET_BANDWIDTH_BPS, GW_GET_TOPICS).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 import yaml
-
-# GatewayControlOp ordinals (ActTypes.idl declaration order)
-GW_SET_TEAMS = 0
-GW_SET_SUBSCRIPTIONS = 1
-GW_SET_TOPIC_PRIORITY = 2
-GW_SET_SOURCE_SUBSCRIPTIONS = 3
-GW_GET_AVAILABLE_TOPICS = 4
-GW_SET_PUBLICATIONS = 5
-GW_SET_BANDWIDTH_BPS = 6
-GW_SET_TOPIC_MIN_SEPARATION = 7
 
 DEFAULT_POLICY_PATH = (
     Path(__file__).resolve().parent.parent / "config" / "mission_policy.yaml"
@@ -229,6 +219,7 @@ class C2MissionTracker:
                 continue
             result.append({
                 "topic_name": topic,
+                "enabled": True,
                 "all_sources": True,
                 "source_nodes": [],
             })
@@ -247,6 +238,7 @@ class C2MissionTracker:
             if sources:
                 result.append({
                     "topic_name": topic,
+                    "enabled": True,
                     "all_sources": False,
                     "source_nodes": sorted(sources),
                 })
@@ -258,7 +250,7 @@ class C2MissionTracker:
 def subscription_signature(
     subs: Sequence[Dict[str, object]],
 ) -> Tuple[Tuple[str, bool, Tuple[str, ...]], ...]:
-    """Canonical comparable key for a GatewayTopicSubscription sequence."""
+    """Canonical comparable key for a GatewaySubscription sequence."""
     return tuple(sorted(
         (str(item["topic_name"]), bool(item["all_sources"]),
          tuple(sorted(str(s) for s in item.get("source_nodes", []))))
@@ -267,7 +259,12 @@ def subscription_signature(
 
 
 class GatewayControlClient:
-    """Thin Connext Request-Reply client for the application-agnostic GatewayControl service."""
+    """Connext Request-Reply (rti.rpc.Requester) client for LAN GatewayControl.
+
+    Uses the 5-op discriminated union (GatewayControlRequest.body): assigning
+    req["body.<branch>"] in Connext Python DynamicData sets both the union
+    discriminator and active member in one call.
+    """
 
     def __init__(self, participant, provider, target_node: str, *, timeout_sec: float = 5.0):
         import rti.connextdds as dds
@@ -289,16 +286,17 @@ class GatewayControlClient:
     def close(self) -> None:
         self._requester.close()
 
-    def _call(self, operation: int, **fields):
+    def _call(self, branch: str, value):
+        """Send one GatewayControl RPC and wait for its correlated reply."""
         self._req_seq += 1
         req = self._dds.DynamicData(self._request_type)
         req["request_id"] = f"gw-ctrl-{self.target_node}-{self._req_seq}"
         req["target_node"] = self.target_node
-        req["operation"] = operation
-        for key, value in fields.items():
-            req[key] = value
+        req[f"body.{branch}"] = value
         timeout = self._dds.Duration.from_seconds(self.timeout_sec)
-        self._requester.wait_for_service(timeout)
+        # wait_for_service returns False on timeout instead of raising.
+        if not self._requester.wait_for_service(timeout):
+            return None
         req_id = self._requester.send_request(req)
         replies = self._requester.receive_replies(timeout, min_count=1, related_request_id=req_id)
         for sample in replies:
@@ -306,38 +304,33 @@ class GatewayControlClient:
                 return sample.data
         return None
 
-    def get_available_topics(self):
-        return self._call(GW_GET_AVAILABLE_TOPICS)
+    def get_topics(self, *, include_matched: bool = True):
+        return self._call("include_matched", bool(include_matched))
 
     def set_teams(self, teams: Sequence[str]):
-        return self._call(GW_SET_TEAMS, teams=list(teams))
+        return self._call("teams", list(teams))
 
-    def set_subscriptions(self, topics: Optional[Sequence[str]] = None, *,
-                          source_subscriptions: Optional[Sequence[Dict[str, object]]] = None):
-        if source_subscriptions is not None:
-            return self._call(GW_SET_SUBSCRIPTIONS, source_subscriptions=list(source_subscriptions))
-        return self._call(GW_SET_SUBSCRIPTIONS, topics=list(topics or []))
-
-    def set_source_subscription(self, topic_name: str, source_node: str, enabled: bool):
+    def set_subscriptions(
+        self,
+        subscriptions: Sequence[Dict[str, object]],
+        *,
+        replace_all: bool = True,
+    ):
         return self._call(
-            GW_SET_SOURCE_SUBSCRIPTIONS,
-            topic_name=topic_name,
-            source_node=source_node,
-            enabled=bool(enabled),
+            "subscriptions",
+            {"replace_all": bool(replace_all), "subscriptions": list(subscriptions)},
         )
 
-    def set_publications(self, topics: Sequence[str]):
-        return self._call(GW_SET_PUBLICATIONS, topics=list(topics))
-
-    def set_topic_priority(self, topic_name: str, priority: str):
-        return self._call(GW_SET_TOPIC_PRIORITY, topic_name=topic_name, priority=priority)
+    def set_publications(
+        self,
+        publications: Sequence[Dict[str, object]],
+        *,
+        replace_all: bool = False,
+    ):
+        return self._call(
+            "publications",
+            {"replace_all": bool(replace_all), "publications": list(publications)},
+        )
 
     def set_bandwidth_bps(self, bandwidth_bps: int):
-        return self._call(GW_SET_BANDWIDTH_BPS, bandwidth_bps=int(bandwidth_bps))
-
-    def set_topic_min_separation(self, topic_name: str, min_separation_ms: int):
-        return self._call(
-            GW_SET_TOPIC_MIN_SEPARATION,
-            topic_name=topic_name,
-            min_separation_ms=int(min_separation_ms),
-        )
+        return self._call("bandwidth_bps", int(bandwidth_bps))

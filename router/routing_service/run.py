@@ -147,13 +147,13 @@ def render(model, config, library, data_plane_only):
     outputs = list(model.get("outputs", []))
     if not data_plane_only:
         lan = model["admin_participant"]
-        for name, topic, type_name, profile in (
-                ("status", "GwStatus", "RouterStatus", "router_admin_status"),
-                ("mesh", "GwMeshStatus", "RouterMeshStatus", "router_mesh_status"),
-                ("links", "GwLinkStats", "RouterLinkStats", "router_link_stats"),
-                ("diagnostics", "GwDiagnostics", "RouterDiagnostics", "lan_status")):
-            outputs.append({"name": "monitor_" + name, "topic": topic, "type": type_name,
-                            "participant": lan, "profile": "ACT_QOS_LIB::" + profile})
+        outputs.append({
+            "name": "monitor_status",
+            "topic": "GwStatus",
+            "type": "RouterStatus",
+            "participant": lan,
+            "profile": "ACT_QOS_LIB::router_admin_status",
+        })
     for port in inputs + outputs:
         needed_types.setdefault(port["participant"], set()).add(port["type"])
     wan = model["wan"][0]["participant"]
@@ -422,9 +422,8 @@ def preflight(path, service_name="ACTGateway"):
         if not directions:
             raise ValueError(f"binding {identifier}: missing tx.port or rx.port")
     if properties["act.monitoring"] == "true":
-        for name in ("status", "mesh", "links", "diagnostics"):
-            if "monitor_" + name not in ports:
-                raise ValueError(f"missing service-owned monitoring port: monitor_{name}")
+        if "monitor_status" not in ports:
+            raise ValueError("missing service-owned monitoring port: monitor_status")
     return properties
 
 
@@ -496,8 +495,7 @@ def _preflight_independent(root, service, service_name):
     expected = {("input", "wan_in_" + family) for family in families}
     expected.update(("output", "wan_out_" + family) for family in families)
     if common.get("act.monitoring") == "true":
-        expected.update(("output", "monitor_" + name)
-                        for name in ("status", "mesh", "links", "diagnostics"))
+        expected.add(("output", "monitor_status"))
     actual = [(endpoint.tag, endpoint.attrib.get("name")) for endpoint in
               hub.findall("input") + hub.findall("output")]
     if len(actual) != len(set(actual)) or set(actual) != expected:

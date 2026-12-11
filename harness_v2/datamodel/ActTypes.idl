@@ -14,12 +14,10 @@
 //
 // INTERFACE MAP (Product vs. Customer Example):
 //   1. Connext ACT Gateway Product Contract (application-agnostic):
-//        - LAN Control RPC : GatewayControlOp, GatewayTopicSubscription,
-//                            GatewayTopicInfo, GatewayControlRequest,
-//                            GatewayControlReply
-//        - LAN Monitoring  : RouterStatus (GwStatus), RouterMeshStatus
-//                            (GwMeshStatus), RouterLinkStats (GwLinkStats),
-//                            RouterDiagnostics (GwDiagnostics),
+//        - LAN Control RPC : GatewayControlOp, GatewayPublication,
+//                            GatewaySubscription, GatewayControlBody,
+//                            GatewayControlRequest, GatewayControlReply
+//        - LAN Status Out  : RouterStatus (single unified LAN topic: GwStatus),
 //                            LinkDegradationThresholds (GwLinkThresholds)
 //        - WAN Wire Frame  : WanFrame, WanAudience, RouterHealth, RouterConfig
 //   2. Customer Application Example Types (bring your own types in production):
@@ -34,10 +32,7 @@
 // Application payload types
 // ============================================================================
 //
-// All types are flat structs keyed by `source`. The old `base_type`-wrapped
-// pattern (control_command { base_type msg }) is retired — it caused an
-// RTITypes::base_type XML collision in WIS/QosProvider double-parse scenarios
-// and was inconsistent with the newer status types.
+// All application payload types are flat structs keyed by `source`.
 
 struct control_command {
     @key
@@ -271,50 +266,61 @@ enum RouterCommandKind {
     SET_REPORT_SELECTION
 };
 
-// Clean LAN-only Request/Reply gateway control interface (Milestone U2).
 // Application-agnostic LAN Request-Reply control operations for Connext ACT Gateways.
 enum GatewayControlOp {
-    GW_SET_TEAMS,                 // uses: teams
-    GW_SET_SUBSCRIPTIONS,         // uses: topics (all_sources) OR source_subscriptions (replace_all)
-    GW_SET_TOPIC_PRIORITY,        // uses: topic_name, priority ("high" | "low")
-    GW_SET_SOURCE_SUBSCRIPTIONS,  // uses: (topic_name, source_node, enabled) OR source_subscriptions (merge)
-    GW_GET_AVAILABLE_TOPICS,      // uses: (none) -> returns available_topics, active_teams, async_bandwidth_bps
-    GW_SET_PUBLICATIONS,          // uses: topics (enabled TX topics)
-    GW_SET_BANDWIDTH_BPS,         // uses: bandwidth_bps (>= 8000)
-    GW_SET_TOPIC_MIN_SEPARATION   // uses: topic_name, min_separation_ms (LAN TX DataReader TimeBasedFilter)
+    GW_SET_TEAMS,          // active team audience tags & team CFTs
+    GW_SET_SUBSCRIPTIONS,  // RX subscribe/unsubscribe & per-source CFTs (replace_all or patch)
+    GW_SET_PUBLICATIONS,   // TX mute/unmute, channel/priority & TimeBasedFilter rate cap
+    GW_SET_BANDWIDTH_BPS,  // live shared WAN token-bucket pacing budget (>= 8000 bps)
+    GW_GET_TOPICS          // discover current publications, subscriptions, teams & bandwidth
 };
 
-struct GatewayTopicSubscription {
+struct GatewayPublication {
     string topic_name;
-    boolean all_sources;
-    sequence<string> source_nodes;
+    boolean enabled;           // true = forwarding to WAN, false = muted
+    string wan_channel;        // "High_Event", "Low_Periodic", ... ("" = unchanged on set)
+    int32 min_separation_ms;   // -1 = unchanged on set, 0 = full rate, >0 = TimeBasedFilter ms
+    string audience_scope;     // read-only on reply / GwStatus
+    boolean lan_matched;       // read-only on reply / GwStatus
 };
 
-struct GatewayTopicInfo {
+struct GatewaySubscription {
     string topic_name;
-    string direction;
-    string wan_channel;
-    string audience_scope;
-    boolean enabled;
-    boolean lan_matched;
-    boolean all_sources;
+    boolean enabled;           // true = subscribed on WAN, false = unsubscribed
+    boolean all_sources;       // true = all peers, false = only source_nodes[]
     sequence<string> source_nodes;
-    uint32 min_separation_ms;
+    string wan_channel;        // read-only on reply / GwStatus
+    string audience_scope;     // read-only on reply / GwStatus
+    boolean lan_matched;       // read-only on reply / GwStatus
+};
+
+struct GatewayPublicationsUpdate {
+    boolean replace_all;       // false = patch listed topics only; true = disable omitted topics
+    sequence<GatewayPublication> publications;
+};
+
+struct GatewaySubscriptionsUpdate {
+    boolean replace_all;       // false = patch listed topics only; true = disable omitted topics
+    sequence<GatewaySubscription> subscriptions;
+};
+
+union GatewayControlBody switch (GatewayControlOp) {
+    case GW_SET_TEAMS:
+        sequence<string> teams;
+    case GW_SET_SUBSCRIPTIONS:
+        GatewaySubscriptionsUpdate subscriptions;
+    case GW_SET_PUBLICATIONS:
+        GatewayPublicationsUpdate publications;
+    case GW_SET_BANDWIDTH_BPS:
+        uint32 bandwidth_bps;
+    case GW_GET_TOPICS:
+        boolean include_matched;
 };
 
 struct GatewayControlRequest {
     string request_id;
     string target_node;
-    GatewayControlOp operation;
-    sequence<string> teams;
-    sequence<string> topics;
-    string topic_name;
-    string priority;
-    string source_node;
-    boolean enabled;
-    sequence<GatewayTopicSubscription> source_subscriptions;
-    uint32 bandwidth_bps;
-    uint32 min_separation_ms;
+    GatewayControlBody body;
 };
 
 struct GatewayControlReply {
@@ -323,9 +329,10 @@ struct GatewayControlReply {
     boolean accepted;
     uint64 state_revision;
     string message;
-    sequence<GatewayTopicInfo> available_topics;
     sequence<string> active_teams;
     uint32 async_bandwidth_bps;
+    sequence<GatewayPublication> publications;
+    sequence<GatewaySubscription> subscriptions;
 };
 
 // Fleet-wide calibrated link-degradation thresholds (published on GwLinkThresholds).
@@ -466,24 +473,8 @@ struct RouterParticipantStatus {
     sequence<string, 16> team_partition;
 };
 
-struct RouterStatus {
-    @key
-    string target_node;
-    @key
-    string target_router;
-    string status_id;
-    string caused_by_command_id;
-    uint64 state_revision;
-    sequence<RouterParticipantStatus> participants;
-    sequence<RouterRouteStatus> routes;
-    sequence<string> active_teams;
-    sequence<GatewayTopicSubscription> active_subscriptions;
-    sequence<string> active_publications;
-    uint32 async_bandwidth_bps;
-};
-
 // ============================================================================
-// Presence & Health (Phase 8, D75)
+// Presence & Health
 // ============================================================================
 
 enum RouterOverallState {
@@ -570,6 +561,12 @@ struct RouterHealth {
     sequence<string, 16> team_partition;
     sequence<RouterPeerRef> peers_seen;
     sequence<RouterCompactRouteHealth> routes;
+    double process_cpu_pct;
+    uint64 process_rss_kib;
+    uint32 dispatch_avg_us;
+    uint32 dispatch_max_us;
+    uint32 wan_writer_queue_depth;
+    uint32 wan_reader_queue_depth;
     // LAN mesh cache only; WAN filter snapshots travel in reliable RouterConfig events.
     @optional sequence<RouterWriterFilterObservation, 6> wan_writer_filters;
 };
@@ -607,7 +604,7 @@ struct RouterMeshStatus {
 };
 
 // ============================================================================
-// Team Control (team-control-topic-plan.md)
+// Team Control
 // ============================================================================
 
 struct TeamAssignment {
@@ -936,6 +933,35 @@ struct RouterLinkStats {
     sequence<RouterLinkTopicStats, 128> topic_stats;
     uint64 fragments_received; uint64 fragments_dropped; uint64 nack_frags_sent;
     uint32 rtt_last_us; // Last accepted heartbeat RTT; independent of this interval's count.
+};
+
+// Unified LAN gateway status topic (GwStatus): single output topic carrying
+// local configuration/state, process health, mesh presence/RTT, and link stats.
+struct RouterStatus {
+    @key
+    string target_node;
+    @key
+    string target_router;
+    string status_id;
+    string caused_by_command_id;
+    uint64 state_revision;
+    sequence<RouterParticipantStatus> participants;
+    sequence<RouterRouteStatus> routes;
+    sequence<string> active_teams;
+    sequence<GatewayPublication> publications;
+    sequence<GatewaySubscription> subscriptions;
+    uint32 async_bandwidth_bps;
+    double process_cpu_pct;
+    uint64 process_rss_kib;
+    uint32 dispatch_avg_us;
+    uint32 dispatch_max_us;
+    uint32 wan_writer_queue_depth;
+    uint32 wan_reader_queue_depth;
+    RouterHealth observer_health;
+    int64 observer_health_age_ms;
+    int64 observer_wan_writer_filters_age_ms;
+    sequence<RouterMeshPeer> peers;
+    sequence<RouterLinkStats> link_stats;
 };
 
 // ============================================================================

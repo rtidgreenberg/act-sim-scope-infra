@@ -86,6 +86,8 @@ bool enabled(const std::vector<Binding> &bindings)
             [](const Binding &binding) { return binding.enabled; });
 }
 
+// Mirror a DDS invalid-data lifecycle sample (DISPOSED or UNREGISTERED) onto
+// the destination DataWriter by looking up the instance handle from its key.
 bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
 {
     const auto handle = writer.lookup_instance(key);
@@ -131,6 +133,9 @@ public:
                 + topic);
     }
 
+    // Attach a dynamically activated (ON_DOMAIN_MATCH) LAN route to the shared
+    // gateway hub. TX routes inherit any active TimeBasedFilter rate cap; RX
+    // writers are ignored on the local participant to prevent self-loopback.
     void attach(Route &route, const std::string &role, const std::string &topic)
     {
         if (role == "tx") {

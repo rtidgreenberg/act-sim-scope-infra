@@ -190,42 +190,62 @@
 <enum name="GatewayControlOp">
   <enumerator name="GW_SET_TEAMS"/>
   <enumerator name="GW_SET_SUBSCRIPTIONS"/>
-  <enumerator name="GW_SET_TOPIC_PRIORITY"/>
-  <enumerator name="GW_SET_SOURCE_SUBSCRIPTIONS"/>
-  <enumerator name="GW_GET_AVAILABLE_TOPICS"/>
   <enumerator name="GW_SET_PUBLICATIONS"/>
   <enumerator name="GW_SET_BANDWIDTH_BPS"/>
-  <enumerator name="GW_SET_TOPIC_MIN_SEPARATION"/>
+  <enumerator name="GW_GET_TOPICS"/>
 </enum> 
-<struct name= "GatewayTopicSubscription">
+<struct name= "GatewayPublication">
   <member name="topic_name" stringMaxLength="255" type="string"/>
+  <member name="enabled" type="boolean"/>
+  <member name="wan_channel" stringMaxLength="255" type="string"/>
+  <member name="min_separation_ms" type="int32"/>
+  <member name="audience_scope" stringMaxLength="255" type="string"/>
+  <member name="lan_matched" type="boolean"/>
+</struct>
+<struct name= "GatewaySubscription">
+  <member name="topic_name" stringMaxLength="255" type="string"/>
+  <member name="enabled" type="boolean"/>
   <member name="all_sources" type="boolean"/>
   <member name="source_nodes" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-</struct>
-<struct name= "GatewayTopicInfo">
-  <member name="topic_name" stringMaxLength="255" type="string"/>
-  <member name="direction" stringMaxLength="255" type="string"/>
   <member name="wan_channel" stringMaxLength="255" type="string"/>
   <member name="audience_scope" stringMaxLength="255" type="string"/>
-  <member name="enabled" type="boolean"/>
   <member name="lan_matched" type="boolean"/>
-  <member name="all_sources" type="boolean"/>
-  <member name="source_nodes" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-  <member name="min_separation_ms" type="uint32"/>
 </struct>
+<struct name= "GatewayPublicationsUpdate">
+  <member name="replace_all" type="boolean"/>
+  <member name="publications" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayPublication"/>
+</struct>
+<struct name= "GatewaySubscriptionsUpdate">
+  <member name="replace_all" type="boolean"/>
+  <member name="subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewaySubscription"/>
+</struct>
+<union name="GatewayControlBody">
+  <discriminator type="nonBasic" nonBasicTypeName="GatewayControlOp"/>
+  <case>
+    <caseDiscriminator value="(GW_SET_TEAMS)"/>
+      <member name="teams" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
+  </case>
+  <case>
+    <caseDiscriminator value="(GW_SET_SUBSCRIPTIONS)"/>
+      <member name="subscriptions" type="nonBasic"  nonBasicTypeName= "GatewaySubscriptionsUpdate"/>
+  </case>
+  <case>
+    <caseDiscriminator value="(GW_SET_PUBLICATIONS)"/>
+      <member name="publications" type="nonBasic"  nonBasicTypeName= "GatewayPublicationsUpdate"/>
+  </case>
+  <case>
+    <caseDiscriminator value="(GW_SET_BANDWIDTH_BPS)"/>
+      <member name="bandwidth_bps" type="uint32"/>
+  </case>
+  <case>
+    <caseDiscriminator value="(GW_GET_TOPICS)"/>
+      <member name="include_matched" type="boolean"/>
+  </case>
+</union>
 <struct name= "GatewayControlRequest">
   <member name="request_id" stringMaxLength="255" type="string"/>
   <member name="target_node" stringMaxLength="255" type="string"/>
-  <member name="operation" type="nonBasic"  nonBasicTypeName= "GatewayControlOp"/>
-  <member name="teams" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-  <member name="topics" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-  <member name="topic_name" stringMaxLength="255" type="string"/>
-  <member name="priority" stringMaxLength="255" type="string"/>
-  <member name="source_node" stringMaxLength="255" type="string"/>
-  <member name="enabled" type="boolean"/>
-  <member name="source_subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayTopicSubscription"/>
-  <member name="bandwidth_bps" type="uint32"/>
-  <member name="min_separation_ms" type="uint32"/>
+  <member name="body" type="nonBasic"  nonBasicTypeName= "GatewayControlBody"/>
 </struct>
 <struct name= "GatewayControlReply">
   <member name="request_id" stringMaxLength="255" type="string"/>
@@ -233,9 +253,10 @@
   <member name="accepted" type="boolean"/>
   <member name="state_revision" type="uint64"/>
   <member name="message" stringMaxLength="255" type="string"/>
-  <member name="available_topics" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayTopicInfo"/>
   <member name="active_teams" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
   <member name="async_bandwidth_bps" type="uint32"/>
+  <member name="publications" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayPublication"/>
+  <member name="subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewaySubscription"/>
 </struct>
 <struct name= "LinkDegradationThresholds">
   <member name="scope" stringMaxLength="255" type="string" key="true"/>
@@ -360,19 +381,6 @@
   <member name="qos_profile_alias" stringMaxLength="255" type="string"/>
   <member name="team_partition" sequenceMaxLength="16" stringMaxLength="255" type="string"/>
 </struct>
-<struct name= "RouterStatus">
-  <member name="target_node" stringMaxLength="255" type="string" key="true"/>
-  <member name="target_router" stringMaxLength="255" type="string" key="true"/>
-  <member name="status_id" stringMaxLength="255" type="string"/>
-  <member name="caused_by_command_id" stringMaxLength="255" type="string"/>
-  <member name="state_revision" type="uint64"/>
-  <member name="participants" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterParticipantStatus"/>
-  <member name="routes" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterRouteStatus"/>
-  <member name="active_teams" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-  <member name="active_subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayTopicSubscription"/>
-  <member name="active_publications" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
-  <member name="async_bandwidth_bps" type="uint32"/>
-</struct>
 <enum name="RouterOverallState">
   <enumerator name="ROUTER_OK"/>
   <enumerator name="ROUTER_DEGRADED"/>
@@ -448,6 +456,12 @@
   <member name="team_partition" sequenceMaxLength="16" stringMaxLength="255" type="string"/>
   <member name="peers_seen" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterPeerRef"/>
   <member name="routes" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterCompactRouteHealth"/>
+  <member name="process_cpu_pct" type="float64"/>
+  <member name="process_rss_kib" type="uint64"/>
+  <member name="dispatch_avg_us" type="uint32"/>
+  <member name="dispatch_max_us" type="uint32"/>
+  <member name="wan_writer_queue_depth" type="uint32"/>
+  <member name="wan_reader_queue_depth" type="uint32"/>
   <member name="wan_writer_filters" sequenceMaxLength="6" type="nonBasic"  nonBasicTypeName= "RouterWriterFilterObservation" optional="true"/>
 </struct>
 <struct name= "RouterConfig">
@@ -799,6 +813,30 @@
   <member name="fragments_dropped" type="uint64"/>
   <member name="nack_frags_sent" type="uint64"/>
   <member name="rtt_last_us" type="uint32"/>
+</struct>
+<struct name= "RouterStatus">
+  <member name="target_node" stringMaxLength="255" type="string" key="true"/>
+  <member name="target_router" stringMaxLength="255" type="string" key="true"/>
+  <member name="status_id" stringMaxLength="255" type="string"/>
+  <member name="caused_by_command_id" stringMaxLength="255" type="string"/>
+  <member name="state_revision" type="uint64"/>
+  <member name="participants" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterParticipantStatus"/>
+  <member name="routes" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterRouteStatus"/>
+  <member name="active_teams" sequenceMaxLength="100" stringMaxLength="255" type="string"/>
+  <member name="publications" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewayPublication"/>
+  <member name="subscriptions" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "GatewaySubscription"/>
+  <member name="async_bandwidth_bps" type="uint32"/>
+  <member name="process_cpu_pct" type="float64"/>
+  <member name="process_rss_kib" type="uint64"/>
+  <member name="dispatch_avg_us" type="uint32"/>
+  <member name="dispatch_max_us" type="uint32"/>
+  <member name="wan_writer_queue_depth" type="uint32"/>
+  <member name="wan_reader_queue_depth" type="uint32"/>
+  <member name="observer_health" type="nonBasic"  nonBasicTypeName= "RouterHealth"/>
+  <member name="observer_health_age_ms" type="int64"/>
+  <member name="observer_wan_writer_filters_age_ms" type="int64"/>
+  <member name="peers" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterMeshPeer"/>
+  <member name="link_stats" sequenceMaxLength="100" type="nonBasic"  nonBasicTypeName= "RouterLinkStats"/>
 </struct>
 <struct name= "DomainTrafficStats">
   <member name="domain_id" type="int32" key="true"/>

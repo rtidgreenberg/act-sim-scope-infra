@@ -122,8 +122,8 @@ namespace router {
 // Shared-status heartbeat cadence: 5 s (0.2 Hz) keeps mesh-graph awareness and passive RTT
 // while cutting WAN RouterHealth traffic 5x; XML deadline is 10 s (2x cadence).
 const int kHeartbeatPeriodMs = 5000;
-const int kHealthDeadlineMs = 8000;        // 8x heartbeat period
-const int kHealthLivelinessLeaseMs = 12000; // 12x heartbeat period (AUTOMATIC)
+const int kHealthDeadlineMs = 10000;        // 2x heartbeat period
+const int kHealthLivelinessLeaseMs = 15000; // 3x heartbeat period (AUTOMATIC)
 // D98: the LAN mesh-dashboard republish cadence — independent of the WAN heartbeat
 // numbers above (see MeshTick in RouterEvents.hpp / DrainThread.hpp).
 const int kMeshPublishPeriodMs = 500;
@@ -202,6 +202,7 @@ public:
     // own independent cadence (kMeshPublishPeriodMs). Just republishes the mesh; on-change
     // publishes from on_health_data/on_health_reader_status are unaffected.
     void publish_mesh_tick() override;
+    RouterMeshStatus mesh_snapshot();
 
     // IWanStatsSource — poll the RouterHealth pair's per-matched-endpoint protocol
     // statuses (Phase 9, D81). Called on the controller strand (the LinkStatsTick),

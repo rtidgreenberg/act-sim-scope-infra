@@ -255,7 +255,6 @@ routes:
       - name: PlatformDebugStatus
       - name: PlatformThrusterStatus
       - name: PlatformPowerStatus
-      - name: GwDiagnostics
     source_side:
       input:
         participant: platform_lan

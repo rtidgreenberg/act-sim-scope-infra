@@ -93,10 +93,8 @@ GatewayMonitor::GatewayMonitor(
 {
     auto writer = status_writer();
     auto reader = status_reader();
-    auto mesh = route_.output<Data>("monitor_mesh").dds_data_writer();
-    auto diagnostics =
-            route_.output<Data>("monitor_diagnostics").dds_data_writer();
-    auto lan_participant = mesh.publisher().participant();
+    auto status_out = route_.output<Data>("monitor_status").dds_data_writer();
+    auto lan_participant = status_out.publisher().participant();
     presence_.reset(new router::PresenceMonitor(
             waitset_,
             writer.publisher().participant(),
@@ -105,18 +103,18 @@ GatewayMonitor::GatewayMonitor(
             model_.config.router_name,
             reader.qos(),
             writer.qos(),
-            mesh.qos(),
-            diagnostics.qos(),
+            status_out.qos(),
+            status_out.qos(),
             dds::core::null,
             writer.topic().name(),
-            "GwMeshStatus",
+            "",
             types,
             this,
-            mesh,
-            diagnostics,
+            dds::core::null,
+            dds::core::null,
             &codec_));
     links_.reset(new router::LinkStatsCollector(
-            route_.output<Data>("monitor_links").dds_data_writer(),
+            dds::core::null,
             model_.config.node_name + "/" + model_.config.router_name,
             model_.wan.name,
             model_.config.link_stats_period_ms));
@@ -362,56 +360,67 @@ RouterStatus GatewayMonitor::snapshot() const
     for (const auto &team : model_.active_teams()) {
         result.active_teams.push_back(team);
     }
-    for (const auto &entry : model_.active_subscriptions()) {
-        GatewayTopicSubscription sub;
-        sub.topic_name = entry.first;
-        sub.all_sources = entry.second.all_sources;
-        for (const auto &src : entry.second.source_nodes)
-            sub.source_nodes.push_back(src);
-        result.active_subscriptions.push_back(sub);
-    }
-    for (const auto &topic : model_.active_publications()) {
-        result.active_publications.push_back(topic);
+    {
+        std::unique_lock<std::recursive_mutex> ports_lock;
+        if (ports_) {
+            ports_lock =
+                    std::unique_lock<std::recursive_mutex>(ports_->mutex);
+        }
+        for (const auto &item : model_.sources) {
+            const auto &name = item.first;
+            GatewayPublication pub;
+            pub.topic_name = name;
+            pub.enabled = active(item.second);
+            pub.wan_channel = model_.transport_mapping(name).family;
+            pub.min_separation_ms =
+                    static_cast<int32_t>(model_.tx_min_separation_ms(name));
+            pub.audience_scope = model_.audience_scope(name, true);
+            pub.lan_matched = ports_ && ports_->inputs.count(name) > 0
+                    && ports_->inputs.at(name)
+                                    .subscription_matched_status()
+                                    .current_count()
+                            > 0;
+            result.publications.push_back(pub);
+        }
+        for (const auto &item : model_.destinations) {
+            const auto &name = item.first;
+            const auto sub_state = model_.subscription_state(name);
+            GatewaySubscription sub;
+            sub.topic_name = name;
+            sub.enabled = active(item.second);
+            sub.all_sources = sub_state.all_sources;
+            for (const auto &src : sub_state.source_nodes) {
+                sub.source_nodes.push_back(src);
+            }
+            sub.wan_channel = model_.transport_mapping(name).family;
+            sub.audience_scope = model_.audience_scope(name, false);
+            sub.lan_matched = ports_ && ports_->outputs.count(name) > 0
+                    && ports_->outputs.at(name)
+                                    .publication_matched_status()
+                                    .current_count()
+                            > 0;
+            result.subscriptions.push_back(sub);
+        }
     }
     result.async_bandwidth_bps = model_.async_bandwidth_bps;
-    return result;
-}
-
-void GatewayMonitor::publish_diagnostics(const RouterDiagnostics &diagnostics)
-{
-    presence_->publish_diagnostics(diagnostics);
-    const std::string topic = "GwDiagnostics";
-    const auto source = model_.sources.find(topic);
-    if (!ports_ || source == model_.sources.end() || !active(source->second)
-        || model_.input_port(topic) != "monitor_diagnostics")
-        return;
-    try {
-        const auto data = rti::core::xtypes::convert(diagnostics);
-        const auto frame =
-                codec_.pack(topic, data, model_.metadata(topic, data));
-        auto writer =
-                route_.output<Data>(
-                              "wan_out_"
-                              + std::string(
-                                      model_.transport_mapping(topic).family))
-                        .dds_data_writer();
-        writer.write(frame);
-        forwarded(topic, true, true);
-    } catch (const dds::core::TimeoutError &error) {
-        failed(topic, true, error.what(), true);
-        router::Log::error(
-                "rs.diagnostics.error",
-                { { "topic", topic },
-                  { "error", error.what() },
-                  { "timeout", "true" } });
-    } catch (const std::exception &error) {
-        failed(topic, true, error.what(), false);
-        router::Log::error(
-                "rs.diagnostics.error",
-                { { "topic", topic },
-                  { "error", error.what() },
-                  { "timeout", "false" } });
+    result.process_cpu_pct = last_cpu_pct_;
+    result.process_rss_kib = last_rss_kib_;
+    result.dispatch_avg_us = last_dispatch_avg_us_;
+    result.dispatch_max_us = last_dispatch_max_us_;
+    result.wan_writer_queue_depth = last_wan_writer_q_;
+    result.wan_reader_queue_depth = last_wan_reader_q_;
+    if (presence_) {
+        const auto mesh = presence_->mesh_snapshot();
+        result.observer_health = mesh.observer_health;
+        result.observer_health_age_ms = mesh.observer_health_age_ms;
+        result.observer_wan_writer_filters_age_ms =
+                mesh.observer_wan_writer_filters_age_ms;
+        result.peers = mesh.peers;
     }
+    for (const auto &entry : last_link_stats_) {
+        result.link_stats.push_back(entry);
+    }
+    return result;
 }
 
 void GatewayMonitor::update_teams(const std::vector<std::string> &teams)
@@ -426,6 +435,9 @@ void GatewayMonitor::update_teams(const std::vector<std::string> &teams)
     }
 }
 
+// Apply updated WAN ContentFilteredTopic expressions/parameters in-place.
+// Updating filter_parameters / filter propagates via SEDP so remote WAN
+// writers suppress excluded topics and non-member teams at the sender.
 void GatewayMonitor::apply_model(
         Route &route,
         GatewayModel &current,
@@ -508,92 +520,100 @@ void GatewayMonitor::control_request(
             reply.active_teams.push_back(team);
         reply.async_bandwidth_bps = model_.async_bandwidth_bps;
     };
+    bool include_matched = true;
+    auto populate_topics = [&](bool query_matched) {
+        reply.publications.clear();
+        reply.subscriptions.clear();
+        std::unique_lock<std::recursive_mutex> ports_lock;
+        if (ports_)
+            ports_lock = std::unique_lock<std::recursive_mutex>(ports_->mutex);
+        for (const auto &item : model_.sources) {
+            const auto &name = item.first;
+            GatewayPublication pub;
+            pub.topic_name = name;
+            pub.enabled = active(item.second);
+            pub.wan_channel = model_.transport_mapping(name).family;
+            pub.min_separation_ms =
+                    static_cast<int32_t>(model_.tx_min_separation_ms(name));
+            pub.audience_scope = model_.audience_scope(name, true);
+            pub.lan_matched = query_matched && ports_
+                    && ports_->inputs.count(name) > 0
+                    && ports_->inputs.at(name)
+                                    .subscription_matched_status()
+                                    .current_count()
+                            > 0;
+            reply.publications.push_back(pub);
+        }
+        for (const auto &item : model_.destinations) {
+            const auto &name = item.first;
+            const auto sub_state = model_.subscription_state(name);
+            GatewaySubscription sub;
+            sub.topic_name = name;
+            sub.enabled = active(item.second);
+            sub.all_sources = sub_state.all_sources;
+            for (const auto &src : sub_state.source_nodes)
+                sub.source_nodes.push_back(src);
+            sub.wan_channel = model_.transport_mapping(name).family;
+            sub.audience_scope = model_.audience_scope(name, false);
+            sub.lan_matched = query_matched && ports_
+                    && ports_->outputs.count(name) > 0
+                    && ports_->outputs.at(name)
+                                    .publication_matched_status()
+                                    .current_count()
+                            > 0;
+            reply.subscriptions.push_back(sub);
+        }
+    };
     try {
-        if (request.operation == GatewayControlOp::GW_SET_TEAMS) {
+        const auto op = request.body._d();
+        if (op == GatewayControlOp::GW_SET_TEAMS) {
             if (!model_.wan.team_scoped) {
                 throw std::runtime_error(
                         "GW_SET_TEAMS is only supported on team-scoped nodes");
             }
-            std::vector<std::string> teams(
-                    request.teams.begin(),
-                    request.teams.end());
+            const auto &req_teams = request.body.teams();
+            std::vector<std::string> teams(req_teams.begin(), req_teams.end());
             update_teams(teams);
             reply.message = "teams updated";
-        } else if (
-                request.operation == GatewayControlOp::GW_SET_SUBSCRIPTIONS) {
+        } else if (op == GatewayControlOp::GW_SET_SUBSCRIPTIONS) {
+            const auto &update = request.body.subscriptions();
+            std::vector<GatewaySubscription> subs(
+                    update.subscriptions.begin(),
+                    update.subscriptions.end());
             auto next = model_;
-            if (!request.source_subscriptions.empty()) {
-                std::map<std::string, SourceSubscription> subs;
-                for (const auto &item : request.source_subscriptions) {
-                    SourceSubscription sub;
-                    sub.all_sources = item.all_sources;
-                    for (const auto &src : item.source_nodes)
-                        sub.source_nodes.insert(src);
-                    subs[item.topic_name] = std::move(sub);
-                }
-                next.set_source_subscriptions(subs, true);
-            } else {
-                std::vector<std::string> topics(
-                        request.topics.begin(),
-                        request.topics.end());
-                next.set_subscriptions(topics);
-            }
+            next.apply_subscriptions(subs, update.replace_all);
             apply_model(route_, model_, std::move(next));
             policy_changed();
             policy_applied();
             reply.message = "subscriptions updated";
-        } else if (
-                request.operation == GatewayControlOp::GW_SET_TOPIC_PRIORITY) {
+        } else if (op == GatewayControlOp::GW_SET_PUBLICATIONS) {
+            const auto &update = request.body.publications();
+            std::vector<GatewayPublication> pubs(
+                    update.publications.begin(),
+                    update.publications.end());
             auto next = model_;
-            next.set_topic_priority(request.topic_name, request.priority);
+            const auto rate_changes =
+                    next.apply_publications(pubs, update.replace_all);
             apply_model(route_, model_, std::move(next));
-            policy_changed();
-            policy_applied();
-            reply.message = "topic priority updated";
-        } else if (
-                request.operation
-                == GatewayControlOp::GW_SET_SOURCE_SUBSCRIPTIONS) {
-            auto next = model_;
-            if (!request.source_subscriptions.empty()) {
-                std::map<std::string, SourceSubscription> subs;
-                for (const auto &item : request.source_subscriptions) {
-                    SourceSubscription sub;
-                    sub.all_sources = item.all_sources;
-                    for (const auto &src : item.source_nodes)
-                        sub.source_nodes.insert(src);
-                    subs[item.topic_name] = std::move(sub);
+            if (!rate_changes.empty() && ports_) {
+                std::lock_guard<std::recursive_mutex> lock(ports_->mutex);
+                for (const auto &entry : rate_changes) {
+                    auto found = ports_->inputs.find(entry.first);
+                    if (found != ports_->inputs.end()) {
+                        auto qos = found->second.qos();
+                        qos << dds::core::policy::TimeBasedFilter(
+                                dds::core::Duration::from_millisecs(
+                                        entry.second));
+                        found->second.qos(qos);
+                    }
                 }
-                next.set_source_subscriptions(subs, false);
-            } else {
-                if (request.source_node.empty() || request.topic_name.empty()) {
-                    throw std::runtime_error(
-                            "GW_SET_SOURCE_SUBSCRIPTIONS requires "
-                            "source_subscriptions or source_node and "
-                            "topic_name");
-                }
-                next.set_source_subscription(
-                        request.topic_name,
-                        request.source_node,
-                        request.enabled);
             }
-            apply_model(route_, model_, std::move(next));
-            policy_changed();
-            policy_applied();
-            reply.message = "source subscriptions updated";
-        } else if (request.operation == GatewayControlOp::GW_SET_PUBLICATIONS) {
-            std::vector<std::string> topics(
-                    request.topics.begin(),
-                    request.topics.end());
-            auto next = model_;
-            next.set_publications(topics);
-            model_ = std::move(next);
             policy_changed();
             policy_applied();
             reply.message = "publications updated";
-        } else if (
-                request.operation == GatewayControlOp::GW_SET_BANDWIDTH_BPS) {
+        } else if (op == GatewayControlOp::GW_SET_BANDWIDTH_BPS) {
             auto next = model_;
-            next.set_bandwidth_bps(request.bandwidth_bps);
+            next.set_bandwidth_bps(request.body.bandwidth_bps());
             auto participant =
                     route_.output<Data>("wan_out_" + model_.health_family())
                             .dds_data_writer()
@@ -630,92 +650,13 @@ void GatewayMonitor::control_request(
             model_ = std::move(next);
             policy_changed();
             reply.message = "bandwidth updated";
-        } else if (
-                request.operation
-                == GatewayControlOp::GW_SET_TOPIC_MIN_SEPARATION) {
-            if (request.topic_name.empty()) {
-                throw std::runtime_error(
-                        "GW_SET_TOPIC_MIN_SEPARATION requires topic_name");
-            }
-            auto next = model_;
-            next.set_topic_min_separation_ms(
-                    request.topic_name,
-                    request.min_separation_ms);
-            const auto filter_policy = dds::core::policy::TimeBasedFilter(
-                    dds::core::Duration::from_millisecs(
-                            request.min_separation_ms));
-            if (ports_) {
-                std::lock_guard<std::recursive_mutex> lock(ports_->mutex);
-                auto found = ports_->inputs.find(request.topic_name);
-                if (found != ports_->inputs.end()) {
-                    auto qos = found->second.qos();
-                    qos << filter_policy;
-                    found->second.qos(qos);
-                }
-            } else {
-                auto reader = route_.input<Data>(model_.input_port(
-                                                         request.topic_name))
-                                      .dds_data_reader();
-                auto qos = reader.qos();
-                qos << filter_policy;
-                reader.qos(qos);
-            }
-            model_ = std::move(next);
-            policy_changed();
-            reply.message = "topic min_separation updated";
-        } else if (
-                request.operation
-                == GatewayControlOp::GW_GET_AVAILABLE_TOPICS) {
-            auto append_topic = [&](const std::string &name,
-                                    const char *dir,
-                                    bool is_enabled,
-                                    bool is_matched) {
-                GatewayTopicInfo entry;
-                entry.topic_name = name;
-                entry.direction = dir;
-                entry.wan_channel = model_.transport_mapping(name).family;
-                entry.audience_scope =
-                        model_.audience_scope(name, std::string(dir) == "tx");
-                entry.enabled = is_enabled;
-                entry.lan_matched = is_matched;
-                if (std::string(dir) == "rx") {
-                    const auto sub = model_.subscription_state(name);
-                    entry.all_sources = sub.all_sources;
-                    for (const auto &src : sub.source_nodes)
-                        entry.source_nodes.push_back(src);
-                    entry.min_separation_ms = 0;
-                } else {
-                    entry.all_sources = true;
-                    entry.min_separation_ms = model_.tx_min_separation_ms(name);
-                }
-                reply.available_topics.push_back(entry);
-            };
-            std::unique_lock<std::recursive_mutex> ports_lock;
-            if (ports_)
-                ports_lock =
-                        std::unique_lock<std::recursive_mutex>(ports_->mutex);
-            for (const auto &item : model_.sources) {
-                const auto &name = item.first;
-                const bool matched = ports_ && ports_->inputs.count(name) > 0
-                        && ports_->inputs.at(name)
-                                        .subscription_matched_status()
-                                        .current_count()
-                                > 0;
-                append_topic(name, "tx", active(item.second), matched);
-            }
-            for (const auto &item : model_.destinations) {
-                const auto &name = item.first;
-                const bool matched = ports_ && ports_->outputs.count(name) > 0
-                        && ports_->outputs.at(name)
-                                        .publication_matched_status()
-                                        .current_count()
-                                > 0;
-                append_topic(name, "rx", active(item.second), matched);
-            }
+        } else if (op == GatewayControlOp::GW_GET_TOPICS) {
+            include_matched = request.body.include_matched();
             reply.accepted = true;
-            reply.message = "available topics listed";
+            reply.message = "topics listed";
             reply.state_revision = revision_;
             populate_reply_state();
+            populate_topics(include_matched);
             control_replier_->send_reply(reply, request_info);
             return;
         } else {
@@ -727,8 +668,6 @@ void GatewayMonitor::control_request(
         reply.accepted = true;
     } catch (const std::exception &error) {
         reply.message = diagnostic_message(error.what());
-        model_.receive_filter_error = reply.message;
-        policy_changed();
         router::Log::warn(
                 "rs.control.rejected",
                 { { "request_id", request.request_id },
@@ -736,6 +675,7 @@ void GatewayMonitor::control_request(
     }
     reply.state_revision = revision_;
     populate_reply_state();
+    populate_topics(include_matched);
     control_replier_->send_reply(reply, request_info);
 }
 
@@ -801,13 +741,17 @@ void GatewayMonitor::tick()
     }
     check_deadline();
     const auto now = std::chrono::steady_clock::now();
+    if (now - last_links_
+        >= std::chrono::milliseconds(model_.config.link_stats_period_ms)) {
+        last_link_stats_ = links_->collect_snapshots();
+        last_links_ = now;
+    }
     if (now - last_status_
         >= std::chrono::milliseconds(router::kMeshPublishPeriodMs)) {
         const auto state = snapshot();
         route_.output<Data>("monitor_status")
                 .dds_data_writer()
                 .write(rti::core::xtypes::convert(state));
-        presence_->publish_mesh_tick();
         last_status_ = now;
     }
     if (now - last_heartbeat_
@@ -842,18 +786,8 @@ void GatewayMonitor::tick()
             if (status.state == RouterRouteOperationalState::ROUTE_DEGRADED)
                 ++health.n_degraded;
         }
-        health.overall_state = health.n_error ? RouterOverallState::ROUTER_ERROR
-                : health.n_degraded ? RouterOverallState::ROUTER_DEGRADED
-                                    : RouterOverallState::ROUTER_OK;
-        presence_->publish_heartbeat(health);
-        RouterDiagnostics diagnostics;
-        diagnostics.router = health.router;
-        diagnostics.config_hash = health.config_hash;
-        diagnostics.snapshot_seq = ++diagnostics_;
-        diagnostics.send_timestamp = health.send_timestamp;
-        diagnostics.state_revision = revision_;
-        diagnostics.routes = state.routes;
         const uint64_t cpu_us = process_cpu_us();
+        double cpu_pct = 0.0;
         if (last_cpu_wall_.time_since_epoch().count() > 0
             && cpu_us >= last_cpu_us_) {
             const auto wall_us =
@@ -861,18 +795,17 @@ void GatewayMonitor::tick()
                             now - last_cpu_wall_)
                             .count();
             if (wall_us > 0) {
-                diagnostics.process_cpu_pct = 100.0
-                        * static_cast<double>(cpu_us - last_cpu_us_)
+                cpu_pct = 100.0 * static_cast<double>(cpu_us - last_cpu_us_)
                         / static_cast<double>(wall_us);
             }
         }
         last_cpu_us_ = cpu_us;
         last_cpu_wall_ = now;
-        diagnostics.process_rss_kib = process_rss_kib();
-        diagnostics.dispatch_avg_us = dispatch_count_
+        const uint64_t rss_kib = process_rss_kib();
+        const uint32_t avg_us = dispatch_count_
                 ? static_cast<uint32_t>(dispatch_sum_us_ / dispatch_count_)
                 : 0;
-        diagnostics.dispatch_max_us = dispatch_max_us_;
+        const uint32_t max_us = dispatch_max_us_;
         dispatch_count_ = 0;
         dispatch_sum_us_ = 0;
         dispatch_max_us_ = 0;
@@ -900,15 +833,24 @@ void GatewayMonitor::tick()
             } catch (const std::exception &) {
             }
         }
-        diagnostics.wan_writer_queue_depth = writer_q;
-        diagnostics.wan_reader_queue_depth = reader_q;
-        publish_diagnostics(diagnostics);
+        last_cpu_pct_ = cpu_pct;
+        last_rss_kib_ = rss_kib;
+        last_dispatch_avg_us_ = avg_us;
+        last_dispatch_max_us_ = max_us;
+        last_wan_writer_q_ = writer_q;
+        last_wan_reader_q_ = reader_q;
+
+        health.overall_state = health.n_error ? RouterOverallState::ROUTER_ERROR
+                : health.n_degraded ? RouterOverallState::ROUTER_DEGRADED
+                                    : RouterOverallState::ROUTER_OK;
+        health.process_cpu_pct = cpu_pct;
+        health.process_rss_kib = rss_kib;
+        health.dispatch_avg_us = avg_us;
+        health.dispatch_max_us = max_us;
+        health.wan_writer_queue_depth = writer_q;
+        health.wan_reader_queue_depth = reader_q;
+        presence_->publish_heartbeat(health);
         last_heartbeat_ = now;
-    }
-    if (now - last_links_
-        >= std::chrono::milliseconds(model_.config.link_stats_period_ms)) {
-        links_->on_link_stats_tick();
-        last_links_ = now;
     }
 }
 

@@ -103,9 +103,6 @@ public:
     // -- Runtime control mutations (driven via LAN GatewayControl RPCs) ----
     void update_teams(const std::vector<std::string> &teams);
     void set_subscriptions(const std::vector<std::string> &topics);
-    void set_source_subscriptions(
-            const std::map<std::string, SourceSubscription> &subs,
-            bool replace_all = false);
     void set_source_subscription(
             const std::string &topic,
             const std::string &source,
@@ -114,13 +111,22 @@ public:
     void set_topic_priority(
             const std::string &topic,
             const std::string &priority);
+    void set_topic_channel(
+            const std::string &topic,
+            const std::string &wan_channel);
+    std::map<std::string, uint32_t> apply_publications(
+            const std::vector<GatewayPublication> &pubs,
+            bool replace_all);
+    void apply_subscriptions(
+            const std::vector<GatewaySubscription> &subs,
+            bool replace_all);
     void set_bandwidth_bps(uint32_t bps);
     void set_topic_min_separation_ms(
             const std::string &topic,
             uint32_t min_separation_ms);
     uint32_t tx_min_separation_ms(const std::string &topic) const;
 
-    // -- Read-only snapshots for GwStatus & GW_GET_AVAILABLE_TOPICS --------
+    // -- Read-only snapshots for GwStatus & GW_GET_TOPICS ------------------
     std::vector<std::string> active_teams() const;
     std::map<std::string, SourceSubscription> active_subscriptions() const;
     std::vector<std::string> active_publications() const;

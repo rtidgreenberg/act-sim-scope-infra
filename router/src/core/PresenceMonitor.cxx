@@ -145,19 +145,20 @@ PresenceMonitor::PresenceMonitor(rti::core::cond::AsyncWaitSet &aws,
                   : dds::sub::DataReader<dds::core::xtypes::DynamicData>(
                           wan_subscriber_, health_topic_, health_reader_qos)),
           lan_publisher_(lan_participant),
-          mesh_topic_(service_mesh_writer != dds::core::null ? dds::core::null
+          mesh_topic_((service_mesh_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
                   : dds::topic::Topic<RouterMeshStatus>(lan_participant, mesh_topic)),
-          mesh_writer_(service_mesh_writer != dds::core::null ? dds::core::null
+          mesh_writer_((service_mesh_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
                   : dds::pub::DataWriter<RouterMeshStatus>(lan_publisher_, mesh_topic_, mesh_writer_qos)),
           service_mesh_writer_(service_mesh_writer),
-          diagnostics_topic_(service_diagnostics_writer != dds::core::null ? dds::core::null
+          diagnostics_topic_((service_diagnostics_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
                   : dds::topic::Topic<dds::core::xtypes::DynamicData>(
                           lan_participant, "ActRouterDiagnostics",
                           rti::topic::dynamic_type<RouterDiagnostics>::get())),
           diagnostics_writer_(service_diagnostics_writer != dds::core::null
                   ? service_diagnostics_writer
-                  : dds::pub::DataWriter<dds::core::xtypes::DynamicData>(
-                          lan_publisher_, diagnostics_topic_, diagnostics_writer_qos)),
+                  : (mesh_topic.empty() ? dds::core::null
+                     : dds::pub::DataWriter<dds::core::xtypes::DynamicData>(
+                             lan_publisher_, diagnostics_topic_, diagnostics_writer_qos))),
           shut_down_(false) {
     const char *debug_dir = std::getenv("NODE_DEBUG_DIR");
     if (debug_dir != nullptr && *debug_dir != '\0') {
@@ -1102,7 +1103,22 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
     return mesh;
 }
 
+RouterMeshStatus PresenceMonitor::mesh_snapshot() {
+    if (shared_status_) {
+        apply_status_deadlines();
+    }
+    std::lock_guard<std::mutex> wl(mesh_write_mutex_);
+    std::lock_guard<std::mutex> lk(roster_mutex_);
+    if (prune_dead_locked()) {
+        ++mesh_revision_;
+    }
+    return build_mesh_locked();
+}
+
 void PresenceMonitor::publish_mesh() {
+    if (service_mesh_writer_ == dds::core::null && mesh_writer_ == dds::core::null) {
+        return;
+    }
     // The DDS write happens OFF roster_mutex_ (publish_heartbeat on the controller
     // strand contends on it and must never block route control), but build+write are
     // serialized under mesh_write_mutex_ so two concurrently-triggered handlers cannot

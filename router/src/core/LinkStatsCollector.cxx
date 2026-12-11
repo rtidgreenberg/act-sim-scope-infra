@@ -190,13 +190,12 @@ void LinkStatsCollector::unregister_source(IWanStatsSource *source) {
                    sources_.end());
 }
 
-void LinkStatsCollector::on_link_stats_tick() {
+std::vector<RouterLinkStats> LinkStatsCollector::collect_snapshots() {
+    std::vector<RouterLinkStats> out;
     if (shut_down_.load()) {
-        return;
+        return out;
     }
     const auto now = std::chrono::steady_clock::now();
-    // First tick has no prior sample to diff against: report the CONFIGURED cadence, not the
-    // 1 s default, so a non-default link_stats_period_ms isn't misreported on sample 1.
     std::uint32_t interval_ms = static_cast<std::uint32_t>(period_ms_);
     if (have_last_tick_) {
         interval_ms = static_cast<std::uint32_t>(
@@ -206,16 +205,14 @@ void LinkStatsCollector::on_link_stats_tick() {
     last_tick_ = now;
     have_last_tick_ = true;
 
-    // 1. Poll every registered WAN endpoint source into the per-peer accumulator.
     Accumulator acc;
     for (IWanStatsSource *source : sources_) {
         source->collect_wan_stats(acc);
     }
 
-    // Emit one ActRouterLinkStats per peer (+ structured log line). A peer known only
-    //    from RTT still gets a record (its route/health counters are simply zero).
     const std::int64_t capture_ts = now_unix_ns();
     ++capture_seq_;
+    out.reserve(acc.records.size());
     for (std::map<std::string, RouterLinkStats>::iterator it = acc.records.begin();
          it != acc.records.end(); ++it) {
         RouterLinkStats &s = it->second;
@@ -224,21 +221,29 @@ void LinkStatsCollector::on_link_stats_tick() {
         s.capture_seq = capture_seq_;
         s.capture_timestamp = capture_ts;
         s.interval_ms = interval_ms;
+        out.push_back(s);
+    }
+    return out;
+}
+
+void LinkStatsCollector::on_link_stats_tick() {
+    const auto snapshots = collect_snapshots();
+    for (const auto &s : snapshots) {
         try {
             if (service_stats_writer_ != dds::core::null) {
                 service_stats_writer_.write(rti::core::xtypes::convert(s));
-            } else {
+            } else if (stats_writer_ != dds::core::null) {
                 stats_writer_.write(s);
             }
         } catch (const dds::core::NotEnabledError &) {
             Log::debug("link_stats_skipped_not_enabled", {});
         } catch (const std::exception &e) {
-            Log::warn("link_stats_write_failed", {{"peer", it->first},
+            Log::warn("link_stats_write_failed", {{"peer", s.peer_router},
                                                   {"error", e.what()}});
         }
         Log::info("link_stats",
                   {{"observer", observer_router_},
-                   {"peer", it->first},
+                   {"peer", s.peer_router},
                    {"network", network_},
                    {"interval_ms", std::to_string(s.interval_ms)},
                    {"rediscovery", s.rediscovery_in_interval ? "1" : "0"},
@@ -252,7 +257,6 @@ void LinkStatsCollector::on_link_stats_tick() {
                    {"rtt_last_sample_age_ms", std::to_string(s.rtt_last_sample_age_ms)},
                    {"rtt_last_ack_age_us", std::to_string(s.rtt_last_ack_age_us)}});
     }
-
 }
 
 } // namespace router

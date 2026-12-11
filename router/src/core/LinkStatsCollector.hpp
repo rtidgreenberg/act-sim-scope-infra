@@ -31,6 +31,7 @@ public:
     void register_source(IWanStatsSource *source) override;
     void unregister_source(IWanStatsSource *source) override;
     void on_link_stats_tick() override;
+    std::vector<RouterLinkStats> collect_snapshots();
     // Called after the strand stops, before registered sources are destroyed.
     void shutdown();
 
