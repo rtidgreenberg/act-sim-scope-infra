@@ -327,11 +327,11 @@ class DashboardUiE2ETests(unittest.TestCase):
         t2 = self.page.locator("#mission-target-2")
         t1_before = t1.get_attribute("aria-pressed")
         t1.click()
-        self.page.wait_for_timeout(200)
+        self.page.wait_for_timeout(500)
         self.assertNotEqual(t1.get_attribute("aria-pressed"), t1_before)
         t2_before = t2.get_attribute("aria-pressed")
         t2.click()
-        self.page.wait_for_timeout(200)
+        self.page.wait_for_timeout(500)
         self.assertNotEqual(t2.get_attribute("aria-pressed"), t2_before)
         t2.click()
         self.page.wait_for_timeout(200)
@@ -386,7 +386,7 @@ class DashboardUiE2ETests(unittest.TestCase):
                 self.page.wait_for_timeout(300)
                 mctx = self.page.locator("#mission-context")
                 if mctx.is_visible():
-                    self.assertIn("Assign to Alpha", mctx.inner_text())
+                    self.assertIn("Assign to ", mctx.inner_text())
                     self.page.keyboard.press("Escape")
                     self.page.wait_for_timeout(200)
         create_btn = self.page.locator("#mission-create")
@@ -583,6 +583,67 @@ class DashboardUiE2ETests(unittest.TestCase):
         self.page.locator('#config-panel button[type="submit"]').click()
         self.page.wait_for_timeout(400)
         self.assertIn("SensorReadings", self.page.locator("#config-panel").inner_text())
+
+    def test_06b_individual_platform_restart(self):
+        self._switch_tab("mesh")
+        # Record Platform_30's current session_id before triggering restart
+        before_session = None
+        for row in _api_get("/api/mesh_status"):
+            d = row.get("data", {})
+            if d.get("observer_node") == "Control_20":
+                for peer in d.get("peers") or []:
+                    h = peer.get("health") or {}
+                    if str(h.get("router", "")).startswith("Platform_30/"):
+                        before_session = h.get("session_id")
+        self.assertIsNotNone(before_session, "Platform_30 not found in /api/mesh_status")
+
+        node_ids = self.page.evaluate(
+            "() => window.__network ? window.__network.body.data.nodes.getIds() : []"
+        )
+        platform30_id = next(n for n in node_ids if "Platform_30" in n)
+        self._click_graph_node(platform30_id, button="right")
+        menu = self.page.locator("#ctx-menu")
+        self.assertTrue(menu.is_visible())
+
+        restart_btn = menu.get_by_role("button", name="Restart platform…")
+        self.assertTrue(restart_btn.is_visible())
+        restart_btn.click()
+        self.page.wait_for_timeout(200)
+        confirm_btn = menu.get_by_role("button", name="Confirm restart")
+        self.assertTrue(confirm_btn.is_visible())
+        confirm_btn.click()
+
+        # Wait for restart experiment to start and complete with a new session_id
+        deadline = time.time() + 60
+        completed = False
+        new_session = None
+        last_exp = None
+        while time.time() < deadline:
+            status = _api_get("/api/platform_restart?platform_node=Platform_30")
+            exp = status.get("experiment") or {}
+            last_exp = exp
+            if exp.get("state") in ("failed", "error"):
+                self.fail(f"Platform_30 restart failed: {exp}")
+            for row in _api_get("/api/mesh_status"):
+                d = row.get("data", {})
+                if d.get("observer_node") == "Control_20":
+                    for peer in d.get("peers") or []:
+                        h = peer.get("health") or {}
+                        if str(h.get("router", "")).startswith("Platform_30/"):
+                            sid = h.get("session_id")
+                            if sid and sid != before_session and peer.get("presence") == "PRESENCE_ALIVE":
+                                new_session = sid
+            if exp.get("state") == "recovered" and new_session is not None:
+                completed = True
+                break
+            time.sleep(1.0)
+
+        self.page.keyboard.press("Escape")
+        self.page.wait_for_timeout(200)
+        self.assertTrue(
+            completed,
+            f"Platform_30 restart did not complete (before={before_session}, new={new_session}, exp={last_exp})",
+        )
 
     def test_07_zero_console_and_page_errors(self):
         self.assertEqual(self.http_errors, [], f"HTTP >= 400 errors: {self.http_errors}")

@@ -283,7 +283,80 @@ def render(model, config, library, data_plane_only):
             endpoint.find("creation_mode").text = "ON_DOMAIN_MATCH"
             endpoint.find("auto_configure_qos").text = "true"
             lan_route.append(endpoint)
+    _prune_unused_qos_and_variables(root)
     return ET.tostring(root, encoding="unicode")
+
+
+def _prune_unused_qos_and_variables(root):
+    """Strip QoS profiles and configuration variables not referenced by this node's XML."""
+    defined = {}
+    for library in root.findall("qos_library"):
+        lib_name = library.attrib.get("name", "")
+        for profile in library.findall("qos_profile"):
+            defined[(lib_name, profile.attrib.get("name", ""))] = profile
+
+    needed = set()
+    queue = []
+
+    def enqueue(ref):
+        if "::" not in ref:
+            return
+        key = tuple(ref.split("::", 1))
+        if key in defined and key not in needed:
+            needed.add(key)
+            queue.append(key)
+
+    # Seed from every base_name referenced inside <routing_service>
+    service = root.find("routing_service")
+    if service is not None:
+        for element in service.iter():
+            base = element.attrib.get("base_name", "")
+            if base:
+                enqueue(base)
+
+    # Keep default participant-factory / default QoS profiles (e.g. disable_observability_factory)
+    for key, profile in defined.items():
+        if (profile.attrib.get("is_default_participant_factory_profile") == "true"
+                or profile.attrib.get("is_default_qos") == "true"):
+            if key not in needed:
+                needed.add(key)
+                queue.append(key)
+
+    # Transitive closure through profile base_name inheritance (attribute or <base_name><element>)
+    while queue:
+        key = queue.pop()
+        prof = defined[key]
+        base = prof.attrib.get("base_name", "")
+        if base:
+            enqueue(base)
+        for el in prof.findall("./base_name/element"):
+            if el.text:
+                enqueue(el.text.strip())
+
+    for library in list(root.findall("qos_library")):
+        lib_name = library.attrib.get("name", "")
+        for profile in list(library.findall("qos_profile")):
+            if (lib_name, profile.attrib.get("name", "")) not in needed:
+                library.remove(profile)
+        if not list(library):
+            root.remove(library)
+
+    # Prune configuration_variables to only $(VAR) names referenced in remaining XML
+    remaining_text = "".join(
+        ET.tostring(el, encoding="unicode")
+        for el in root
+        if el.tag != "configuration_variables"
+    )
+    cfg_value = root.find("./configuration_variables/value")
+    if cfg_value is not None:
+        for element in list(cfg_value.findall("element")):
+            var_name = element.findtext("name") or ""
+            if f"$({var_name})" not in remaining_text:
+                cfg_value.remove(element)
+        if not list(cfg_value):
+            cfg = root.find("configuration_variables")
+            if cfg is not None:
+                root.remove(cfg)
 
 
 def preflight(path, service_name="ACTGateway"):

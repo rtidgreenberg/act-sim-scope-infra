@@ -131,8 +131,6 @@ DEFAULT_LINK_THRESHOLDS = {
 }
 TEAM_ASSIGNMENT_TOPIC = "Team"
 TEAM_ASSIGNMENT_TYPE = "TeamAssignment"
-STATUS_MODE_TOPIC = "ActPlatformStatusMode"
-STATUS_MODE_TYPE = "PlatformStatusMode"
 CONTROL_COMMAND_TOPIC = "Mission"
 CONTROL_COMMAND_TYPE = "control_command"
 CONTROL_COMMAND_ACK_TOPIC = "PlatformCommandAck"
@@ -319,7 +317,6 @@ class DdsBridge:
         })
         gw_status_type = qp.type(GW_STATUS_TYPE)
         team_type = qp.type(TEAM_ASSIGNMENT_TYPE)
-        status_mode_type = qp.type(STATUS_MODE_TYPE)
         control_command_type = qp.type(CONTROL_COMMAND_TYPE)
         control_command_ack_type = qp.type(CONTROL_COMMAND_ACK_TYPE)
 
@@ -432,13 +429,7 @@ class DdsBridge:
         self.command_writer = dds.DynamicData.DataWriter(
             publisher, command_topic, qp.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"))
 
-        # StatusResolution writer (RELIABLE + VOLATILE).
-        status_topic = dds.DynamicData.Topic(self.participant, STATUS_MODE_TOPIC,
-                             status_mode_type)
-        self.status_mode_writer = dds.DynamicData.DataWriter(publisher, status_topic)
-
         self.team_type = team_type
-        self.status_mode_type = status_mode_type
         self.control_command_type = control_command_type
 
     def start_poll_thread(self):
@@ -533,7 +524,6 @@ class DdsBridge:
                 for data, info in self.diagnostics_reader.take():
                     if info.valid:
                         sample = json.loads(data.to_json())
-                        self._record_report("GwDiagnostics", sample)
                         self.record_router_diagnostics(sample)
             for data, info in self.scenario_reader.take():
                 if info.valid:
@@ -1431,80 +1421,6 @@ class DdsBridge:
                     row["percentage_ready"] = False
             return snapshot
 
-    def application_delivery_snapshot(self, window_ms=30_000):
-        now_ns = time.time_ns()
-        earliest_ns = now_ns - window_ms * 1_000_000
-        with self.cache_lock:
-            self.audit_policy_errors = set(self.audit_policy_record_errors.get(self.audit_run_id, ()))
-            flows = {}
-            node_modes = {}
-            for key, sent in self.audit_sent.items():
-                if sent["sent_at_ns"] < earliest_ns:
-                    continue
-                for recipient in self._expected_recipients(sent):
-                    flows.setdefault((sent["topic"], sent["source_node"], recipient), []).append((key, sent))
-            rows = []
-            for (topic, source, recipient), events in flows.items():
-                if source.startswith("Platform_"):
-                    node_modes[source] = self._reported_status_mode(source)
-                settle_ms = self._delivery_settle_ms(topic)
-                settled_cutoff_ns = now_ns - settle_ms * 1_000_000
-                events.sort(key=lambda item: item[1]["sent_at_ns"])
-                settled_events = [(key, event) for key, event in events
-                                  if event["sent_at_ns"] <= settled_cutoff_ns]
-                settled_keys = {key for key, _ in settled_events}
-                pending = sum((key + (recipient,)) not in self.audit_received
-                              for key, _ in events if key not in settled_keys)
-                received = sum((key + (recipient,)) in self.audit_received for key, _ in events)
-                settled_received = sum((key + (recipient,)) in self.audit_received for key, _ in settled_events)
-                lost = len(settled_events) - settled_received
-                rate_hz = None
-                if len(events) > 1:
-                    elapsed_ns = events[-1][1]["sent_at_ns"] - events[0][1]["sent_at_ns"]
-                    if elapsed_ns > 0:
-                        rate_hz = (len(events) - 1) * 1_000_000_000 / elapsed_ns
-                sent_version, received_version = self._audit_version((topic, source, recipient))
-                settled_window_ms = max(1, window_ms - settle_ms)
-                required_samples = self._required_samples_for_full_set(rate_hz, settled_window_ms)
-                percentage_ready = len(settled_events) >= required_samples
-                delivery_percentage = None
-                loss_percentage = None
-                if percentage_ready:
-                    delivery_percentage = 100 * settled_received / len(settled_events)
-                    loss_percentage = 100 * lost / len(settled_events)
-                rows.append({
-                    "topic": topic,
-                    "source": source,
-                    "recipient": recipient,
-                    "expected": len(settled_events),
-                    "settled": len(settled_events),
-                    "sent": len(events),
-                    "received": received,
-                    "settled_received": settled_received,
-                    "missing": lost,
-                    "lost": lost,
-                    "pending": pending,
-                    "percentage": delivery_percentage,
-                    "delivery_percentage": delivery_percentage,
-                    "loss_percentage": loss_percentage,
-                    "percentage_ready": percentage_ready,
-                    "percentage_min_samples": PERCENTAGE_MIN_SAMPLES,
-                    "percentage_required_samples": required_samples,
-                    "settle_ms": settle_ms,
-                    "settled_window_ms": settled_window_ms,
-                    "send_rate_hz": rate_hz,
-                    "sent_event_version": sent_version,
-                    "received_event_version": received_version,
-                    "last_updated_ms": events[-1][1]["sent_at_ns"] // 1_000_000,
-                })
-            return {
-                "window_ms": window_ms,
-                "node_modes": node_modes,
-                "coverage_complete": not self.audit_policy_errors,
-                "evidence_errors": sorted(self.audit_policy_errors),
-                "rows": sorted(rows, key=lambda row: (row["topic"], row["source"], row["recipient"])),
-            }
-
     def _init_traffic(self, observers, run_id):
         self.traffic_observers = set(observers or [])
         self.traffic_run_id = run_id or None
@@ -1721,9 +1637,6 @@ class DdsBridge:
                                     or totals[key].get("reported_at_ms", now_ms) > now_ms + 1000))
                         for key in sorted(totals)]
 
-    def update_traffic(self, sample):
-        return self.ingest_traffic([sample])[1]
-
     def update_emane(self, sample):
         """Store one MAC TX delta and return an all-node aggregate when complete."""
         validate_sample(sample, mac=True)
@@ -1744,14 +1657,6 @@ class DdsBridge:
             for name in observers:
                 self.emane_published_at[name] = self.emane_cache[name]["capture_timestamp"]
             return dict(aggregate)
-
-    def platform_snapshot(self, platform_node=None):
-        with self.cache_lock:
-            if platform_node:
-                return self.platform_cache.get(platform_node, {
-                    "init": {}, "mission": {}, "debug": {}, "updated_at": 0,
-                })
-            return json.loads(json.dumps(self.platform_cache))
 
     def mission_inventory_snapshot(self):
         now_ms = int(time.time() * 1000)
@@ -1956,13 +1861,6 @@ class DdsBridge:
         self._broadcast({"type": "mission_command", "data": command})
         self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
         return True
-
-    def mission_ack_snapshot(self):
-        self.expire_mission_commands()
-        with self.cache_lock:
-            acks = [dict(ack) for ack in self.mission_acks.values()]
-        acks.sort(key=lambda ack: ack["received_at"], reverse=True)
-        return {"acks": acks}
 
     def mission_command_snapshot(self):
         self.expire_mission_commands()
@@ -2387,50 +2285,6 @@ class DdsBridge:
         sample["team_name"] = team_name
         self.writer.write(sample)
 
-    def write_status_mode(self, platform_node, mode):
-        if self._reported_status_mode(platform_node) == "all":
-            raise ValueError("This processor keeps all periodic reports always on; mode changes are unsupported")
-        mode_map = {
-            "init": 0,
-            "mission": 1,
-            "debug": 2,
-        }
-        mode_value = mode_map.get(str(mode).lower())
-        if mode_value is None:
-            raise ValueError("mode must be one of: init, mission, debug")
-        mode_label = str(mode).lower()
-
-        sample = dds.DynamicData(self.status_mode_type)
-        sample["platform_node"] = platform_node
-        sample["resolution_mode"] = mode_value
-        sample["request_id"] = f"ui-{int(time.time() * 1000)}"
-        self.status_mode_writer.write(sample)
-
-        # Clear cached data for levels above the new resolution so the dashboard
-        # doesn't show stale higher-level data after switching back to a lower mode.
-        levels_to_clear = {
-            0: ["mission", "debug"],   # INIT: clear mission + debug
-            1: ["debug"],              # MISSION: clear debug
-            2: [],                     # DEBUG: clear nothing
-        }
-        with self.cache_lock:
-            self.platform_status_modes[platform_node] = mode_label
-            self.platform_status_mode_changed_ns[platform_node] = time.time_ns()
-            entry = self.platform_cache.get(platform_node)
-            if entry:
-                for lvl in levels_to_clear.get(mode_value, []):
-                    entry[lvl] = {}
-                    entry[f"{lvl}_updated_at"] = 0
-                payload = {
-                    "type": "platform_status",
-                    "platform": platform_node,
-                    "data": json.loads(json.dumps(entry)),
-                }
-            else:
-                payload = None
-        if payload:
-            self._broadcast(payload)
-
     def close(self):
         self._stop.set()
         if hasattr(self, "control_requester"):
@@ -2693,9 +2547,6 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     async def get_mission_inventory(_request):
         return web.json_response(bridge.mission_inventory_snapshot())
 
-    async def get_mission_acks(_request):
-        return web.json_response(bridge.mission_ack_snapshot())
-
     async def get_mission_commands(_request):
         return web.json_response(bridge.mission_command_snapshot())
 
@@ -2746,36 +2597,6 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
         await asyncio.get_running_loop().run_in_executor(
             None, bridge.write_team_assignment, platform_node, team_name)
         return web.Response(status=204)
-
-    async def set_status_resolution(request):
-        try:
-            body = await request.json()
-            platform_node = body["platform_node"]
-            mode = body.get("mode", body.get("resolution_mode"))
-            if mode is None:
-                raise KeyError("mode")
-        except (json.JSONDecodeError, KeyError):
-            return web.Response(status=400,
-                                text="expected JSON {platform_node, mode}")
-
-        try:
-            await asyncio.get_running_loop().run_in_executor(
-                None, bridge.write_status_mode, platform_node, mode)
-        except ValueError as exc:
-            return web.Response(status=400, text=str(exc))
-        # Broadcast mode change event for traffic chart annotations.
-        bridge._broadcast({
-            "type": "resolution_change",
-            "platform": platform_node,
-            "mode": str(mode),
-            "resolution_mode": str(mode),
-            "timestamp": int(time.time() * 1000),
-        })
-        return web.Response(status=204)
-
-    async def get_platform_status(request):
-        platform_node = request.rel_url.query.get("platform")
-        return web.json_response(bridge.platform_snapshot(platform_node))
 
     async def platform_topics(request):
         try:
@@ -2994,25 +2815,13 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
             bridge._broadcast({"type": "emane_stats", "data": aggregate})
         return web.Response(status=204)
 
-    async def get_gateway_topics(request):
-        target = request.query.get("target_node", "Control_20")
-        try:
-            loop = asyncio.get_running_loop()
-            result = await loop.run_in_executor(None, bridge.get_gateway_topics, target)
-            return web.json_response(result)
-        except Exception as exc:
-            return web.json_response({"error": str(exc)}, status=503)
-
     app.router.add_get("/api/mesh_status", get_mesh_status)
-    app.router.add_get("/api/gateway_topics", get_gateway_topics)
-    app.router.add_get("/api/platform_status", get_platform_status)
     app.router.add_get("/api/platform_topics", platform_topics)
     app.router.add_post("/api/platform_topics", platform_topics)
     app.router.add_get("/api/platform_restart", platform_restart)
     app.router.add_get("/api/platform_restarts", get_platform_restarts)
     app.router.add_post("/api/platform_restart", platform_restart)
     app.router.add_get("/api/mission_inventory", get_mission_inventory)
-    app.router.add_get("/api/mission_acks", get_mission_acks)
     app.router.add_get("/api/mission_commands", get_mission_commands)
     app.router.add_post("/api/mission_commands", post_mission_commands)
     app.router.add_post("/api/mission_validate", post_mission_validate)
@@ -3037,7 +2846,6 @@ def build_app(bridge: DdsBridge, static_dir: Path) -> web.Application:
     app.router.add_post("/api/traffic_stats", post_traffic_stats)
     app.router.add_post("/api/emane_stats", post_emane_stats)
     app.router.add_post("/api/team_assignment", team_assignment)
-    app.router.add_post("/api/status_resolution", set_status_resolution)
     app.router.add_get("/ws", websocket_handler)
     app.router.add_get("/", index)
     app.router.add_static("/", str(static_dir))  # must be added last (catch-all for assets)

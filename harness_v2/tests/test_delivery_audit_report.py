@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 
-SCRIPT_DIR = Path(__file__).resolve().parent
+SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 SPEC = importlib.util.spec_from_file_location("delivery_audit_report",
                                               SCRIPT_DIR / "delivery_audit_report.py")
 REPORT = importlib.util.module_from_spec(SPEC)

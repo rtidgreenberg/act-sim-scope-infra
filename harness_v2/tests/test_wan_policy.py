@@ -9,7 +9,7 @@ from harness_v2.qos.wan_policy import resolve_wan_policy
 
 class WanPolicyTests(unittest.TestCase):
     def test_static_xml_defaults_match_resolver(self):
-        variables = ET.parse(Path(__file__).with_name("act_qos_profiles.xml")).getroot().find(
+        variables = ET.parse((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")).getroot().find(
             "configuration_variables")
         defaults = {item.findtext("name"): item.findtext("value") for item in variables}
         for key, value in resolve_wan_policy({}).items():
@@ -42,7 +42,7 @@ class NativeWanPolicyTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required")
-        provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+        provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
         for profile in ("rs_six_topic_high_event", "rs_six_topic_high_state", "rs_six_topic_high_periodic",
                         "rs_six_topic_low_event", "rs_six_topic_low_state", "rs_six_topic_low_periodic",
                         "wan_union_contacts",
@@ -69,7 +69,7 @@ class NativeWanPolicyTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required")
-        provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+        provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
         compressed = (
             "rs_six_topic_high_event", "rs_six_topic_high_state", "rs_six_topic_high_periodic",
             "rs_six_topic_low_event", "rs_six_topic_low_state", "rs_six_topic_low_periodic",
@@ -105,7 +105,7 @@ class NativeWanPolicyTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required")
-        provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+        provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
         for profile in (
                 "wan_router_participant", "wan_router_participant_emane",
                 "wan_two_topic_participant", "wan_two_topic_participant_emane",
@@ -128,7 +128,7 @@ class NativeWanPolicyTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required")
-        provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+        provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
         for profile in (
                 "wan_event", "wan_three_topic_event",
                 "wan_union_contacts",
@@ -156,7 +156,7 @@ class NativeWanPolicyTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required")
-        provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+        provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
         for profile in ("wan_periodic", "wan_union_periodic",
                         "rs_six_topic_high_periodic",
                         "rs_six_topic_low_periodic"):
@@ -178,7 +178,7 @@ class NativeWanPolicyTests(unittest.TestCase):
         for requested in ({}, {"WAN_TIMEOUT_SEC": "301", "WAN_HB_PERIOD_SEC": "7"}):
             policy = resolve_wan_policy(requested)
             with self.subTest(policy=policy), patch.dict(os.environ, policy):
-                provider = dds.QosProvider(str(Path(__file__).with_name("act_qos_profiles.xml")))
+                provider = dds.QosProvider(str((Path(__file__).resolve().parents[1] / "qos/act_qos_profiles.xml")))
                 writer = provider.datawriter_qos_from_profile("ACT_QOS_LIB::wan_event")
                 protocol = writer.protocol.rtps_reliable_writer
                 self.assertEqual(protocol.max_heartbeat_retries, int(policy["WAN_HB_RETRIES"]))

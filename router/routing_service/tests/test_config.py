@@ -134,7 +134,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             self.assertIsNone(profile.find("multi_channel"))
 
     def test_flow_budget_is_applied_only_to_wan(self):
-        configured_limit = self.xml.find(
+        configured_limit = ET.parse(self.model["qos_libraries"][0]).find(
             "./qos_library/qos_profile[@name='rs_priority_participant']/"
             "domain_participant_qos/resource_limits/participant_property_list_max_length")
         for participant in self.xml.findall(".//domain_route/participant"):
@@ -352,7 +352,10 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
                 if mutation == "type":
                     port.find("registered_type_name").text = "OtherType"
                 else:
-                    port.find("datareader_qos").attrib["base_name"] = "ACT_QOS_LIB::lan_status_1s"
+                    tbf = ET.SubElement(port.find("datareader_qos"), "time_based_filter")
+                    sep = ET.SubElement(tbf, "minimum_separation")
+                    ET.SubElement(sep, "sec").text = "1"
+                    ET.SubElement(sep, "nanosec").text = "0"
                 with self.assertRaisesRegex(ValueError, message):
                     self.check_xml(root)
 
@@ -405,7 +408,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
                      "set ACT_RS_BUILD_DIR to test the native configuration generator")
 class NativeConfigurationTests(unittest.TestCase):
     def test_six_channel_catalog_priorities_and_empty_state_ports(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         for role in ("control", "platform"):
             with self.subTest(role=role), tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as directory:
@@ -447,7 +450,7 @@ class NativeConfigurationTests(unittest.TestCase):
                         self.assertFalse(model.get("outputs"))
 
     def test_lan_default_and_named_profiles_for_both_roles(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         self.assertTrue(binary.is_file(), binary)
         for role in ("control", "platform"):
@@ -495,7 +498,7 @@ class NativeConfigurationTests(unittest.TestCase):
                     self.assertTrue(all(port["profile"] == writer for port in model["outputs"]))
 
     def test_periodic_input_filtering_is_opt_in_and_rejects_event_state(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
@@ -546,7 +549,7 @@ class NativeConfigurationTests(unittest.TestCase):
                                          1 if topic else 0)
 
     def native_properties(self, properties, teams=()):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         with tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as directory:
             path = Path(directory) / "properties.yaml"
@@ -626,7 +629,7 @@ class NativeConfigurationTests(unittest.TestCase):
         self.assertEqual(wan["team_partition"], [])
 
     def test_development_preparation_retains_identity_through_explicit_round_trip(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
@@ -664,7 +667,7 @@ class NativeConfigurationTests(unittest.TestCase):
                         self.assertEqual(wan["team_partition"], expected)
 
     def test_six_topic_union_with_p3_opt_in_and_ipv6_profiles(self):
-        root = Path(__file__).resolve().parents[2]
+        root = Path(__file__).resolve().parents[3]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"

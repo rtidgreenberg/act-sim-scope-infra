@@ -71,27 +71,34 @@ class WriterVerificationTests(unittest.TestCase):
         self.assertEqual([(r["observed"], r["verification"]) for r in snapshot["topics"]],
                          [(False, "mismatch"), (True, "verified"), (False, "verified")])
 
+    def test_event_driven_router_config_stays_verified_while_heartbeat_is_live(self):
+        self.a["wan_writer_filters_age_ms"] = 300_000
+        self.writer["observed_at_ns"] = NOW - 300_000_000_000
+        rows = self.rows(since=NOW - 400_000_000_000)
+        self.assertEqual(rows[DETAIL]["verification"], "verified")
+        self.assertTrue(rows[DETAIL]["observed"])
+
     def test_unknown_when_old_incomplete_wrong_identity_family_or_predicate(self):
         for target, key, value in (
                 (self.mesh, "observer_node", "Control_21"),
-                (self.mesh, "observer_health_age_ms", 7990),
+                (self.mesh, "observer_health_age_ms", 9990),
                 (self.mesh["observer_health"], "router", "Control_20/retired"),
                 (self.a, "presence", "PRESENCE_STALE"),
                 (self.a, "health_age_ms", -1),
-                (self.a, "wan_writer_filters_age_ms", 34_980),
+                (self.a, "wan_writer_filters_age_ms", -1),
                 (self.a["health"], "router", A + "0/p-router"),
                 (self.mesh, "peers", [self.a, self.a]),
                 (self.writer, "poll_ok", False), (self.writer, "truncated", True),
                 (self.writer, "matched_readers", 99),
                 (self.writer, "reader_filters", [self.reader, self.reader]),
                 (self.writer, "topic_name", "Low_Periodic"),
-                (self.writer, "observed_at_ns", NOW-36_000_000_000),
+                (self.writer, "observed_at_ns", 0),
                 (self.writer, "observed_at_ns", NOW+1),
                 (self.reader, "peer_router", "Control_20/other-router"),
                 (self.reader, "last_error", "unavailable"), (self.reader, "has_filter", False),
                 (self.reader, "parameters", ["'Platform_31'"]),
                 (self.reader, "parameters", ["'Control_20'", "'Platform_31'"]),
-                (self.reader, "expression", SQL.replace("audience.control", "audience.global")),
+                (self.reader, "expression", SQL.replace("audience.control", "audience.unknown")),
                 (self.reader, "expression", SQL.replace("source_id = %2", "source_id <> %2")),
                 (self.reader, "expression", SQL.replace(
                     "(original_topic = 'PlatformDetailStatus' AND (source_id = %2))",
@@ -106,8 +113,9 @@ class WriterVerificationTests(unittest.TestCase):
                     self.assertTrue(row["verification_reason"])
                 finally:
                     target[key] = old
-        self.assertIsNone(self.rows(age=9000)[DETAIL]["observed"])
-        self.assertIsNone(self.rows(since=NOW)[DETAIL]["observed"])
+        self.assertIsNone(self.rows(age=11000)[DETAIL]["observed"])
+        # When observed disagrees with selected (B has DETAIL unselected on wire) and stamp < since_ns, wait as unknown
+        self.assertIsNone(self.rows(B, since=NOW)[DETAIL]["observed"])
         self.assertIsNone(self.rows(state="Unknown")[DETAIL]["observed"])
 
     def test_other_readers_and_other_platforms_cannot_fill_missing_evidence(self):

@@ -125,10 +125,34 @@ def _load_native_xml(path, text, provider_factory):
             raise ValueError(f"{path}: expected one native gateway processor")
         route, processor, properties = processors[0]
 
+    config_vars = {
+        el.findtext("name", "").strip(): el.findtext("value", "").strip()
+        for el in root.findall("./configuration_variables/value/element")
+    }
+
+    def expand_var(text):
+        if not text:
+            return text
+        out = text
+        for _ in range(4):
+            if "$(" not in out:
+                break
+            start = out.find("$(")
+            end = out.find(")", start + 2)
+            if end < 0:
+                break
+            vname = out[start + 2:end]
+            val = os.environ.get(vname, config_vars.get(vname, ""))
+            if not val:
+                break
+            out = out[:start] + val + out[end + 1:]
+        return out
+
     def required(name):
-        if not properties.get(name):
+        val = expand_var(properties.get(name, ""))
+        if not val:
             raise ValueError(f"{path}: missing processor property: {name}")
-        return properties[name]
+        return val
 
     if required("act.version") != "1":
         raise ValueError(f"{path}: unsupported act.version")
@@ -153,10 +177,6 @@ def _load_native_xml(path, text, provider_factory):
         "node": {"name": node, "role": role},
         "qos_profiles": {}, "participants": {}, "routes": [],
     }
-    config_vars = {
-        el.findtext("name", "").strip(): el.findtext("value", "").strip()
-        for el in root.findall("./configuration_variables/value/element")
-    }
     native = {"bindings": [], "ports": {}, "wan": {}, "profile_labels": {},
               "monitoring": monitoring == "true", "types_uri": required("act.types_uri"),
               "admin_participant": lan, "receive_policy": receive_policy,
@@ -167,8 +187,30 @@ def _load_native_xml(path, text, provider_factory):
     for library in root.findall("qos_library"):
         qos_root.append(copy.deepcopy(library))
     if not len(qos_root):
+        # Standalone router XML without embedded <qos_library>: load external QoS XML
+        qos_candidates = [
+            p.strip() for p in os.environ.get("NDDS_QOS_PROFILES", "").split(";") if p.strip()
+        ]
+        default_qos = Path(__file__).resolve().parents[3] / "harness_v2/qos/act_qos_profiles.xml"
+        if not qos_candidates and default_qos.is_file():
+            qos_candidates = [str(default_qos)]
+        for qpath in qos_candidates:
+            qp_file = Path(qpath)
+            if not qp_file.is_file():
+                continue
+            qroot = ET.parse(qp_file).getroot()
+            qvars = qroot.find("configuration_variables")
+            if qvars is not None:
+                qos_root.append(copy.deepcopy(qvars))
+                for var_el in qvars.findall("element"):
+                    vname = (var_el.findtext("name") or "").strip()
+                    if vname and vname not in config_vars:
+                        config_vars[vname] = (var_el.findtext("value") or "").strip()
+            for library in qroot.findall("qos_library"):
+                qos_root.append(copy.deepcopy(library))
+    if not len(qos_root):
         raise ValueError(f"{path}: native configuration has no embedded QoS libraries")
-    names = {library.attrib["name"] for library in qos_root}
+    names = {library.attrib["name"] for library in qos_root.findall("qos_library")}
     library_name = "ACT_DashboardSnapshot"
     while library_name in names:
         library_name += "_"
@@ -176,14 +218,20 @@ def _load_native_xml(path, text, provider_factory):
 
     def profile(element, name, tag, allow_defaults=False):
         qos = element.find(tag)
+        if qos is None and tag == "domain_participant_qos":
+            qos = element.find("participant_qos")
         if qos is None:
             if not allow_defaults:
                 raise ValueError(f"{path}: missing explicit {tag} for {name}")
             qos = ET.Element(tag)
         resolved = f"{library_name}::{name}"
         wrapper = ET.SubElement(extracted, "qos_profile", name=name)
-        wrapper.append(copy.deepcopy(qos))
-        declared = qos.attrib.get("base_name", "Inline XML QoS")
+        qos_copy = copy.deepcopy(qos)
+        qos_copy.tag = tag
+        if "base_name" in qos_copy.attrib:
+            qos_copy.attrib["base_name"] = expand_var(qos_copy.attrib["base_name"])
+        wrapper.append(qos_copy)
+        declared = qos_copy.attrib.get("base_name", "Inline XML QoS")
         native["profile_labels"][resolved] = declared
         return declared, resolved
 
@@ -199,8 +247,12 @@ def _load_native_xml(path, text, provider_factory):
         if name in config["participants"]:
             raise ValueError(f"{path}: duplicate participant: {name}")
         declared, resolved = profile(participant, f"participant_{index}", "domain_participant_qos")
+        raw_dom = (participant.findtext("domain_id") or "").strip()
+        if raw_dom.startswith("$(") and raw_dom.endswith(")"):
+            vname = raw_dom[2:-1]
+            raw_dom = os.environ.get(vname, config_vars.get(vname, ""))
         config["participants"][name] = {
-            "role": role, "domain": int(participant.findtext("domain_id")),
+            "role": role, "domain": int(raw_dom),
             "on_wan": name == wan, "qos": resolved, "declared_profile": declared}
     for name in (lan, wan):
         if name not in config["participants"]:
@@ -328,7 +380,7 @@ def _load_native_xml(path, text, provider_factory):
             config["routes"].append({"name": name, "enabled": enabled == "true",
                                      "topics": [{"name": binding["topic_name"]}],
                                      "forwarding_mode": "dynamic_data"})
-    if not native["bindings"]:
+    if not native["bindings"] and properties.get("act.auto_discover") != "true":
         raise ValueError(f"{path}: no explicit native bindings")
     if independent:
         expected = {(binding["direction"], binding["topic"])

@@ -41,7 +41,7 @@ class IndependentGateway:
         self.work = work
         self.cleanup = cleanup
         self.auto = auto
-        self.qos = dds.QosProvider(str(SERVICE / "fixtures/auto_qos.xml"))
+        self.qos = dds.QosProvider(str(SERVICE / "tests/fixtures/auto_qos.xml"))
         self.wan_qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
         self.types = dds.QosProvider(str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
         self.lan = dds.DomainParticipant(
@@ -94,7 +94,7 @@ class IndependentGateway:
         model = yaml.safe_load(generated.stdout)
         model["qos_libraries"] = [
             str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"),
-            str(SERVICE / "fixtures/auto_qos.xml"),
+            str(SERVICE / "tests/fixtures/auto_qos.xml"),
         ]
         for participant in model["participants"]:
             participant["profile"] = (
@@ -358,7 +358,7 @@ def test_required_events_wait_in_native_history_for_late_lan_consumer(independen
 
 def test_standalone_qualifier_defaults_support_independent_layout(rs_build):
     command = [
-        sys.executable, str(REPO_ROOT / "router/routing_service/qualify_auto_qos.py"),
+        sys.executable, str(REPO_ROOT / "router/routing_service/tests/qualify_auto_qos.py"),
         "--build-dir", str(rs_build), "--profile", "defaults",
         "--direction", "tx", "--timing", "after", "--absent-input",
         "--application-profile", "application_writer_reliable",

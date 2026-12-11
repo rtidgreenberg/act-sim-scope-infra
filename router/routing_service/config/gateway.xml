@@ -1,0 +1,330 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ACT WAN Gateway — Application-Agnostic RTI Routing Service Configuration
+
+  Single static configuration shared by BOTH control and platform gateways.
+  Contains ZERO application topic schemas, ZERO per-topic <topic_route>
+  entries, and ZERO static topic bindings.
+
+  How it works:
+    1. All DDS types (only WanFrame + RouterStatus are needed by the gateway)
+       are loaded from ActTypes.xml via:
+         -cfgFile "${ACT_TYPES_XML};/workspace/router/routing_service/config/gateway.xml"
+    2. All DDS QoS profiles (ACT_QOS_LIB) are loaded from act_qos_profiles.xml via:
+         NDDS_QOS_PROFILES=/workspace/harness_v2/qos/act_qos_profiles.xml
+    3. The C++11 processor plugin (libact_gateway_processor.so) watches the
+       local LAN participant's built-in DCPSPublication and DCPSSubscription
+       readers, auto-discovers every LAN application topic and its DynamicType
+       at runtime, creates matching LAN readers/writers, and bridges them onto
+       the 6 shared WAN channels (High/Low x Event/State/Periodic).
+    4. Local orchestrators customize WAN channel priority, audience scope
+       (global / control / teams / addressed), rate limits, and subscriptions
+       at runtime via the LAN-only GatewayControl RPC service.
+
+  Required environment variables (set by node-entrypoint.sh or launcher):
+    ACT_NODE_NAME        Logical node identity (e.g. Control_20, Platform_30)
+    ACT_ROLE             Gateway role: control | platform
+    ACT_ROUTER_NAME      Router instance name (e.g. control-20-gateway)
+    ACT_LAN_DOMAIN       Local LAN DDS domain ID (e.g. 20, 30, 31)
+    ACT_WAN_DOMAIN       Shared WAN DDS domain ID (e.g. 200)
+    ACT_LAN_QOS_PROFILE  LAN participant QoS profile in ACT_QOS_LIB
+    ACT_WAN_QOS_PROFILE  WAN participant QoS profile in ACT_QOS_LIB
+    ACT_TYPES_XML        Path to ActTypes.xml (for WanFrame + RouterStatus)
+    ACT_PLUGIN_LIB       Path to libact_gateway_processor.so
+-->
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_routing_service.xsd">
+
+  <!-- Default values for environment-driven deployment parameters. -->
+  <configuration_variables>
+    <value>
+      <element>
+        <name>ACT_NODE_NAME</name>
+        <value>Platform_30</value>
+      </element>
+      <element>
+        <name>ACT_ROLE</name>
+        <value>platform</value>
+      </element>
+      <element>
+        <name>ACT_ROUTER_NAME</name>
+        <value>platform-30-gateway</value>
+      </element>
+      <element>
+        <name>ACT_LAN_DOMAIN</name>
+        <value>30</value>
+      </element>
+      <element>
+        <name>ACT_WAN_DOMAIN</name>
+        <value>200</value>
+      </element>
+      <element>
+        <name>ACT_LAN_QOS_PROFILE</name>
+        <value>ACT_QOS_LIB::lan_router_participant</value>
+      </element>
+      <element>
+        <name>ACT_WAN_QOS_PROFILE</name>
+        <value>ACT_QOS_LIB::rs_six_topic_participant_emane_v6</value>
+      </element>
+      <element>
+        <name>ACT_TYPES_XML</name>
+        <value>/workspace/harness_v2/datamodel/gen/ActTypes.xml</value>
+      </element>
+      <element>
+        <name>ACT_PLUGIN_LIB</name>
+        <value>/workspace/router/build/routing_service/libact_gateway_processor.so</value>
+      </element>
+      <element>
+        <name>ACT_LAN_ALLOW_TOPICS</name>
+        <value>*</value>
+      </element>
+      <element>
+        <name>ACT_LAN_DENY_TOPICS</name>
+        <value>GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*</value>
+      </element>
+    </value>
+  </configuration_variables>
+
+  <!-- Native C++11 gateway processor plugin (auto-discovery + 6-channel codec + GatewayMonitor). -->
+  <plugin_library name="ACTGatewayPlugins">
+    <processor_plugin name="ACTGatewayProcessor">
+      <dll>$(ACT_PLUGIN_LIB)</dll>
+      <create_function>ActGatewayPlugin_create_processor_plugin</create_function>
+    </processor_plugin>
+  </plugin_library>
+
+  <routing_service name="ACTGateway">
+    <administration>
+      <enabled>false</enabled>
+    </administration>
+
+    <domain_route name="wan_gateway">
+      <!-- Local LAN participant: auto-discovers arbitrary LAN app topics via TypeLookup. -->
+      <participant name="lan">
+        <domain_id>$(ACT_LAN_DOMAIN)</domain_id>
+        <participant_qos base_name="$(ACT_LAN_QOS_PROFILE)">
+          <participant_name>
+            <name>$(ACT_NODE_NAME)/$(ACT_ROUTER_NAME)/lan</name>
+          </participant_name>
+        </participant_qos>
+        <register_type name="RouterStatus" type_ref="RouterStatus"/>
+      </participant>
+
+      <!-- Shared WAN participant: carries only the 6 WanFrame channels. -->
+      <participant name="wan">
+        <domain_id>$(ACT_WAN_DOMAIN)</domain_id>
+        <participant_qos>
+          <base_name>
+            <element>$(ACT_WAN_QOS_PROFILE)</element>
+            <element>ACT_QOS_LIB::rs_priority_participant</element>
+          </base_name>
+          <participant_name>
+            <name>$(ACT_NODE_NAME)/$(ACT_ROUTER_NAME)</name>
+          </participant_name>
+        </participant_qos>
+        <register_type name="WanFrame" type_ref="WanFrame"/>
+      </participant>
+
+      <!-- Single session: 50 ms periodic tick drives LAN auto-discovery, CFT updates, and health. -->
+      <session name="gateway_session">
+        <thread_pool>
+          <size>1</size>
+        </thread_pool>
+        <periodic_action>
+          <sec>0</sec>
+          <nanosec>50000000</nanosec>
+        </periodic_action>
+
+        <!--
+          wan_hub: owns the 6 shared WAN channels (High/Low x Event/State/Periodic),
+          the LAN-only GwStatus publisher + GatewayControl RPC replier, and dynamic
+          LAN topic auto-discovery (act.auto_discover=true).
+        -->
+        <topic_route name="wan_hub">
+          <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
+            <property>
+              <value>
+                <element><name>act.version</name><value>1</value></element>
+                <element><name>act.node</name><value>$(ACT_NODE_NAME)</value></element>
+                <element><name>act.role</name><value>$(ACT_ROLE)</value></element>
+                <element><name>act.router</name><value>$(ACT_ROUTER_NAME)</value></element>
+                <element><name>act.types_uri</name><value>$(ACT_TYPES_XML)</value></element>
+                <element><name>act.wan_contract</name><value>six_channel</value></element>
+                <element><name>act.monitoring</name><value>true</value></element>
+                <element><name>act.auto_discover</name><value>true</value></element>
+                <element><name>act.receive_policy</name><value>dynamic</value></element>
+                <element><name>act.runtime_mode</name><value>independent</value></element>
+                <element><name>act.route_role</name><value>hub</value></element>
+                <element><name>act.admin_participant</name><value>lan</value></element>
+                <element><name>act.lan_participant</name><value>lan</value></element>
+                <element><name>act.wan_participant</name><value>wan</value></element>
+                <element><name>act.lan_domain</name><value>$(ACT_LAN_DOMAIN)</value></element>
+                <element><name>act.wan_domain</name><value>$(ACT_WAN_DOMAIN)</value></element>
+              </value>
+            </property>
+          </processor>
+
+          <!-- ==================== WAN Inputs (6 shared channels) ==================== -->
+          <input name="wan_in_High_Event" participant="wan">
+            <topic_name>High_Event</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_high_event"/>
+            <content_filter>
+              <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <input name="wan_in_Low_Event" participant="wan">
+            <topic_name>Low_Event</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_low_event"/>
+            <content_filter>
+              <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <input name="wan_in_High_State" participant="wan">
+            <topic_name>High_State</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_high_state"/>
+            <content_filter>
+              <expression>(original_topic = 'RouterConfig') AND source_id &lt;&gt; %0</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <input name="wan_in_Low_State" participant="wan">
+            <topic_name>Low_State</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_low_state"/>
+            <content_filter>
+              <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <input name="wan_in_High_Periodic" participant="wan">
+            <topic_name>High_Periodic</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_high_periodic"/>
+            <content_filter>
+              <expression>(original_topic = 'RouterHealth') AND source_id &lt;&gt; %0</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <input name="wan_in_Low_Periodic" participant="wan">
+            <topic_name>Low_Periodic</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datareader_qos base_name="ACT_QOS_LIB::rs_six_topic_low_periodic"/>
+            <content_filter>
+              <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
+              <expression_parameters>
+                <element>'$(ACT_NODE_NAME)'</element>
+              </expression_parameters>
+            </content_filter>
+          </input>
+
+          <!-- ==================== WAN Outputs (6 shared channels) ==================== -->
+          <output name="wan_out_High_Event" participant="wan">
+            <topic_name>High_Event</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_high_event"/>
+          </output>
+
+          <output name="wan_out_Low_Event" participant="wan">
+            <topic_name>Low_Event</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_low_event"/>
+          </output>
+
+          <output name="wan_out_High_State" participant="wan">
+            <topic_name>High_State</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_high_state"/>
+          </output>
+
+          <output name="wan_out_Low_State" participant="wan">
+            <topic_name>Low_State</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_low_state"/>
+          </output>
+
+          <output name="wan_out_High_Periodic" participant="wan">
+            <topic_name>High_Periodic</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_high_periodic"/>
+          </output>
+
+          <output name="wan_out_Low_Periodic" participant="wan">
+            <topic_name>Low_Periodic</topic_name>
+            <registered_type_name>WanFrame</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::rs_six_topic_low_periodic"/>
+          </output>
+
+          <!-- ==================== LAN Control-Plane Status Output ==================== -->
+          <output name="monitor_status" participant="lan">
+            <topic_name>GwStatus</topic_name>
+            <registered_type_name>RouterStatus</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="ACT_QOS_LIB::router_admin_status"/>
+          </output>
+        </topic_route>
+
+        <!--
+          Native Routing Service auto_topic_route for local LAN <-> WAN:
+          Automatically creates a DynamicData DataReader for any discovered LAN
+          publication (TX) and a DynamicData DataWriter for any discovered LAN
+          subscription (RX) matching ACT_LAN_ALLOW_TOPICS minus
+          ACT_LAN_DENY_TOPICS, auto-matching local QoS via ON_DOMAIN_MATCH.
+        -->
+        <auto_topic_route name="lan_auto">
+          <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
+            <property>
+              <value>
+                <element><name>act.runtime_mode</name><value>independent</value></element>
+                <element><name>act.route_role</name><value>auto_lan</value></element>
+              </value>
+            </property>
+          </processor>
+          <input participant="lan">
+            <allow_topic_name_filter>$(ACT_LAN_ALLOW_TOPICS)</allow_topic_name_filter>
+            <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </input>
+          <output participant="lan">
+            <allow_topic_name_filter>$(ACT_LAN_ALLOW_TOPICS)</allow_topic_name_filter>
+            <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </output>
+        </auto_topic_route>
+      </session>
+    </domain_route>
+  </routing_service>
+</dds>

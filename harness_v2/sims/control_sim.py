@@ -116,7 +116,7 @@ class C2Sim:
         )
         self.control_contact_report_writer = dds.DynamicData.DataWriter(
             self.contact_report_topic,
-            self.qos_provider.datawriter_qos_from_profile(args.qos_profile),
+            self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state"),
         )
         self.platform_cmd_ack_reader = dds.DynamicData.DataReader(
             self.platform_cmd_ack_topic,
@@ -152,7 +152,7 @@ class C2Sim:
         )
         self.contact_report_reader = dds.DynamicData.DataReader(
             self.contact_report_topic,
-            self.qos_provider.datareader_qos_from_profile(args.qos_profile),
+            self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
         )
 
         print("ignoring self published ContactReports")

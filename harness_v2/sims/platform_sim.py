@@ -289,7 +289,7 @@ class PlatformSim:
           self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_status"))
       self.platform_data_reader = dds.DynamicData.DataReader(
           self.platform_data_topic,
-          self.qos_provider.datareader_qos_from_profile(args.qos_profile)
+          self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.location_reader = dds.DynamicData.DataReader(
           self.platform_init_status_topic,
@@ -297,7 +297,7 @@ class PlatformSim:
       )
       self.contact_report_reader = dds.DynamicData.DataReader(
           self.contact_report_topic,
-          self.qos_provider.datareader_qos_from_profile(args.qos_profile)
+          self.qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state")
       )
       self.peer_mission_reader = dds.DynamicData.DataReader(
           self.platform_mission_status_topic,
@@ -309,39 +309,39 @@ class PlatformSim:
       )
       self.platform_init_status_writer = dds.DynamicData.DataWriter(
           self.platform_init_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_detail_status_writer = dds.DynamicData.DataWriter(
           self.platform_detail_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_mission_status_writer = dds.DynamicData.DataWriter(
           self.platform_mission_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_waypoint_status_writer = dds.DynamicData.DataWriter(
           self.platform_waypoint_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_debug_status_writer = dds.DynamicData.DataWriter(
           self.platform_debug_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_thruster_status_writer = dds.DynamicData.DataWriter(
           self.platform_thruster_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_power_status_writer = dds.DynamicData.DataWriter(
           self.platform_power_status_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.platform_data_writer = dds.DynamicData.DataWriter(
           self.platform_data_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_status")
       )
       self.contact_report_writer = dds.DynamicData.DataWriter(
           self.contact_report_topic,
-          self.qos_provider.datawriter_qos_from_profile(args.qos_profile)
+          self.qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state")
       )
 
       time.sleep(2)

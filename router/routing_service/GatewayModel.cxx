@@ -215,6 +215,7 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                                           "act.wan_domain",
                                           "act.async_bandwidth_bps",
                                           "act.receive_policy",
+                                          "act.auto_discover",
                                           "act.runtime_mode",
                                           "act.route_role",
                                           "act.route_topic" };
@@ -327,7 +328,15 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                 (topic == "RouterHealth" || topic == "RouterConfig") ? "high"
                                                                      : "normal";
     }
-    if (groups.empty())
+    const auto auto_disc = properties.find("act.auto_discover");
+    if (auto_disc != properties.end()) {
+        if (auto_disc->second != "true" && auto_disc->second != "false") {
+            throw std::runtime_error(
+                    "act.auto_discover must be true or false");
+        }
+        auto_discover = auto_disc->second == "true";
+    }
+    if (groups.empty() && !auto_discover)
         throw std::runtime_error(
                 "at least one explicit act.binding is required");
     std::set<std::string> topics, ports;
@@ -741,7 +750,7 @@ router::WanMapping GatewayModel::transport_mapping(
 
 std::vector<router::WanMapping> GatewayModel::codec_mappings() const
 {
-    if (custom_mappings_.empty())
+    if (custom_mappings_.empty() && !auto_discover)
         return router::wan_mappings(true);
     std::set<std::string> topics;
     for (const auto &source : sources)
@@ -1010,6 +1019,25 @@ void GatewayModel::set_topic_channel(
     if (wan_channel.empty()) {
         return;
     }
+    const auto supported = families();
+    if (std::find(supported.begin(), supported.end(), wan_channel)
+        == supported.end()) {
+        throw std::runtime_error("unsupported wan_channel: " + wan_channel);
+    }
+    const std::string priority =
+            wan_channel.compare(0, 5, "High_") == 0 ? "high" : "low";
+    if (auto_discover && custom_families_.count(topic)) {
+        const std::string base =
+                is_event_family(wan_channel)   ? "Event"
+                : is_state_family(wan_channel) ? "State"
+                                               : "Periodic";
+        auto next = *this;
+        next.custom_families_[topic] = base;
+        next.topic_priorities[topic] = priority;
+        next.validate_interests();
+        *this = std::move(next);
+        return;
+    }
     const std::string current = transport_mapping(topic).family;
     const bool same_pattern =
             (is_event_family(current) && is_event_family(wan_channel))
@@ -1021,9 +1049,98 @@ void GatewayModel::set_topic_channel(
                 + " does not match data pattern for topic " + topic + " ("
                 + current + ")");
     }
-    const std::string priority =
-            wan_channel.compare(0, 5, "High_") == 0 ? "high" : "low";
     set_topic_priority(topic, priority);
+}
+
+void GatewayModel::set_topic_audience(
+        const std::string &topic,
+        const std::string &audience_scope,
+        bool is_tx)
+{
+    if (audience_scope.empty()) {
+        return;
+    }
+    auto &table = is_tx ? sources : destinations;
+    if (!table.count(topic)) {
+        throw std::runtime_error(
+                std::string("unknown topic for audience update: ") + topic);
+    }
+    auto next = *this;
+    (is_tx ? next.source_recipients_ : next.destination_recipients_)[topic] =
+            audience_scope;
+    for (auto &binding : (is_tx ? next.sources : next.destinations).at(topic)) {
+        binding.interest = interest(
+                topic, audience_scope, next.wan, next.config.node_name, is_tx);
+    }
+    next.validate_interests();
+    *this = std::move(next);
+}
+
+bool GatewayModel::register_discovered_topic(
+        const std::string &topic,
+        const std::string &type_name,
+        const std::string &base_family,
+        const std::string &priority,
+        bool is_tx,
+        const std::string &recipient,
+        bool enabled)
+{
+    auto &table = is_tx ? sources : destinations;
+    if (table.count(topic)) {
+        return false;
+    }
+    auto next = *this;
+    if (!next.custom_mappings_.count(topic)) {
+        next.custom_mappings_[topic] = router::WanMapping {
+            topic,
+            type_name,
+            (base_family == "Event" || base_family == "State") ? "Event"
+                                                               : "Status",
+            topic,
+            0,
+            "",
+            ""
+        };
+        next.custom_families_[topic] = base_family;
+        if (!next.topic_priorities.count(topic)) {
+            next.topic_priorities[topic] = priority;
+        }
+    }
+    const std::string lan_name = next.config.admin_participant;
+    const bool initial_enabled = is_tx
+            ? (enabled && !next.publications_replace_all_)
+            : (enabled && !next.subscriptions_replace_all_);
+    (is_tx ? next.source_recipients_ : next.destination_recipients_)[topic] =
+            recipient;
+    (is_tx ? next.sources : next.destinations)[topic].push_back(
+            Binding { topic,
+                      lan_name,
+                      "",
+                      initial_enabled,
+                      interest(
+                              topic,
+                              recipient,
+                              next.wan,
+                              next.config.node_name,
+                              is_tx) });
+    if (is_tx) {
+        const auto pending = next.pending_publications_.find(topic);
+        if (pending != next.pending_publications_.end()) {
+            const auto item = pending->second;
+            next.pending_publications_.erase(pending);
+            next.apply_publications({ item }, false);
+        }
+    } else {
+        const auto pending = next.pending_subscriptions_.find(topic);
+        if (pending != next.pending_subscriptions_.end()) {
+            const auto item = pending->second;
+            next.pending_subscriptions_.erase(pending);
+            next.apply_subscriptions({ item }, false);
+        }
+    }
+    next.validate_interests();
+    *this = std::move(next);
+    return true;
 }
 
 std::map<std::string, uint32_t> GatewayModel::apply_publications(
@@ -1034,7 +1151,28 @@ std::map<std::string, uint32_t> GatewayModel::apply_publications(
     std::set<std::string> listed;
     std::map<std::string, uint32_t> rate_changes;
     for (const auto &item : pubs) {
+        if (!item.wan_channel.empty()) {
+            const auto supported = next.families();
+            if (std::find(supported.begin(), supported.end(), item.wan_channel)
+                == supported.end()) {
+                throw std::runtime_error(
+                        "unsupported wan_channel: " + item.wan_channel);
+            }
+        }
         if (!next.sources.count(item.topic_name)) {
+            if (next.auto_discover) {
+                if (!item.audience_scope.empty()) {
+                    (void)interest(
+                            item.topic_name,
+                            item.audience_scope,
+                            next.wan,
+                            next.config.node_name,
+                            true);
+                }
+                next.pending_publications_[item.topic_name] = item;
+                listed.insert(item.topic_name);
+                continue;
+            }
             throw std::runtime_error(
                     "unknown TX publication topic: " + item.topic_name);
         }
@@ -1045,6 +1183,9 @@ std::map<std::string, uint32_t> GatewayModel::apply_publications(
         if (!item.wan_channel.empty()) {
             next.set_topic_channel(item.topic_name, item.wan_channel);
         }
+        if (!item.audience_scope.empty()) {
+            next.set_topic_audience(item.topic_name, item.audience_scope, true);
+        }
         if (item.min_separation_ms >= 0) {
             const uint32_t ms = static_cast<uint32_t>(item.min_separation_ms);
             next.set_topic_min_separation_ms(item.topic_name, ms);
@@ -1052,12 +1193,20 @@ std::map<std::string, uint32_t> GatewayModel::apply_publications(
         }
     }
     if (replace_all) {
+        next.publications_replace_all_ = true;
         for (auto &entry : next.sources) {
             if (!listed.count(entry.first)) {
                 for (auto &binding : entry.second) {
                     binding.enabled = false;
                 }
             }
+        }
+        for (auto it = next.pending_publications_.begin();
+             it != next.pending_publications_.end();) {
+            if (!listed.count(it->first))
+                it = next.pending_publications_.erase(it);
+            else
+                ++it;
         }
     }
     next.validate_interests();
@@ -1072,10 +1221,6 @@ void GatewayModel::apply_subscriptions(
     auto next = *this;
     std::set<std::string> listed;
     for (const auto &item : subs) {
-        if (!next.destinations.count(item.topic_name)) {
-            throw std::runtime_error(
-                    "unknown RX subscription topic: " + item.topic_name);
-        }
         for (const auto &src : item.source_nodes) {
             if (src.empty() || src.size() > 255
                 || src.find('\'') != std::string::npos
@@ -1083,7 +1228,38 @@ void GatewayModel::apply_subscriptions(
                 throw std::runtime_error("invalid source node name: " + src);
             }
         }
+        if (!item.wan_channel.empty()) {
+            const auto supported = next.families();
+            if (std::find(supported.begin(), supported.end(), item.wan_channel)
+                == supported.end()) {
+                throw std::runtime_error(
+                        "unsupported wan_channel: " + item.wan_channel);
+            }
+        }
+        if (!next.destinations.count(item.topic_name)) {
+            if (next.auto_discover) {
+                if (!item.audience_scope.empty()) {
+                    (void)interest(
+                            item.topic_name,
+                            item.audience_scope,
+                            next.wan,
+                            next.config.node_name,
+                            false);
+                }
+                next.pending_subscriptions_[item.topic_name] = item;
+                listed.insert(item.topic_name);
+                continue;
+            }
+            throw std::runtime_error(
+                    "unknown RX subscription topic: " + item.topic_name);
+        }
         listed.insert(item.topic_name);
+        if (!item.wan_channel.empty()) {
+            next.set_topic_channel(item.topic_name, item.wan_channel);
+        }
+        if (!item.audience_scope.empty()) {
+            next.set_topic_audience(item.topic_name, item.audience_scope, false);
+        }
         if (!item.enabled) {
             for (auto &binding : next.destinations.at(item.topic_name)) {
                 binding.enabled = false;
@@ -1112,6 +1288,7 @@ void GatewayModel::apply_subscriptions(
         }
     }
     if (replace_all) {
+        next.subscriptions_replace_all_ = true;
         for (auto &entry : next.destinations) {
             if (!listed.count(entry.first)) {
                 for (auto &binding : entry.second) {
@@ -1119,6 +1296,13 @@ void GatewayModel::apply_subscriptions(
                 }
                 next.source_filters_.erase(entry.first);
             }
+        }
+        for (auto it = next.pending_subscriptions_.begin();
+             it != next.pending_subscriptions_.end();) {
+            if (!listed.count(it->first))
+                it = next.pending_subscriptions_.erase(it);
+            else
+                ++it;
         }
     }
     next.validate_interests();
@@ -1405,6 +1589,50 @@ router::WanMetadata GatewayModel::metadata(
             current.control = binding.interest.control;
             current.global = binding.interest.global;
             current.destination_ids = binding.interest.destination_ids;
+            if (data.type().kind()
+                == dds::core::xtypes::TypeKind::STRUCTURE_TYPE) {
+                const auto &st =
+                        static_cast<const dds::core::xtypes::StructType &>(
+                                data.type());
+                auto has_str = [&](const std::string &name) {
+                    const auto idx = st.find_member_by_name(name);
+                    return idx != dds::core::xtypes::StructType::INVALID_INDEX
+                            && st.member(idx).type().kind()
+                            == dds::core::xtypes::TypeKind::STRING_TYPE;
+                };
+                if (binding.interest.addressed) {
+                    std::string dest;
+                    if (has_str("destination"))
+                        dest = data.value<std::string>("destination");
+                    else if (has_str("target_node"))
+                        dest = data.value<std::string>("target_node");
+                    else if (has_str("platform_node"))
+                        dest = data.value<std::string>("platform_node");
+                    if (!dest.empty()
+                        && std::find(
+                                   current.destination_ids.begin(),
+                                   current.destination_ids.end(),
+                                   dest)
+                                == current.destination_ids.end()) {
+                        current.destination_ids.push_back(dest);
+                    }
+                }
+                if (has_str("run_id"))
+                    current.run_id = data.value<std::string>("run_id");
+                const auto seq_idx = st.find_member_by_name("audit_sequence");
+                if (seq_idx != dds::core::xtypes::StructType::INVALID_INDEX
+                    && st.member(seq_idx).type().kind()
+                            == dds::core::xtypes::TypeKind::UINT_64_TYPE) {
+                    current.audit_sequence =
+                            data.value<uint64_t>("audit_sequence");
+                }
+                const auto ts_idx = st.find_member_by_name("sent_at_ns");
+                if (ts_idx != dds::core::xtypes::StructType::INVALID_INDEX
+                    && st.member(ts_idx).type().kind()
+                            == dds::core::xtypes::TypeKind::INT_64_TYPE) {
+                    current.sent_at_ns = data.value<int64_t>("sent_at_ns");
+                }
+            }
         } else {
             current = router::wan_source_metadata(
                     binding.interest,

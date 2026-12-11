@@ -17,7 +17,7 @@ import rti.connextdds as dds
 from run import render
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).with_name("fixtures") / "auto_qos.xml"
 
 

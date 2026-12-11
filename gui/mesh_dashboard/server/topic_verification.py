@@ -6,8 +6,7 @@ import time
 from .platform_topics import FIXED_TOPICS, PLATFORM_NODE, REPORTS
 
 
-SNAPSHOT_MS = 35_000  # RouterConfig refreshes every 30 s.
-HEALTH_MS = 8_000
+HEALTH_MS = 10_000  # Matches kHealthDeadlineMs (10 s) for 5 s heartbeats.
 SOURCE = r"source_id = %([0-9]{1,3})"
 TERM = re.compile(r"(?:original_topic = '(\w+)'|\(original_topic = '(\w+)' AND "
                   r"\((source_id = %[0-9]{1,3}(?: OR source_id = %[0-9]{1,3})*)\)\))")
@@ -33,7 +32,9 @@ def _interests(reader, node):
         named.add(topic)
         enabled.add(topic)
     if expression != "source_id <> %0 AND (original_topic = '')":
-        group = re.fullmatch(r"source_id <> %0 AND \(\(\((.*)\) AND \(\(audience\.control = TRUE\)\)\)\)", expression)
+        group = re.fullmatch(
+            r"source_id <> %0 AND \(\(\((.*)\) AND \(\(audience\.(?:control|global) = TRUE\)\)\)\)",
+            expression)
         if not group:
             raise ValueError("Unsupported native C2 filter")
         terms = group[1]
@@ -84,11 +85,14 @@ def _observations(mesh, node, age_ms):
     peer = peers[0]
     health_age = peer.get("health_age_ms")
     filter_age = peer.get("wan_writer_filters_age_ms")
+    # RouterConfig is TRANSIENT_LOCAL and event-driven (published on change per
+    # session_id), so a non-negative filter_age stays valid while the peer's
+    # heartbeat (health_age) is live.
     if (peer["health"].get("role") != "platform" or not peer["health"]["router"].partition("/")[2]
             or type(health_age) is not int or not 0 <= health_age <= HEALTH_MS - age_ms
-            or type(filter_age) is not int or not 0 <= filter_age <= SNAPSHOT_MS - age_ms):
+            or type(filter_age) is not int or filter_age < 0):
         raise ValueError("Platform health or writer snapshot missing or stale")
-    remaining_ms = min(HEALTH_MS - c2_age, HEALTH_MS - health_age, SNAPSHOT_MS - filter_age) - age_ms
+    remaining_ms = min(HEALTH_MS - c2_age, HEALTH_MS - health_age) - age_ms
     return health["router"], peer["health"].get("wan_writer_filters") or [], remaining_ms
 
 
@@ -103,17 +107,15 @@ def _family_interests(writers, identity, node, family, now_ns, since_ns):
             or writer.get("matched_readers") != len(readers)):
         raise ValueError("Incomplete platform writer poll")
     stamp = writer.get("observed_at_ns")
-    if type(stamp) is not int or not 0 <= now_ns - stamp <= SNAPSHOT_MS * 1_000_000:
+    if type(stamp) is not int or stamp <= 0 or stamp > now_ns:
         raise ValueError("Native writer observation missing or stale")
-    if stamp < since_ns:
-        raise ValueError("Awaiting a writer observation after the committed policy")
     matched = [r for r in readers if r.get("peer_router") == identity]
     if len(matched) != 1:
         raise ValueError("No unique matching C2 reader")
     reader = matched[0]
     if not reader.get("reader_id") or reader.get("last_error") != "" or reader.get("has_filter") is not True:
         raise ValueError("C2 reader filter unavailable")
-    return (*_interests(reader, node), SNAPSHOT_MS - (now_ns - stamp) / 1_000_000)
+    return (*_interests(reader, node), HEALTH_MS, stamp)
 
 
 def verify_topics(snapshot, mesh, age_ms, delivery, since_ns, now_ns=None):
@@ -124,6 +126,16 @@ def verify_topics(snapshot, mesh, age_ms, delivery, since_ns, now_ns=None):
     families = {name: {r["family"] for r in by_topic.get(name, []) if r.get("endpoint") == "reader"
                        and r.get("role") == "control" and r.get("enabled") and r.get("family")}
                 for name in REPORTS + FIXED_TOPICS}
+    # In auto-discover mode (no static bindings in gateway.xml), resolve each
+    # topic's WAN channel from the live GW_GET_TOPICS snapshot.
+    for row in snapshot["topics"]:
+        name = row["name"]
+        if not families.get(name) and row.get("wan_channel"):
+            families[name] = {row["wan_channel"]}
+    if not families.get("RouterHealth"):
+        families["RouterHealth"] = {"High_Periodic"}
+    if not families.get("RouterConfig"):
+        families["RouterConfig"] = {"High_State"}
     try:
         if snapshot["mission_state"] == "Unknown" or not PLATFORM_NODE.fullmatch(node):
             raise ValueError("Platform not yet observed in current C2 policy")
@@ -136,20 +148,28 @@ def verify_topics(snapshot, mesh, age_ms, delivery, since_ns, now_ns=None):
     evidence = {}
     for family in set().union(*families.values()):
         try:
-            enabled, named, writer_ms = _family_interests(writers, identity, node, family, now_ns, since_ns)
-            if any(families.get(topic) != {family} for topic in named):
+            enabled, named, writer_ms, stamp = _family_interests(writers, identity, node, family, now_ns, since_ns)
+            if any(topic in families and families[topic] != {family} for topic in named):
                 raise ValueError("Topic predicate does not match configured WAN family")
-            evidence[family] = enabled, "", int(min(remaining_ms, writer_ms))
+            evidence[family] = enabled, "", int(min(remaining_ms, writer_ms)), stamp
         except ValueError as exc:
-            evidence[family] = None, str(exc), 0
+            evidence[family] = None, str(exc), 0, 0
     for row in snapshot["topics"]:
         topic = row["name"]
         allowed = families[topic]
-        enabled, reason, ttl = evidence[next(iter(allowed))] if len(allowed) == 1 else (
-            None, "No unique configured C2 WAN reader family", 0)
+        enabled, reason, ttl, stamp = evidence[next(iter(allowed))] if len(allowed) == 1 else (
+            None, "No unique configured C2 WAN reader family", 0, 0)
         observed = topic in enabled if enabled is not None else None
-        verification = ("unknown" if observed is None else
-                        "verified" if observed == row["selected"] else "mismatch")
+        if observed is None:
+            verification = "unknown"
+        elif observed == row["selected"]:
+            verification = "verified"
+        elif stamp < since_ns:
+            observed = None
+            verification = "unknown"
+            reason = "Awaiting a writer observation after the committed policy"
+        else:
+            verification = "mismatch"
         row.update(observed=observed, verification=verification, verification_reason=reason)
         if observed is not None:
             row["verification_ttl_ms"] = ttl

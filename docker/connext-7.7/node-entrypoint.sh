@@ -17,7 +17,28 @@ if [[ ! "$WAN_STARTUP_DELAY_SEC" =~ ^(0(\.[0-9]{1,9})?|1(\.0{1,9})?)$ ]]; then
 fi
 case "$ROUTER_BACKEND" in
     custom) ;;
-    routing_service) CONFIG_PATH="/run/mesh-config/control-platform-${NODE_ID}.xml" ;;
+    routing_service)
+        CONFIG_PATH="${GATEWAY_XML_PATH:-${WORKSPACE}/router/routing_service/config/gateway.xml}"
+        export ACT_NODE_NAME="${ACT_NODE_NAME:-$NODE_NAME}"
+        export ACT_ROLE="${ACT_ROLE:-$NODE_ROLE}"
+        export ACT_ROUTER_NAME="${ACT_ROUTER_NAME:-${PLATFORM_ROUTER_NAME:-${NODE_ROLE}-${NODE_ID}-control-platform}}"
+        export ACT_LAN_DOMAIN="${ACT_LAN_DOMAIN:-$NODE_ID}"
+        export ACT_WAN_DOMAIN="${ACT_WAN_DOMAIN:-200}"
+        if [[ "$NODE_ROLE" == control ]]; then
+            export ACT_LAN_QOS_PROFILE="${ACT_LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_control_router_participant}"
+        else
+            export ACT_LAN_QOS_PROFILE="${ACT_LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_router_participant}"
+        fi
+        if [[ "${EMANE_ENABLED:-0}" == "1" ]]; then
+            export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_emane_v6}"
+        else
+            export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_v6}"
+        fi
+        export ACT_TYPES_XML="${ACT_TYPES_XML:-${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml}"
+        export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${WORKSPACE}/router/build/routing_service/libact_gateway_processor.so}"
+        export ACT_LAN_ALLOW_TOPICS="${ACT_LAN_ALLOW_TOPICS:-*}"
+        export ACT_LAN_DENY_TOPICS="${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
+        ;;
     *) echo "Unsupported ROUTER_BACKEND: $ROUTER_BACKEND" >&2; exit 1 ;;
 esac
 LOG_DIR="${NODE_DEBUG_DIR}/logs"
@@ -36,7 +57,10 @@ dds_worker() {
     case "$1" in
         router)
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
-                exec python3 "$WORKSPACE/router/routing_service/run.py" --xml "$CONFIG_PATH"
+                export NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml"
+                exec "${NDDSHOME}/bin/rtiroutingservice" \
+                    -cfgFile "${ACT_TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
+                    -verbosity "${ROUTER_VERBOSITY:-1}"
             fi
             exec -a "${NODE_NAME}-router-main" "$ROUTER_BINARY" --config "$CONFIG_PATH" \
                 --role "$NODE_ROLE" --node-name "$NODE_NAME" --admin-participant "${NODE_ROLE}_lan"
@@ -153,6 +177,7 @@ EOF
                 if ip -4 addr show dev emane0 2>/dev/null | grep -q "$EMANE_IP"; then
                         if [[ -n "${EMANE_IPV6:-}" ]]; then
                                 ip -6 addr replace "${EMANE_IPV6}/64" dev emane0 nodad
+                                sleep 0.5
                         fi
                         return 0
                 fi

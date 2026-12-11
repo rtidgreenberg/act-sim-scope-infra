@@ -173,8 +173,11 @@ class RestartExperiments:
                 logging.getLogger(__name__).exception("Restart state notification failed")
 
     def _evidence(self, run, node, since_ns=0):
+        gateway_topics = (self.bridge._live_c2_topics()
+                          if hasattr(self.bridge, "_live_c2_topics") else None)
         with self.bridge.cache_lock:
-            snapshot = self.bridge._report_snapshot_locked(run, node, since_ns=since_ns)
+            snapshot = self.bridge._report_snapshot_locked(
+                run, node, since_ns=since_ns, gateway_topics=gateway_topics)
             policy = self.bridge.audit_policy_history.records[run, "Control_20"][-1][1]
             overrides = dict(policy["report_overrides"].get(node, {}))
             peers = self.bridge.cache.get("Control_20", {}).get("peers", ())

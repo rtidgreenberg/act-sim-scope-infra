@@ -19,7 +19,7 @@ def policy(history, stamp, *, active=False, overrides=None):
     history.add(dict(node="Control_20", run_id="run", sent_at_ns=stamp,
                      receive_profile="PerPlatformMission", detail_sources=[NODE] if active else [],
                      report_topics=["PlatformStatus", "PlatformMissionStatus", DETAIL,
-                                    "GwDiagnostics", "ContactReport"],
+                                    "ContactReport"],
                      report_overrides=overrides or {}, observed_sources=[NODE]))
 
 
@@ -49,19 +49,15 @@ class InspectorTests(unittest.TestCase):
         records = history.records["run", "Control_20"]
         contact = dict(source=NODE, source_node=NODE, run_id="run", contact_id="17",
                        sent_at_ns=now - 50, classification="unknown")
-        diagnostics = dict(router=NODE + "/router", send_timestamp=now - 50,
-                           routes=[{"route_name": "a"}])
         ack = dict(source=NODE, source_node=NODE, run_id="run", sent_at_ns=now - 55,
                    command_id="cmd-17", accepted=True)
         samples.record("run", "PlatformCommandAck", ack)
         samples.record("run", "ContactReport", contact)
-        samples.record("run", "GwDiagnostics", diagnostics)
         samples.record("run", "ContactReport", dict(contact, run_id="old", sent_at_ns=now))
-        samples.record("run", "ContactReport", dict(contact, sent_at_ns=now - 55))
+        samples.record("run", "ContactReport", dict(contact, run_id="run", sent_at_ns=now - 55))
         first = rows(samples.snapshot("run", NODE, records))
         self.assertEqual(first["ContactReport"]["sample"], contact)
         self.assertIn(str(contact["sent_at_ns"]), first["ContactReport"]["sample_json"])
-        self.assertEqual(first["GwDiagnostics"]["sample"], diagnostics)
         self.assertFalse(first["PlatformMissionStatus"]["editable"])
         self.assertFalse(first["PlatformData"]["selected"])
         self.assertFalse(first["PlatformData"]["editable"])

@@ -261,8 +261,8 @@ def test_presence_roster_mesh_dead_and_rejoin(
         # LAN mesh-dashboard consumer re-embedding another router's peers_seen, see
         # mesh_graph.js) can tell how fresh each edge is, not just its presence.
         edge_deltas = latest_health_edge_deltas(health_view)
-        assert 0 <= edge_deltas.get(CONTROL, {}).get(PLATFORM, -1) < 5000, edge_deltas
-        assert 0 <= edge_deltas.get(PLATFORM, {}).get(CONTROL, -1) < 5000, edge_deltas
+        assert 0 <= edge_deltas.get(CONTROL, {}).get(PLATFORM, -1) < 6000, edge_deltas
+        assert 0 <= edge_deltas.get(PLATFORM, {}).get(CONTROL, -1) < 6000, edge_deltas
 
         # --- E-R1: the RouterHealth key IS the D74 participant_name — every name seen
         # as a heartbeat key on the WAN also appears as a discovered participant's

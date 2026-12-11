@@ -84,7 +84,7 @@ configurations and router/process logs are retained in `debug/logs/router_e2e/`,
 caches and package-install state. Run pytest with `-p no:cacheprovider` to avoid creating
 `.pytest_cache` in the checkout.
 
-`harness_v2/scripts/run_emane_rfpipe_feasibility.sh run` is a separate, disposable
+`spikes/emane_feasibility/run_emane_rfpipe_feasibility.sh run` is a separate, disposable
 two-NEM prerequisite proof. It creates `emane0` in each container, injects a nominal RF
 Pipe pathloss matrix, and sends one UDP datagram between the two RF addresses. It proves
 the image, container privileges, virtual transport, OTA bridge, and RF Pipe path, but it

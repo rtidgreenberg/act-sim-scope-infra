@@ -383,13 +383,13 @@ WanCodec::WanCodec(dds::core::QosProvider types)
 
 WanCodec::WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mappings, bool common_type)
     : types_(std::move(types)), mappings_(std::move(mappings)), common_type_(common_type) {
-    require(!mappings_.empty(), "empty binding registry");
     if (common_type_) {
         binary_payload_ = is_binary_envelope_type(types_->type("WanFrame"), &payload_max_bytes_);
         if (binary_payload_) {
             require(payload_max_bytes_ >= 16, "WanFrame.payload capacity too small");
         }
     }
+    require(binary_payload_ || !mappings_.empty(), "empty binding registry");
     std::set<std::string> topics;
     std::set<std::pair<std::string, std::string>> branches;
     for (const auto& mapping : mappings_) {
@@ -453,6 +453,34 @@ const WanMapping& WanCodec::mapping(const std::string& topic) const {
     throw std::runtime_error("WAN codec: unmapped topic " + topic);
 }
 
+bool WanCodec::has_mapping(const std::string& topic) const {
+    for (const auto& entry : mappings_) {
+        if (entry.topic == topic) return true;
+    }
+    return false;
+}
+
+dds::core::xtypes::DynamicType WanCodec::resolve_type(const std::string& type_name) const {
+    const auto found = dynamic_types_.find(type_name);
+    if (found != dynamic_types_.end()) return found->second;
+    return types_->type(type_name);
+}
+
+void WanCodec::register_dynamic_type(const std::string& topic,
+                                     const std::string& type_name,
+                                     const dds::core::xtypes::DynamicType& type) {
+    require(binary_payload_, "dynamic type registration requires binary WanFrame");
+    require(!topic.empty() && topic.size() <= 255, "invalid discovered topic name");
+    require(!type_name.empty(), "empty discovered type name");
+    dynamic_types_.emplace(type_name, type);
+    if (has_mapping(topic)) return;
+    auto specs = auto_key_specs<AutoKeySpec>(type, topic);
+    Data local(type);
+    (void)encode_auto_key(local, specs);
+    key_specs_.emplace(topic, std::move(specs));
+    mappings_.push_back(WanMapping{topic, type_name, "Status", topic, 0, "", ""});
+}
+
 std::string WanCodec::envelope_type(const WanMapping& mapping) const {
     return common_type_ ? "WanFrame" : "Wan" + mapping.family;
 }
@@ -465,7 +493,7 @@ void WanCodec::validate_frame_type(const Data& frame, const WanMapping& mapping)
 Data WanCodec::key_frame(const std::string& topic, const Data& local,
                         const WanMetadata& metadata) const {
     const auto& mapping = this->mapping(topic);
-    require(local.type() == types_->type(mapping.type), "wrong input type for " + topic);
+    require(local.type() == resolve_type(mapping.type), "wrong input type for " + topic);
     require(!metadata.source_id.empty(), "empty source identity");
     Data frame(types_->type(envelope_type(mapping)));
     frame.value<std::string>("source_id", metadata.source_id);
@@ -531,7 +559,7 @@ WanDecoded WanCodec::unpack_key(const Data& frame) const {
     const auto& mapping = this->mapping(topic);
     validate_frame_type(frame, mapping);
     require(!frame.value<std::string>("source_id").empty(), "empty source identity");
-    const auto local_type = types_->type(mapping.type);
+    const auto local_type = resolve_type(mapping.type);
     Data local = binary_payload_
         ? decode_auto_key(frame.value<std::string>("instance_id"), local_type,
                           key_specs_.at(topic))

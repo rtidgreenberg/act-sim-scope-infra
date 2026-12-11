@@ -56,6 +56,11 @@ public:
     WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mappings,
              bool common_type = false);
     const WanMapping& mapping(const std::string& topic) const;
+    bool has_mapping(const std::string& topic) const;
+    // Register a LAN-discovered DynamicType at runtime for binary WanFrame pack/unpack.
+    void register_dynamic_type(const std::string& topic,
+                               const std::string& type_name,
+                               const dds::core::xtypes::DynamicType& type);
 
     dds::core::xtypes::DynamicData pack(
             const std::string& topic,
@@ -81,6 +86,8 @@ private:
     bool binary_payload_ = false;
     size_t payload_max_bytes_ = 0;
     std::unordered_map<std::string, std::vector<AutoKeySpec>> key_specs_;
+    std::unordered_map<std::string, dds::core::xtypes::DynamicType> dynamic_types_;
+    dds::core::xtypes::DynamicType resolve_type(const std::string& type_name) const;
     std::string envelope_type(const WanMapping& mapping) const;
     void validate_frame_type(const dds::core::xtypes::DynamicData& frame,
                              const WanMapping& mapping) const;

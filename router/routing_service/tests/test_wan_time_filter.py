@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import rti.connextdds as dds
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 DOMAINS = itertools.count(201)
 NAVIGATION = "PlatformStatus"
 MISSION = "PlatformMissionStatus"

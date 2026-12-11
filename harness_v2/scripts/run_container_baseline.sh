@@ -310,6 +310,8 @@ $(container_user_yaml)
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
+      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
+      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
       WAN_STARTUP_DELAY_SEC: "0"
       SIM_DESTINATION: Platform_30
       SIM_VERBOSITY: "${VERBOSITY}"
@@ -358,6 +360,8 @@ $(platform_router_name_yaml "$id")
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
+      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
+      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
       WAN_STARTUP_DELAY_SEC: "$(startup_delay_sec "$slot")"
       ACT_SIM_WORKLOAD_PROFILE: "${ACT_SIM_WORKLOAD_PROFILE:-nominal}"
       ACT_SIM_CONTACT_PAYLOAD_BYTES: "${ACT_SIM_CONTACT_PAYLOAD_BYTES:-}"
@@ -479,33 +483,19 @@ release_audit_start() {
 
 prepare_routing_service_configs() {
     [[ "$ROUTER_BACKEND" == routing_service ]] || return 0
-    [[ -s "$REPO_ROOT/router/build/routing_service/libact_gateway_processor.so" &&
-       -x "$REPO_ROOT/router/build/routing_service/act_rs_config" ]] || {
-        echo "Build the Routing Service variant before launching this backend" >&2
+    [[ -s "$REPO_ROOT/router/build/routing_service/libact_gateway_processor.so" ]] || {
+        echo "Build the Routing Service processor plugin before launching this backend" >&2
         exit 1
     }
-    local id role node name index
-    local environment=(-e WAN_RECEIVE_MULTICAST=0 -e "WAN_TIMEOUT_SEC=$WAN_TIMEOUT_SEC"
-                       -e "WAN_HB_PERIOD_SEC=$WAN_HB_PERIOD_SEC"
-                       -e "WAN_MESSAGE_SIZE_MAX=${WAN_MESSAGE_SIZE_MAX:-1400}")
-    for index in $(seq 1 11); do
-        if [[ "$index" == 1 ]]; then
-            environment+=(-e "WAN_PEER=${WAN_PEERS[0]}" -e "WAN_PEER_V6=${WAN_PEERS_V6[0]}")
-        else
-            environment+=(-e "WAN_PEER${index}=${WAN_PEERS[$((index - 1))]:-${WAN_PEERS[0]}}"
-                          -e "WAN_PEER_V6_${index}=${WAN_PEERS_V6[$((index - 1))]:-${WAN_PEERS_V6[0]}}")
-        fi
-    done
-    for id in 20 "${PLATFORM_IDS[@]}"; do
-        role=platform node="Platform_$id" name="platform-$id-control-platform"
-        [[ "$id" != 20 ]] || { role=control; node=Control_20; name=control-20-control-platform; }
-        docker run --rm --network none --user "$(id -u):$(id -g)" \
-            -v "$REPO_ROOT":/workspace:ro -v "$WORKDIR":/run/mesh-config \
-            -w /workspace "${environment[@]}" connext:7.7.0 \
-            python3 router/routing_service/run.py \
-            --config "/run/mesh-config/control-platform-$id.yaml" --role "$role" \
-            --node-name "$node" --name "$name" \
-            --render "/run/mesh-config/control-platform-$id.xml"
+    local xml
+    for xml in \
+        "$REPO_ROOT/harness_v2/datamodel/gen/ActTypes.xml" \
+        "$REPO_ROOT/harness_v2/qos/act_qos_profiles.xml" \
+        "$REPO_ROOT/router/routing_service/config/gateway.xml"; do
+        [[ -s "$xml" ]] || {
+            echo "Missing static gateway XML: $xml" >&2
+            exit 1
+        }
     done
 }
 

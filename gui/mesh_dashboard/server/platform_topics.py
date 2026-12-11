@@ -9,7 +9,7 @@ from harness_v2.receive_policy import control_report_selected
 REPORTS = (
     "PlatformStatus", "PlatformMissionStatus", "PlatformDetailStatus", "PlatformWaypointStatus",
     "PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus", "ContactReport",
-    "GwDiagnostics", "PlatformData",
+    "PlatformData",
 )
 FIXED_TOPICS = ("PlatformCommandAck", "RouterHealth", "RouterConfig")
 PLATFORM_NODE = re.compile(r"Platform_[3-9][0-9]")
@@ -29,15 +29,11 @@ class ReportSamples:
         self.latest = {}
 
     def record(self, run, topic, sample):
-        if topic == "GwDiagnostics":
-            node = sample.get("router", "").partition("/")[0]
-            stamp = sample.get("send_timestamp")
-        else:
-            # The WAN decoder restores the originating platform in this LAN key.
-            node = sample.get("source") if topic == "ContactReport" else sample.get("source_node")
-            stamp = sample.get("sent_at_ns")
-            if sample.get("run_id") != run:
-                return
+        # The WAN decoder restores the originating platform in this LAN key.
+        node = sample.get("source") if topic == "ContactReport" else sample.get("source_node")
+        stamp = sample.get("sent_at_ns")
+        if sample.get("run_id") != run:
+            return
         if (not run or topic not in REPORTS + FIXED_TOPICS
                 or not isinstance(node, str) or not PLATFORM_NODE.fullmatch(node)
                 or type(stamp) is not int or not 0 <= time.time_ns() - stamp <= FRESH_NS):

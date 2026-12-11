@@ -174,9 +174,13 @@ def main():
     # Event-driven WaitSet wakes immediately on Team, Mission, or GwStatus updates,
     # with a 500 ms timeout for retrying pending GatewayControl RPCs.
     waitset = dds.WaitSet()
-    waitset += dds.ReadCondition(team_reader, dds.DataState.any_data)
-    waitset += dds.ReadCondition(mission_reader, dds.DataState.any_data)
-    waitset += dds.ReadCondition(gw_status_reader, dds.DataState.any_data)
+    conditions = [
+        dds.ReadCondition(team_reader, dds.DataState.any_data),
+        dds.ReadCondition(mission_reader, dds.DataState.any_data),
+        dds.ReadCondition(gw_status_reader, dds.DataState.any_data),
+    ]
+    for cond in conditions:
+        waitset += cond
 
     print(f"[platform_gw_control] {args.node} domain={args.domain} "
           f"router={args.router_name} policy={args.policy}",
@@ -188,7 +192,7 @@ def main():
         except dds.TimeoutError:
             pass
 
-        # Detect gateway restart via state_revision reset and re-apply desired policy.
+        # Detect gateway restart or newly auto-discovered topics via GwStatus state_revision.
         for sample in gw_status_reader.take():
             if not sample.info.valid or sample.data["target_node"] != args.node:
                 continue
@@ -196,8 +200,16 @@ def main():
             if rev < last_gw_rev:
                 tracked_teams = None
                 tracked_subs = None
+                tracker.available_rx_topics = None
                 next_retry_at = 0.0
-            last_gw_rev = rev
+                last_gw_rev = rev
+            elif rev > last_gw_rev and tracker.available_rx_topics is not None:
+                if discover_rx_topics():
+                    last_gw_rev = rev
+                else:
+                    next_retry_at = time.monotonic() + 2.0
+            else:
+                last_gw_rev = rev
 
         for sample in team_reader.take():
             if not sample.info.valid:
@@ -266,6 +278,8 @@ def main():
                 next_retry_at = now + 2.0
 
     print("[platform_gw_control] shutting down", flush=True)
+    for cond in conditions:
+        waitset.detach_condition(cond)
     client.close()
     participant.close()
 

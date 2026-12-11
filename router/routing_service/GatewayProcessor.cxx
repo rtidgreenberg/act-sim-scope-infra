@@ -47,6 +47,20 @@ using Reader = dds::sub::DataReader<Data>;
 using Writer = dds::pub::DataWriter<Data>;
 using Properties = rti::routing::PropertySet;
 
+std::pair<std::string, std::string> classify_lan_qos(
+        const dds::core::policy::Reliability &reliability,
+        const dds::core::policy::Durability &durability)
+{
+    if (reliability.kind()
+        == dds::core::policy::ReliabilityKind::BEST_EFFORT) {
+        return { "Periodic", "ACT_QOS_LIB::lan_status" };
+    }
+    if (durability.kind() != dds::core::policy::DurabilityKind::VOLATILE) {
+        return { "State", "ACT_QOS_LIB::lan_state" };
+    }
+    return { "Event", "ACT_QOS_LIB::lan_event" };
+}
+
 void validate_lan_participant(
         const dds::domain::DomainParticipant &participant,
         const GatewayModel &model,
@@ -213,7 +227,86 @@ public:
         router::Log::info(
                 "rs.gateway.started",
                 { { "node", model_.config.node_name },
-                  { "mode", monitor_ ? "mesh" : "data_plane_only" } });
+                  { "mode", monitor_ ? "mesh" : "data_plane_only" },
+                  { "auto_discover",
+                    model_.auto_discover ? "auto_topic_route" : "static" } });
+    }
+
+    std::string attach_auto_tx(rti::routing::processor::Input &input)
+    {
+        auto typed = input.get<Data>();
+        auto reader = typed.dds_data_reader();
+        const std::string topic = reader.topic_description().name();
+        const std::string type_name = reader.topic_description().type_name();
+        if (ports.inputs.count(topic))
+            return "";
+        const auto dyn_type = typed.create_data().type();
+        const auto qos = reader.qos();
+        const auto classified = classify_lan_qos(
+                qos.policy<dds::core::policy::Reliability>(),
+                qos.policy<dds::core::policy::Durability>());
+        codec_.register_dynamic_type(topic, type_name, dyn_type);
+        model_.register_discovered_topic(
+                topic,
+                type_name,
+                classified.first,
+                "normal",
+                true,
+                "global",
+                true);
+        lan_types_.emplace(topic, dyn_type);
+        const uint32_t sep_ms = model_.tx_min_separation_ms(topic);
+        if (sep_ms > 0) {
+            auto rqos = reader.qos();
+            rqos << dds::core::policy::TimeBasedFilter(
+                    dds::core::Duration::from_millisecs(sep_ms));
+            reader.qos(rqos);
+        }
+        ports.inputs.emplace(topic, reader);
+        needs_filter_refresh_ = true;
+        router::Log::info(
+                "rs.gateway.auto_discover.tx",
+                { { "node", model_.config.node_name },
+                  { "topic", topic },
+                  { "type", type_name },
+                  { "channel", model_.transport_mapping(topic).family } });
+        return topic;
+    }
+
+    std::string attach_auto_rx(rti::routing::processor::Output &output)
+    {
+        auto typed = output.get<Data>();
+        auto writer = typed.dds_data_writer();
+        const std::string topic = writer.topic().name();
+        const std::string type_name = writer.topic().type_name();
+        if (ports.outputs.count(topic))
+            return "";
+        const auto dyn_type = typed.create_data().type();
+        const auto qos = writer.qos();
+        const auto classified = classify_lan_qos(
+                qos.policy<dds::core::policy::Reliability>(),
+                qos.policy<dds::core::policy::Durability>());
+        auto participant = writer.publisher().participant();
+        dds::pub::ignore(participant, writer.instance_handle());
+        codec_.register_dynamic_type(topic, type_name, dyn_type);
+        model_.register_discovered_topic(
+                topic,
+                type_name,
+                classified.first,
+                "normal",
+                false,
+                "global",
+                true);
+        lan_types_.emplace(topic, dyn_type);
+        ports.outputs.emplace(topic, writer);
+        needs_filter_refresh_ = true;
+        router::Log::info(
+                "rs.gateway.auto_discover.rx",
+                { { "node", model_.config.node_name },
+                  { "topic", topic },
+                  { "type", type_name },
+                  { "channel", model_.transport_mapping(topic).family } });
+        return topic;
     }
 
     void on_data_available(Route &route) override
@@ -227,6 +320,9 @@ public:
     void stop_hub()
     {
         monitor_.reset();
+        ports.inputs.clear();
+        ports.outputs.clear();
+        lan_types_.clear();
     }
     void on_stop(Route &) override
     {
@@ -260,7 +356,14 @@ private:
                 == dds::sub::status::InstanceState::alive())
                 continue;
             try {
-                Data key(types_->type(reader.topic_description().type_name()));
+                const auto known =
+                        lan_types_.find(reader.topic_description().name());
+                Data key(
+                        known != lan_types_.end()
+                                ? known->second
+                                : types_->type(
+                                        reader.topic_description()
+                                                .type_name()));
                 reader.key_value(key, info.instance_handle());
                 forward(key, info, false);
             } catch (const std::exception &error) {
@@ -383,6 +486,18 @@ private:
     void pump(Route &route)
     {
         const auto pump_start = std::chrono::steady_clock::now();
+        if (needs_filter_refresh_) {
+            needs_filter_refresh_ = false;
+            try {
+                GatewayMonitor::apply_model(route, model_, model_);
+                if (monitor_)
+                    monitor_->policy_changed();
+            } catch (const std::exception &error) {
+                router::Log::error(
+                        "rs.gateway.auto_discover.apply_error",
+                        { { "error", error.what() } });
+            }
+        }
         if (monitor_) {
             try {
                 monitor_->tick();
@@ -550,6 +665,8 @@ private:
     dds::core::QosProvider types_;
     router::WanCodec codec_;
     std::unique_ptr<GatewayMonitor> monitor_;
+    std::map<std::string, dds::core::xtypes::DynamicType> lan_types_;
+    bool needs_filter_refresh_ = false;
     std::map<std::string, std::pair<int, int>> admission_;
     std::map<std::string, std::chrono::steady_clock::time_point>
             replaceable_loss_reported_;
@@ -559,43 +676,122 @@ class IndependentProcessor : public rti::routing::processor::NoOpProcessor {
 public:
     IndependentProcessor(
             std::shared_ptr<GatewayProcessor> owner,
-            const Properties &properties)
+            const Properties &properties,
+            std::string registration_key = "")
             : owner_(std::move(owner)),
               role_(properties.at("act.route_role")),
-              topic_(role_ == "hub" ? "" : properties.at("act.route_topic"))
+              topic_((role_ == "hub" || role_ == "auto_lan")
+                             ? ""
+                             : properties.at("act.route_topic")),
+              registration_(
+                      registration_key.empty() ? (role_ + ":" + topic_)
+                                               : std::move(registration_key))
     {
     }
     ~IndependentProcessor() override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
-        if (role_ == "hub")
+        if (role_ == "hub") {
             owner_->stop_hub();
-        else if (active_)
+        } else if (role_ == "auto_lan") {
+            if (tx_active_ && !tx_topic_.empty())
+                owner_->detach("tx", tx_topic_);
+            if (rx_active_ && !rx_topic_.empty())
+                owner_->detach("rx", rx_topic_);
+        } else if (active_) {
             owner_->detach(role_, topic_);
+        }
     }
     std::string registration() const
     {
-        return role_ + ":" + topic_;
+        return registration_;
     }
     void on_start(Route &route) override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
-        if (role_ == "hub")
+        if (role_ == "hub") {
             owner_->on_start(route);
-        else
+            active_ = true;
+        } else if (role_ == "tx" || role_ == "rx") {
             owner_->attach(route, role_, topic_);
-        active_ = true;
+            active_ = true;
+        }
     }
     void on_stop(Route &route) override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
-        if (!active_)
-            return;
-        if (role_ == "hub")
+        if (role_ == "hub") {
+            if (!active_)
+                return;
             owner_->on_stop(route);
-        else
+            active_ = false;
+        } else if (role_ == "auto_lan") {
+            if (tx_active_ && !tx_topic_.empty()) {
+                owner_->detach("tx", tx_topic_);
+                tx_active_ = false;
+            }
+            if (rx_active_ && !rx_topic_.empty()) {
+                owner_->detach("rx", rx_topic_);
+                rx_active_ = false;
+            }
+        } else if (active_) {
             owner_->detach(role_, topic_);
-        active_ = false;
+            active_ = false;
+        }
+    }
+    void on_input_enabled(
+            Route &,
+            rti::routing::processor::Input &input) override
+    {
+        if (role_ != "auto_lan")
+            return;
+        std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
+        try {
+            tx_topic_ = owner_->attach_auto_tx(input);
+            tx_active_ = !tx_topic_.empty();
+        } catch (const std::exception &error) {
+            router::Log::warn(
+                    "rs.gateway.auto_discover.tx_error",
+                    { { "error", error.what() } });
+        }
+    }
+    void on_input_disabled(Route &, rti::routing::processor::Input &) override
+    {
+        if (role_ != "auto_lan")
+            return;
+        std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
+        if (tx_active_ && !tx_topic_.empty()) {
+            owner_->detach("tx", tx_topic_);
+            tx_active_ = false;
+        }
+    }
+    void on_output_enabled(
+            Route &,
+            rti::routing::processor::Output &output) override
+    {
+        if (role_ != "auto_lan")
+            return;
+        std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
+        try {
+            rx_topic_ = owner_->attach_auto_rx(output);
+            rx_active_ = !rx_topic_.empty();
+        } catch (const std::exception &error) {
+            router::Log::warn(
+                    "rs.gateway.auto_discover.rx_error",
+                    { { "error", error.what() } });
+        }
+    }
+    void on_output_disabled(
+            Route &,
+            rti::routing::processor::Output &) override
+    {
+        if (role_ != "auto_lan")
+            return;
+        std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
+        if (rx_active_ && !rx_topic_.empty()) {
+            owner_->detach("rx", rx_topic_);
+            rx_active_ = false;
+        }
     }
     void on_data_available(Route &route) override
     {
@@ -614,8 +810,10 @@ private:
             owner_->on_periodic_action(route);
     }
     std::shared_ptr<GatewayProcessor> owner_;
-    std::string role_, topic_;
+    std::string role_, topic_, tx_topic_, rx_topic_, registration_;
     bool active_ = false;
+    bool tx_active_ = false;
+    bool rx_active_ = false;
 };
 
 }}  // namespace act_rs
@@ -633,10 +831,20 @@ public:
             throw std::runtime_error(
                     "act.runtime_mode=independent is required");
         }
+        const auto role = properties.at("act.route_role");
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (role == "auto_lan") {
+            if (!owner_) {
+                throw std::runtime_error(
+                        "wan_hub route must be started before auto_topic_route");
+            }
+            const auto key = role + "#" + std::to_string(++auto_seq_);
+            registrations_.insert(key);
+            return new act_rs::IndependentProcessor(owner_, properties, key);
+        }
         auto common = properties;
         common.erase("act.route_role");
         common.erase("act.route_topic");
-        std::lock_guard<std::mutex> lock(mutex_);
         if (!owner_) {
             owner_.reset(new act_rs::GatewayProcessor(properties));
             common_ = common;
@@ -645,7 +853,6 @@ public:
                     "independent routes must declare the identical gateway "
                     "model");
         }
-        const auto role = properties.at("act.route_role");
         const auto topic =
                 role == "hub" ? "" : properties.at("act.route_topic");
         owner_->validate_registration(role, topic);
@@ -674,6 +881,7 @@ private:
     std::shared_ptr<act_rs::GatewayProcessor> owner_;
     rti::routing::PropertySet common_;
     std::set<std::string> registrations_;
+    uint64_t auto_seq_ = 0;
 };
 
 using rti::routing::PropertySet;

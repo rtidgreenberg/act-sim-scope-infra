@@ -7,7 +7,7 @@ Pipe. It is not the ACT node-stack baseline and does not make any DDS claim.
 Run it only when no other EMANE feasibility topology is active:
 
 ```bash
-sg docker -c 'bash harness_v2/scripts/run_emane_rfpipe_feasibility.sh run'
+sg docker -c 'bash spikes/emane_feasibility/run_emane_rfpipe_feasibility.sh run'
 ```
 
 The fixture owns its Compose project and tears it down after `run`. `up`, `probe`,

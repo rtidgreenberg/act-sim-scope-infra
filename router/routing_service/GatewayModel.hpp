@@ -114,6 +114,20 @@ public:
     void set_topic_channel(
             const std::string &topic,
             const std::string &wan_channel);
+    void set_topic_audience(
+            const std::string &topic,
+            const std::string &audience_scope,
+            bool is_tx);
+    // Dynamically register a LAN-discovered topic (auto_discover mode).
+    // Returns true if a new TX or RX binding was added.
+    bool register_discovered_topic(
+            const std::string &topic,
+            const std::string &type_name,
+            const std::string &base_family,
+            const std::string &priority,
+            bool is_tx,
+            const std::string &recipient = "global",
+            bool enabled = true);
     std::map<std::string, uint32_t> apply_publications(
             const std::vector<GatewayPublication> &pubs,
             bool replace_all);
@@ -153,11 +167,16 @@ public:
     std::map<std::string, std::string> topic_priorities;
     std::map<std::string, std::string> periodic_input_profiles;
     uint32_t async_bandwidth_bps = 4000000;
+    bool auto_discover = false;
 
 private:
     bool explicit_ = false;
     std::map<std::string, SourceSubscription> source_filters_;
     std::map<std::string, uint32_t> tx_min_separation_ms_;
+    std::map<std::string, GatewayPublication> pending_publications_;
+    std::map<std::string, GatewaySubscription> pending_subscriptions_;
+    bool publications_replace_all_ = false;
+    bool subscriptions_replace_all_ = false;
     std::map<std::string, std::string> input_ports_, output_ports_;
     std::map<std::string, std::string> binding_ids_;
     std::map<std::string, std::string> source_recipients_,

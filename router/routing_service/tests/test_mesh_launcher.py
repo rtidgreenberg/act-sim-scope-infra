@@ -8,7 +8,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 RUNNER = ROOT / "harness_v2/scripts/run_container_baseline.sh"
 
 
@@ -129,8 +129,12 @@ class MeshLauncherTests(unittest.TestCase):
                           compose["control-20"]["environment"]["WAN_DELIVERY_NODES"])
             self.assertIn("Platform_30=fd42:88::2",
                           compose["control-20"]["environment"]["WAN_DELIVERY_NODES"])
-            self.assertTrue((work / "control-platform-20.xml").is_file())
-            self.assertTrue((work / "control-platform-30.xml").is_file())
-            rendered_xml = (work / "control-platform-20.xml").read_text()
+            gw_xml = ROOT / "router/routing_service/config/gateway.xml"
+            self.assertTrue(gw_xml.is_file())
+            rendered_xml = gw_xml.read_text()
+            self.assertIn("$(ACT_NODE_NAME)", rendered_xml)
+            self.assertIn("<name>act.auto_discover</name><value>true</value>", rendered_xml)
+            self.assertNotIn("act.binding.", rendered_xml)
+            self.assertIn("$(ACT_LAN_DOMAIN)", rendered_xml)
             for family in ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"):
                 self.assertIn(f'name="wan_out_{family}"', rendered_xml)
