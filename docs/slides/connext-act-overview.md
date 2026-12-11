@@ -5,7 +5,7 @@ paginate: true
 size: landscape
 title: Connext ACT — User Guide & Architecture Overview
 description: Plain-language guide to Connext ACT channels, runtime control, monitoring, and DDIL resilience
-footer: "RTI Connext ACT | User Overview | 2026-12-09"
+footer: "RTI Connext ACT | User Overview | 2026-12-10"
 style: |
   section { justify-content: flex-start; font-size: 22px; }
   section h1 { font-size: 36px; margin-bottom: 14px; }
@@ -35,7 +35,7 @@ Resilient edge networking over contested, intermittent radio links — no deep D
 
 # What Connext ACT does
 
-![width:960px](assets/connext-act-overview.svg)
+![width:860px](assets/connext-act-overview.svg)
 
 - **Keep your existing LAN apps untouched:** each platform and C2 node runs one **Connext ACT Gateway** (RTI Routing Service).
 - **Bridge only what matters over the radio:** gateways pack, compress, prioritize, and filter selected LAN topics across the WAN.
@@ -72,67 +72,66 @@ Combining the **3 data patterns** with **2 priority tiers** gives **6 shared WAN
 
 # How the 6 WAN channels work
 
-![width:960px](assets/connext-act-channels.svg)
+![width:860px](assets/connext-act-channels.svg)
 
-- **Fixed WAN transport, flexible LAN topics:** Any number of custom LAN topics map onto the same **6 shared WAN channels** — adding a new topic never changes the WAN schema.
-- **End-to-end bandwidth protection:** `TimeBasedFilter` caps LAN TX rates, sender-side CFTs drop unneeded receivers before transmission, and the shared HPF token bucket lets `High_*` preempt `Low_*` under congestion.
+- **Fixed WAN transport, flexible LAN topics:** Any number of custom LAN topics map onto the same **6 shared WAN channels** with zero WAN schema changes.
+- **End-to-end bandwidth protection:** `TimeBasedFilter` caps LAN TX rates, sender-side CFTs drop unneeded receivers, and the shared HPF token bucket lets `High_*` preempt `Low_*`.
 
 ---
 
 # Gateway control & monitoring interface
 
-![width:960px](assets/connext-act-control-interface.svg)
+![width:880px](assets/connext-act-control-interface.svg)
 
 - **Clean product boundary:** the **Connext ACT Gateway** stays application-agnostic; the **customer's local orchestrator** owns mission state, team logic, and rate policy.
-- **100% LAN-only control & status:** `GatewayControl` RPCs and all four `Gw*` monitoring topics stay strictly on the local LAN and never consume WAN radio airtime.
+- **100% LAN-only control & status:** **1 input service** (`GatewayControl` RPC) and **1 output topic** (`GwStatus`) stay on the local LAN — only compact `RouterHealth` heartbeats cross the WAN.
 
 ---
 
 # Runtime control: `GatewayControl` RPC requests
 
-LAN-only **Connext Request-Reply** service (`GatewayControl`) for live routing & rate changes without restarts:
+LAN-only **Connext Request-Reply** service (`GatewayControl`) using a **5-op discriminated union** — no restarts:
 
 | RPC Operation | What it changes | Typical trigger |
 |---|---|---|
-| **`GW_SET_TEAMS`** | Sets active team tags (audience tags & sender-side team CFTs) | Assign platform to `TEAM_A` / `TEAM_B` |
-| **`GW_SET_SUBSCRIPTIONS`** / **`SOURCE`** | Sets active inbound WAN RX topics (node-wide or per-source) | Orchestrator switches Idle ↔ Active Mission |
-| **`GW_SET_PUBLICATIONS`** | Enables or mutes outbound WAN TX topics live | Shedding low-priority telemetry or EMCON |
-| **`GW_SET_TOPIC_MIN_SEPARATION`** | Sets live LAN TX `TimeBasedFilter` rate cap (`ms`, Periodic/State) | Throttle telemetry rate under link degradation |
-| **`GW_SET_TOPIC_PRIORITY`** / **`BANDWIDTH`** | Moves topics (`High_*`/`Low_*`) or adapts live WAN pacing | Priority change or RF link rate change |
-| **`GW_GET_AVAILABLE_TOPICS`** | Lists TX/RX topics, channel, scope, filters, `min_separation_ms` | Local orchestrator discovery & reconciliation |
+| **`GW_SET_TEAMS`** | Active team tags (audience tags & sender-side team CFTs) | Assign `TEAM_A` / `TEAM_B` |
+| **`GW_SET_SUBSCRIPTIONS`** | Inbound WAN RX (`replace_all`, `enabled`, `all_sources`, `source_nodes[]`) | Mission state or peer toggle |
+| **`GW_SET_PUBLICATIONS`** | Outbound WAN TX (`replace_all`, `enabled`, `wan_channel`, `min_separation_ms`) | Mute/EMCON, priority, or rate cap |
+| **`GW_SET_BANDWIDTH_BPS`** | Live WAN `FlowController` pacing (`bytes_per_token` + `period`) | RF link rate or congestion |
+| **`GW_GET_TOPICS`** | Current `publications[]`, `subscriptions[]`, teams & bandwidth | Orchestrator discovery & sync |
 
-> **Synchronous & application-agnostic:** Returns `accepted`, `state_revision`, `active_teams` & `async_bandwidth_bps`.
+> **Synchronous & self-describing:** Every reply returns `accepted`, `state_revision`, `active_teams`, `async_bandwidth_bps`, `publications[]` & `subscriptions[]`.
 
 ---
 
 # Runtime control: dynamic filtering
 
-The **gateway** stays application-agnostic and enforces **sender-side Content-Filtered Topics (CFTs)**; the **customer's local orchestrator** owns mission state and drives filters via `GatewayControl`:
+The **gateway** enforces **sender-side Content-Filtered Topics (CFTs)**; the **customer's local orchestrator** owns mission state and drives filters via `GatewayControl`:
 
-- **Per-team traffic isolation:** Platforms only receive peer mission and contact traffic for their assigned team (`TEAM_A`, `TEAM_B`); unassigned platforms receive no peer team traffic, updated atomically via `GW_SET_TEAMS`.
-- **Mission-state filtering (orchestrator-driven):** A declarative policy (`mission_policy.yaml`) maps application states to `GW_SET_SUBSCRIPTIONS` so **idle** platforms request only minimal data to C2 and between platforms:
+- **Per-team isolation (`GW_SET_TEAMS`):** Platforms receive peer traffic only for their assigned team (`TEAM_A` / `TEAM_B`); unassigned platforms receive zero peer team traffic.
+- **Mission-state filtering (`GW_SET_SUBSCRIPTIONS`):** Declarative policy (`mission_policy.yaml`) keeps **idle** platforms at minimal C2 and peer traffic:
 
-| Mission State (Orchestrator) | Platform-to-Platform WAN Traffic | Platform-to-C2 WAN Traffic |
+| Mission State | Platform-to-Platform WAN Traffic | Platform-to-C2 WAN Traffic |
 |---|---|---|
-| **Idle / Complete / Cancelled** | **Minimal:** C2 `Mission` & `Team` + required health only — no peer reports | **Minimal:** `PlatformStatus`, command ACKs & health only (detailed reports suppressed) |
-| **Active Mission** (`TRANSIT`, `ORBIT`, `RTB`, `HOLDING`) | Same-team peer `PlatformMissionStatus` & `ContactReport` + fleet `PlatformStatus` | C2 orchestrator enables per-platform detailed & diagnostic reports via per-source CFTs |
+| **Idle / Complete / Cancelled** | **Minimal:** C2 `Mission`, `Team` & health only — no peer reports | **Minimal:** `PlatformStatus`, command ACKs & health only |
+| **Active** (`TRANSIT`, `ORBIT`, `RTB`, `HOLDING`) | Same-team `PlatformMissionStatus`, `ContactReport` & fleet `PlatformStatus` | C2 enables per-platform detailed & debug reports via source CFTs |
 
-> **Sender-side savings:** Filtering runs at the sending gateway on typed `WanFrame` headers — idle nodes and other teams cost **zero** radio airtime for excluded topics.
+> **Sender-side savings:** Filtering runs at the sending gateway on `WanFrame` headers — excluded topics cost **zero** radio airtime.
 
 ---
 
-# Gateway monitoring output topics
+# Gateway monitoring: single LAN status topic (`GwStatus`)
 
-Each **Connext ACT Gateway** publishes four neutral DDS monitoring topics on its **local LAN** so local applications, controllers, or dashboards can observe link and gateway health:
+Each **Connext ACT Gateway** publishes **one** unified DDS status topic (**`GwStatus`**, type `RouterStatus`) on its **local LAN** (~1 Hz) so local apps, orchestrators, or dashboards subscribe once:
 
-| Output Topic | Data Type | Role & Key Fields |
+| Section in `GwStatus` | Key Fields | What it tells you |
 |---|---|---|
-| **`GwMeshStatus`** | `RouterMeshStatus` | Peer reachability (`ALIVE` / `STALE` / `DEAD`), `last_seen_delta_ms`, passive `rtt_ms`, and `peers_seen` |
-| **`GwLinkStats`** | `RouterLinkStats` | Per-channel RTPS protocol pressure: NACKs/interval, repair traffic, unacknowledged backlog, and drops |
-| **`GwStatus`** | `RouterStatus` | Active gateway state: available/configured topics (`routes`), current teams, subscriptions, topic-to-channel priority mapping, and `state_revision` |
-| **`GwDiagnostics`** | `RouterDiagnostics` | Gateway process health: CPU %, RSS memory (KiB), dispatch latency (avg/max µs), and WAN queue depths |
+| **Local state & routes** | `publications[]`, `subscriptions[]`, `active_teams`, `async_bandwidth_bps`, `state_revision` | Active TX/RX topics, channels, rates, source filters & pacing |
+| **Process health** | `process_cpu_pct`, `process_rss_kib`, `dispatch_avg_us`, `dispatch_max_us`, `wan_*_queue_depth` | Local gateway CPU, memory, dispatch latency & WAN backlog |
+| **Mesh presence (`peers[]`)** | `presence` (`ALIVE`/`STALE`/`DEAD`), `last_seen_delta_ms`, passive `rtt_ms`, remote `RouterHealth` | Peer reachability, RTT, and remote process-health scalars |
+| **Protocol pressure (`link_stats[]`)** | Per-peer & per-channel RTPS NACKs, repairs, uncommitted backlog, and drops | Quantified RF link degradation without guesswork |
 
-> **Zero WAN overhead:** all four monitoring topics stay strictly on the local LAN and are never forwarded across the radio.
+> **Minimal WAN footprint:** `GwStatus` stays strictly on the LAN; remote process-health scalars (~24 B) piggyback inside `RouterHealth` instead of a separate WAN diagnostics topic.
 
 ---
 
@@ -153,7 +152,7 @@ The gateway tracks peer reachability and round-trip latency **without finite wri
 
 # Using protocol stats for calibrated link health
 
-The gateway exposes real RTPS reliability metrics in **`GwLinkStats`** so link degradation is quantified from protocol pressure rather than guesswork:
+The gateway exposes real RTPS reliability metrics inside **`GwStatus.link_stats[]`** so link degradation is quantified from protocol pressure rather than guesswork:
 
 | Health Tier | Calibrated Default Trigger (any metric) | Operational Meaning & Adaptation |
 |---|---|---|

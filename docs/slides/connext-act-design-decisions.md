@@ -66,7 +66,7 @@ Earlier prototypes sent typed DDS unions over the WAN. Moving to a fixed binary 
 | **Adding a new user topic** | Edit central IDL/XML, rebuild every gateway. | **Zero WAN schema changes** — local apps keep their own types. |
 | **Sender-side filtering** | Works on header + payload. | **Still works** — routing metadata (`original_topic`, `audience`, `source_id`) stays in the typed outer header. |
 | **Wire efficiency** | Uncompressed CDR. | **ZLIB compression** shrinks structured payloads; `MASK_NONE` keeps WAN discovery minimal. |
-| **Custom-topic monitoring** | Blocked for non-ACT bindings. | **Full monitoring unlocked** (`GwMeshStatus`, `GwLinkStats`, RTT, `RouterConfig`, `GwDiagnostics`). |
+| **Custom-topic monitoring** | Blocked for non-ACT bindings. | **Single unified LAN topic (`GwStatus`)** carrying local state, process health, `peers[]`, `link_stats[]`, and RTT. |
 
 > **Key insight:** Binary on the WAN does **not** mean giving up DDS filtering — the outer envelope stays typed so Connext still filters at the sender before packets hit the radio.
 
@@ -94,7 +94,7 @@ Why we measure reachability at the **platform/gateway** level instead of per-end
 | **Writer-side CFT filtering** | **Disabled** in Connext 7.7 when finite lease is set. | **Fully active** — sender suppresses unwanted data. |
 | **False alarms under RF loss** | Brief packet bursts trip endpoint loss rapidly. | **Two-stage timer:** `10 s` deadline → `STALE`; `300 s` `WAN_TIMEOUT_SEC` → `DEAD`. |
 | **Round-trip delay (RTT)** | Not measured. | **Passive RTT** piggybacked on existing 5 s `RouterHealth` heartbeats (zero extra probe packets). |
-| **Delivery pressure & thresholds** | Hidden inside protocol layer. | Exposed via **`GwLinkStats`** + calibrated **`GwLinkThresholds`** (`TRANSIENT_LOCAL`). |
+| **Delivery pressure & thresholds** | Hidden inside protocol layer. | Exposed via **`GwStatus.link_stats[]`** + calibrated **`GwLinkThresholds`** (`TRANSIENT_LOCAL`). |
 
 > **Design principle:** Report **presence**, **RTT**, and **delivery pressure** as three separate facts rather than one ambiguous health score.
 
@@ -105,10 +105,10 @@ Why we measure reachability at the **platform/gateway** level instead of per-end
 How we avoid split-brain when C2 and platforms disconnect for minutes at a time:
 
 1. **C2 never mutates a remote gateway over the WAN.** Instead, C2 publishes desired `Team` assignments on **`High_State`** (`RELIABLE` + `TRANSIENT_LOCAL`).
-2. **Each gateway exposes a LAN-only Connext Request-Reply service (`GatewayControl`):**
-   - `GW_SET_TEAMS` / `GW_SET_SUBSCRIPTIONS` / `GW_SET_SOURCE_SUBSCRIPTIONS` — atomically update team tags, node-wide RX topics, and per-source CFT filters.
-   - `GW_SET_PUBLICATIONS` / `GW_SET_TOPIC_PRIORITY` / `GW_SET_BANDWIDTH_BPS` — mute/enable TX topics, change `High_*`/`Low_*` priority, and adapt live pacing budget.
-3. **Customer-example local orchestrators (`platform_gw_control.py` on platforms + `c2_gw_control.py` on C2):** Own application mission state (`mission_policy.yaml`), discover routes via `GW_GET_AVAILABLE_TOPICS`, and call `GatewayControl` via `rti.rpc.Requester` — keeping the gateway 100% application-agnostic.
+2. **Each gateway exposes a LAN-only Connext Request-Reply service (`GatewayControl`, 5-op discriminated union):**
+   - `GW_SET_TEAMS` / `GW_SET_SUBSCRIPTIONS` — atomically update team tags, node-wide RX topics, and per-source CFT filters (`replace_all` or patch).
+   - `GW_SET_PUBLICATIONS` / `GW_SET_BANDWIDTH_BPS` — mute/enable TX topics, switch `High_*`/`Low_*` channel priority, cap TX rate (`min_separation_ms`), and adapt live WAN pacing.
+3. **Customer-example local orchestrators (`platform_gw_control.py` on platforms + `c2_gw_control.py` on C2):** Own application mission state (`mission_policy.yaml`), discover routes via `GW_GET_TOPICS`, and call `GatewayControl` via `rti.rpc.Requester` — keeping the gateway 100% application-agnostic.
 
 > **Payoff:** When a platform restarts mid-mission, `High_State` + `lan_state` replay its team automatically — no C2 resend required (verified live across **6/6 simultaneous restarts in 18.0 s**).
 

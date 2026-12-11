@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
   <title id="title">Connext ACT Gateway Control and Monitoring Interface</title>
-  <desc id="desc">Block diagram showing the LAN-only boundary between customer-owned orchestrators and local apps on the left and the application-agnostic Connext ACT Gateway on the right, with GatewayControl RPC requests flowing into the gateway and GwStatus, GwMeshStatus, GwLinkStats, and GwDiagnostics flowing out, while only the 6 shared WAN channels cross the radio.</desc>
+  <desc id="desc">Block diagram showing the LAN-only boundary between customer-owned orchestrators and local apps on the left and the application-agnostic Connext ACT Gateway on the right, with 1 LAN input service (5-op GatewayControl RPC) flowing into the gateway and 1 unified LAN output topic (GwStatus) flowing out, while only the 6 shared WAN channels and compact RouterHealth cross the radio.</desc>
   <defs>
     <marker id="arrow-blue" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
@@ -59,23 +59,22 @@
   <!-- CENTER TOP: Control RPCs (Orchestrator -> Gateway) -->
   <path d="M 300 128 H 344" class="arrow-o"/>
   <rect x="352" y="48" width="468" height="162" rx="10" class="ctrl-card"/>
-  <text x="368" y="71" class="left heading-orange">Control In: GatewayControl RPC (LAN Request-Reply)</text>
-  <text x="368" y="94" class="left"><tspan class="mono-orange">GW_SET_TEAMS</tspan><tspan class="small">  · team audience tags &amp; team CFTs</tspan></text>
-  <text x="368" y="115" class="left"><tspan class="mono-orange">GW_SET_SUBSCRIPTIONS / SOURCE</tspan><tspan class="small">  · RX topic &amp; source CFTs</tspan></text>
-  <text x="368" y="136" class="left"><tspan class="mono-orange">GW_SET_PUBLICATIONS</tspan><tspan class="small">  · TX mute / enable live</tspan></text>
-  <text x="368" y="157" class="left"><tspan class="mono-orange">GW_SET_TOPIC_MIN_SEPARATION</tspan><tspan class="small">  · TX rate (TimeBasedFilter)</tspan></text>
-  <text x="368" y="178" class="left"><tspan class="mono-orange">GW_SET_TOPIC_PRIORITY / BANDWIDTH</tspan><tspan class="small">  · channel &amp; pacing</tspan></text>
-  <text x="368" y="199" class="left"><tspan class="mono-orange">GW_GET_AVAILABLE_TOPICS</tspan><tspan class="small">  · discover TX/RX, filters &amp; rates</tspan></text>
+  <text x="368" y="72" class="left heading-orange">Control In: GatewayControl RPC (5-Op Union, LAN)</text>
+  <text x="368" y="99" class="left"><tspan class="mono-orange">GW_SET_TEAMS</tspan><tspan class="small">  · team audience tags &amp; team CFTs</tspan></text>
+  <text x="368" y="123" class="left"><tspan class="mono-orange">GW_SET_SUBSCRIPTIONS</tspan><tspan class="small">  · RX enabled, sources, replace_all</tspan></text>
+  <text x="368" y="147" class="left"><tspan class="mono-orange">GW_SET_PUBLICATIONS</tspan><tspan class="small">  · TX mute, channel &amp; rate (ms)</tspan></text>
+  <text x="368" y="171" class="left"><tspan class="mono-orange">GW_SET_BANDWIDTH_BPS</tspan><tspan class="small">  · live WAN token-bucket pacing</tspan></text>
+  <text x="368" y="195" class="left"><tspan class="mono-orange">GW_GET_TOPICS</tspan><tspan class="small">  · discover publications[] &amp; subscriptions[]</tspan></text>
   <path d="M 820 128 H 864" class="arrow-o"/>
 
-  <!-- CENTER BOTTOM: Status Topics (Gateway -> Orchestrator) -->
+  <!-- CENTER BOTTOM: Status Topic (Gateway -> Orchestrator) -->
   <path d="M 872 280 H 828" class="arrow-b"/>
   <rect x="352" y="222" width="468" height="124" rx="10" class="stat-card"/>
-  <text x="368" y="245" class="left heading-blue">Status Out: Monitoring Topics (LAN-Only DDS)</text>
-  <text x="368" y="268" class="left"><tspan class="mono">GwStatus</tspan><tspan class="small">  · teams, subs, pubs, bandwidth &amp; state_revision</tspan></text>
-  <text x="368" y="289" class="left"><tspan class="mono">GwMeshStatus</tspan><tspan class="small">  · peer ALIVE/STALE/DEAD, RTT, remote CFTs</tspan></text>
-  <text x="368" y="310" class="left"><tspan class="mono">GwLinkStats</tspan><tspan class="small">  · RTPS NACKs, repairs, backlog &amp; drops</tspan></text>
-  <text x="368" y="331" class="left"><tspan class="mono">GwDiagnostics</tspan><tspan class="small">  · CPU %, RSS, latency &amp; queue depths</tspan></text>
+  <text x="368" y="246" class="left heading-blue">Status Out: 1 Unified LAN Topic — GwStatus</text>
+  <text x="368" y="272" class="left"><tspan class="mono">publications / subscriptions</tspan><tspan class="small"> · teams, rates &amp; pacing</tspan></text>
+  <text x="368" y="295" class="left"><tspan class="mono">peers[]</tspan><tspan class="small"> · ALIVE/STALE/DEAD, RTT &amp; peer health</tspan></text>
+  <text x="368" y="318" class="left"><tspan class="mono">link_stats[]</tspan><tspan class="small"> · RTPS NACKs, repairs, backlog &amp; drops</tspan></text>
+  <text x="368" y="338" class="left"><tspan class="mono">process health</tspan><tspan class="small"> · CPU %, RSS, dispatch µs &amp; queues</tspan></text>
   <path d="M 352 280 H 308" class="arrow-b"/>
 
   <!-- RIGHT: RTI Product Gateway -->

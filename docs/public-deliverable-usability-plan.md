@@ -201,7 +201,7 @@ truth:
      and artificial caps from `GatewayModel`, `GatewayProcessor`, `GatewayMonitor`, and `run.py`.
    - Generalized `GatewayControl` LAN Request-Reply RPCs (`GW_SET_TEAMS`,
      `GW_SET_SUBSCRIPTIONS`, `GW_SET_SOURCE_SUBSCRIPTIONS`, `GW_SET_PUBLICATIONS`,
-     `GW_SET_TOPIC_PRIORITY`, `GW_SET_BANDWIDTH_BPS`, `GW_SET_TOPIC_MIN_SEPARATION`,
+     `GW_SET_TOPIC_PRIORITY`, `GW_SET_BANDWIDTH_BPS`, `GW_SET_TOPIC_RATE`,
      `GW_GET_AVAILABLE_TOPICS`) and added first-class state fields (`active_teams`,
      `active_subscriptions`, `active_publications`, `async_bandwidth_bps`) on `RouterStatus`.
    - Added `harness_v2/config/mission_policy.yaml` + `harness_v2/scripts/gw_orchestrator_policy.py`
@@ -250,6 +250,21 @@ truth:
   (`router/run_tests.sh`), live `test_native_six_topic_custom_with_monitoring` E2E
   (sender-side CFT `pushed_samples == 0`, `256 kbps` bandwidth, `500 ms` TimeBasedFilter),
   8/8 `test_native_routing_config.py`, and 5/5 `test_mesh_launcher.py` all passed.
+
+### Target Simplified Public Interface (Agreed for Next Session)
+Before packaging into `references/public_deliverable`, simplify the LAN gateway surface to **1 Control Service + 1 Status Topic** and remove `GwDiagnostics` from the WAN:
+
+1. **Control In — 1 LAN Request-Reply Service (`GatewayControl`, 5 ops, discriminated `union`):**
+   - `GW_SET_PUBLICATIONS` (`sequence<GatewayPublication>`, `replace_all`): controls TX mute/unmute (`enabled`), channel/priority (`wan_channel`, `""` = unchanged, pattern-locked), and LAN `TimeBasedFilter` rate cap (`int32 min_separation_ms`, `-1` = unchanged, `0` = full rate, `>0` = ms) in one atomic RPC.
+   - `GW_SET_SUBSCRIPTIONS` (`sequence<GatewaySubscription>`, `replace_all`): controls RX subscribe/unsubscribe (`enabled`) and node-wide (`all_sources`) vs. per-source (`source_nodes[]`) sender-side CFTs.
+   - `GW_SET_TEAMS` (`sequence<string> teams`): active team tags & team CFTs.
+   - `GW_SET_BANDWIDTH_BPS` (`uint32 bandwidth_bps`): live shared token-bucket pacing budget.
+   - `GW_GET_TOPICS`: returns `publications[]`, `subscriptions[]`, `active_teams[]`, `async_bandwidth_bps` using the exact same structs.
+2. **Status Out — 1 LAN DDS Topic (`GwStatus`, type `GatewayStatus`, keyed by `node`, `RELIABLE + TRANSIENT_LOCAL + KEEP_LAST(1)`):**
+   - Consolidates `GwStatus`, `GwMeshStatus`, `GwLinkStats`, and `GwDiagnostics` into one coherent ~1 Hz (plus on-change) snapshot reusing `GatewayPublication` and `GatewaySubscription`.
+3. **WAN Internal Traffic — `RouterHealth` & `RouterConfig` only:**
+   - Remove `GwDiagnostics` from WAN routing; fold the 6 scalar process-health fields (`process_cpu_pct`, `process_rss_kib`, `dispatch_avg_us`, `dispatch_max_us`, `wan_writer_queue_depth`, `wan_reader_queue_depth` — ~24–32 bytes) directly into `RouterHealth`.
+4. *(Note: working tree currently has an uncommitted `GW_SET_TOPIC_MIN_SEPARATION` → `GW_SET_TOPIC_RATE` rename; supersede or revert it when implementing the 5-op API above.)*
 
 ### Next Steps for New Session
 1. Review and commit/push the uncommitted working tree (note: commit/push
