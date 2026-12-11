@@ -132,6 +132,17 @@ class DashboardUiE2ETests(unittest.TestCase):
         )
         platform30_id = next(n for n in node_ids if "Platform_30" in n)
 
+        # Verify every live platform reports IDLE or Mission (never Unknown)
+        inv = _api_get("/api/mission_inventory")
+        for boat in inv.get("platforms") or []:
+            if boat.get("presence") == "PRESENCE_ALIVE":
+                phase = (boat.get("mission") or {}).get("phase") or (boat.get("mission") or {}).get("navigation_state")
+                self.assertIn(
+                    phase,
+                    {"IDLE", "COMPLETE", "CANCELLED", "Init", "TRANSIT", "ORBIT", "RTB", "HOLDING"},
+                    f"Alive platform {boat.get('platform')} missing known mission phase: {boat.get('mission')}",
+                )
+
         # Direct & Relayed link toggles
         for checkbox_id in ("#toggle-direct-links", "#toggle-relayed-links"):
             cb = self.page.locator(checkbox_id)
@@ -176,7 +187,17 @@ class DashboardUiE2ETests(unittest.TestCase):
             }"""
         )
         if has_edge:
-            self.page.wait_for_timeout(400)
+            self.page.wait_for_timeout(500)
+            # Verify stacked per-channel cards render with zero horizontal overflow
+            self.assertGreater(
+                self.page.locator("#edge-detail .edge-topic-card").count(),
+                0,
+                "Expected per-channel .edge-topic-card entries in Link Stats panel",
+            )
+            overflow = self.page.evaluate(
+                "() => { const el = document.getElementById('edge-detail'); return el.scrollWidth - el.clientWidth; }"
+            )
+            self.assertLessEqual(overflow, 2, f"Link Stats panel overflowed horizontally by {overflow}px")
             activity_tab = self.page.locator('button.ed-tab[data-ed-tab="activity"]')
             if activity_tab.is_visible():
                 activity_tab.click()
@@ -193,6 +214,36 @@ class DashboardUiE2ETests(unittest.TestCase):
                 "#edge-detail-panel remained visible after switching away from Graph tab",
             )
             self._switch_tab("mesh")
+
+        # Verify edge right-click context menu opens with EMANE presets and hides vis-tooltip
+        edge_mid = self.page.evaluate(
+            """(pid) => {
+                const net = window.__network;
+                if (!net) return null;
+                net.fit({ animation: false });
+                const p1 = net.getPositions(['Control_20'])['Control_20'];
+                const p2 = net.getPositions([pid])[pid];
+                if (!p1 || !p2) return null;
+                const dom = net.canvasToDOM({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+                const rect = document.querySelector('#graph canvas').getBoundingClientRect();
+                return { x: rect.left + dom.x, y: rect.top + dom.y };
+            }""",
+            platform30_id,
+        )
+        if edge_mid:
+            self.page.mouse.click(edge_mid["x"], edge_mid["y"], button="right")
+            self.page.wait_for_timeout(400)
+            edge_menu = self.page.locator("#ctx-menu")
+            if edge_menu.is_visible():
+                menu_text = edge_menu.inner_text()
+                self.assertIn("Restore link", menu_text)
+                self.assertIn("Inspect link", menu_text)
+                visible_tooltips = self.page.evaluate(
+                    "() => Array.from(document.querySelectorAll('.vis-tooltip')).filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').length"
+                )
+                self.assertEqual(visible_tooltips, 0, "vis-tooltip remained visible over edge context menu")
+                self.page.keyboard.press("Escape")
+                self.page.wait_for_timeout(200)
 
         # Verify Restart All button is visible and enabled
         self.assertTrue(self.page.locator("#restart-all-platforms").is_visible())
@@ -239,7 +290,17 @@ class DashboardUiE2ETests(unittest.TestCase):
         menu = self.page.locator("#ctx-menu")
         self.assertTrue(menu.is_visible())
         menu.locator("details.requested-topics summary").click()
-        self.page.wait_for_timeout(800)
+        self.page.wait_for_timeout(900)
+        # Verify #ctx-menu stays clamped inside viewport after expanding Requested topics
+        bounds = self.page.evaluate(
+            "() => { const r = document.getElementById('ctx-menu').getBoundingClientRect(); return { top: r.top, bottom: r.bottom, vh: window.innerHeight }; }"
+        )
+        self.assertGreaterEqual(bounds["top"], 48)
+        self.assertLessEqual(bounds["bottom"], bounds["vh"], f"#ctx-menu clipped below viewport: {bounds}")
+        # Verify live WAN filter verification text is shown (not 'C2 router identity unavailable')
+        menu_text = menu.inner_text()
+        self.assertIn("WAN filter verified on", menu_text)
+        self.assertNotIn("C2 router identity unavailable", menu_text)
         detail_cb = menu.locator(
             'label:has-text("PlatformDetailStatus") input[type="checkbox"]'
         ).first
@@ -298,11 +359,36 @@ class DashboardUiE2ETests(unittest.TestCase):
         self.page.locator("#mission-map-reset").click()
         self.page.wait_for_timeout(200)
 
-        # Select a boat in #mission-inventory, then plan/validate/Go/RTB/Cancel/Clear
+        # Verify Mission map labels do not overlap zoom controls or attribution
+        map_layout = self.page.evaluate(
+            """() => {
+                const ctrl = document.getElementById('mission-map-controls')?.getBoundingClientRect();
+                const scale = document.getElementById('mission-map-scale')?.getBoundingClientRect();
+                const texts = Array.from(document.querySelectorAll('#mission-map svg text'));
+                const ocean = texts.find(t => t.textContent.includes('PACIFIC OCEAN'))?.getBoundingClientRect();
+                const attr = texts.find(t => t.textContent.includes('Natural Earth'))?.getBoundingClientRect();
+                return { ctrl, scale, ocean, attr };
+            }"""
+        )
+        if map_layout["ctrl"] and map_layout["ocean"]:
+            self.assertGreater(map_layout["ocean"]["top"], map_layout["ctrl"]["bottom"] - 2)
+        if map_layout["scale"] and map_layout["attr"]:
+            self.assertLess(map_layout["scale"]["bottom"], map_layout["attr"]["top"] + 2)
+
+        # Select a boat in #mission-inventory, verify right-click #mission-context menu, then plan/validate/Go/RTB/Cancel/Clear
         boat = self.page.locator("#mission-inventory [role='option'], #mission-inventory button").first
         if boat.count() > 0 and boat.is_visible():
             boat.click()
             self.page.wait_for_timeout(300)
+            mbox = self.page.locator("#mission-map").bounding_box()
+            if mbox:
+                self.page.mouse.click(mbox["x"] + mbox["width"] * 0.45, mbox["y"] + mbox["height"] * 0.45, button="right")
+                self.page.wait_for_timeout(300)
+                mctx = self.page.locator("#mission-context")
+                if mctx.is_visible():
+                    self.assertIn("Assign to Alpha", mctx.inner_text())
+                    self.page.keyboard.press("Escape")
+                    self.page.wait_for_timeout(200)
         create_btn = self.page.locator("#mission-create")
         if create_btn.is_visible() and create_btn.is_enabled():
             create_btn.click()
@@ -343,9 +429,18 @@ class DashboardUiE2ETests(unittest.TestCase):
         self._switch_tab("delivery")
         self.page.wait_for_timeout(1200)
 
-        # Verify table rows exist and definitions box renders
+        # Verify table rows exist and Configured WAN QoS sidebar groups WAN Channels vs LAN Topics
         rows_count = self.page.locator("#delivery-panel tbody tr").count()
         self.assertGreater(rows_count, 0, "Delivery tab table has no rows")
+        group_headers = self.page.locator("#delivery-panel .delivery-config-group").all_inner_texts()
+        self.assertTrue(
+            any("WAN CHANNELS" in h.upper() for h in group_headers),
+            f"Expected WAN Channels sidebar group header, got {group_headers}",
+        )
+        self.assertTrue(
+            any("MAPPED LAN TOPICS" in h.upper() for h in group_headers),
+            f"Expected Mapped LAN Topics sidebar group header, got {group_headers}",
+        )
 
         # Open Topics <details> dropdown and exercise Select all / Clear buttons
         self.page.locator("#delivery-topic-filter-label").click()

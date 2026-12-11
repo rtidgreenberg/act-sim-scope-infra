@@ -165,7 +165,7 @@ class PassiveRttJsonTests(unittest.TestCase):
 
         expected_mesh = {
             "observer_node": "Control_20",
-            "observer_router": "Control_20/router",
+            "observer_router": "router",
             "state_revision": 1,
             "peers": gw_status["peers"],
             "observer_health": {},

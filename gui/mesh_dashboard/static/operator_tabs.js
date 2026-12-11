@@ -192,7 +192,17 @@
     deliveryConfigTopics.replaceChildren();
     if (!deliveryConfig.available) return;
     const duration = value => value === null ? "Infinite" : `${value} s`;
-    for (const topic of topics) {
+    const wanChannels = new Set(["High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"]);
+    const groups = [
+      ["WAN Channels (6)", topics.filter(t => wanChannels.has(t))],
+      ["Mapped LAN Topics", topics.filter(t => !wanChannels.has(t))],
+    ].filter(([, list]) => list.length > 0);
+    for (const [heading, groupTopics] of groups) {
+      const h = document.createElement("div");
+      h.className = "delivery-config-group";
+      h.textContent = heading;
+      deliveryConfigTopics.appendChild(h);
+      for (const topic of groupTopics) {
       const details = document.createElement("details");
       details.open = selectedTopics !== null && topics.length <= 2;
       const summary = document.createElement("summary");
@@ -250,6 +260,7 @@
         details.appendChild(section);
       }
       deliveryConfigTopics.appendChild(details);
+      }
     }
   }
 

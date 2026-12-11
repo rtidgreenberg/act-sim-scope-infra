@@ -453,10 +453,8 @@ class DdsBridge:
                 sample = json.loads(data.to_json())
                 target_node = sample.get("target_node") or sample.get("observer_node", "?")
                 target_router = sample.get("target_router") or ""
-                observer_router = (
-                    sample.get("observer_router")
-                    or (f"{target_node}/{target_router}" if target_router else target_node)
-                )
+                observer_router = sample.get("observer_router") or target_router or target_node
+                full_router_id = f"{target_node}/{target_router}" if target_router else observer_router
                 mesh_sample = {
                     "observer_node": target_node,
                     "observer_router": observer_router,
@@ -474,7 +472,7 @@ class DdsBridge:
                     self.mesh_updated_at[target_node] = now_ms
                 if "process_rss_kib" in sample:
                     self.record_router_diagnostics({
-                        "router": observer_router,
+                        "router": full_router_id,
                         "send_timestamp": int(time.time_ns()),
                         "state_revision": sample.get("state_revision", 0),
                         "process_cpu_pct": sample.get("process_cpu_pct", 0.0),

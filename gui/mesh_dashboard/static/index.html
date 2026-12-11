@@ -12,7 +12,7 @@
            font-size: 20px; font-weight: 700; white-space: nowrap; }
   #title .brand-connext { color: #ffffff; }
   #title .brand-mesh { color: #ed8b00; letter-spacing: 0.05em; display: inline; }
-  #title .brand-a { height: 0.72em; width: 0.80em; margin-right: 0.03em; vertical-align: baseline; display: inline-block; }
+
   #app-tabs { position: fixed; top: 0; left: 240px; z-index: 12; display: flex; height: 52px;
                max-width: calc(100vw - 240px); overflow-x: auto; box-sizing: border-box;
                background: #1c222c; border-bottom: 1px solid #2c3542; }
@@ -77,10 +77,22 @@
   .activity-entry.warn .activity-value { color: #e0b84d; }
   .activity-entry.bad .activity-value { color: #e6553a; }
   .activity-entry .activity-meta { margin-top: 3px; color: #8a94a6; font-size: 11px; }
-  #edge-detail-panel { position: fixed; top: 98px; left: 12px; z-index: 11; width: 340px;
+  #edge-detail-panel { position: fixed; top: 98px; left: 12px; z-index: 11; width: 430px;
             max-width: calc(100vw - 24px); box-sizing: border-box; display: none;
             background: #1c222c; border: 1px solid #2c3542; border-radius: 6px;
             font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,0.4); }
+  .edge-topic-cards { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+  .edge-topic-card { background: #14181f; border: 1px solid #283240; border-radius: 5px; padding: 7px 9px; }
+  .edge-topic-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 5px; }
+  .edge-topic-card-head strong { color: #e6e8eb; font-size: 12px; }
+  .edge-topic-card-head span { color: #8a94a6; font-size: 11px; }
+  .edge-topic-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; font-size: 11px; }
+  .edge-topic-metric { display: flex; justify-content: space-between; gap: 4px; }
+  .edge-topic-metric .mk { color: #8a94a6; }
+  .edge-topic-metric .mv { color: #d8dee9; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .edge-topic-metric.warn .mv { color: #f59e0b; }
+  .edge-topic-extra { margin-top: 4px; padding-top: 4px; border-top: 1px solid #202733; color: #8a94a6; font-size: 10.5px; display: flex; justify-content: space-between; gap: 8px; }
+  .delivery-config-group { margin: 10px 0 4px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: #7dd3fc; }
   #edge-detail-panel .ed-header { padding: 8px 12px; display: flex; justify-content: space-between;
             color: #e6e8eb; font-weight: 600; border-bottom: 1px solid #2c3542; }
   #edge-detail-panel .ed-close { cursor: pointer; color: #8a94a6; font-size: 16px; line-height: 1; }
@@ -155,7 +167,8 @@
                           word-break: break-all; padding-right: 16px; }
   #detail .detail-note { color: #a7b0c0; line-height: 1.5; }
   #detail .platform-sample { white-space: pre-wrap; overflow-wrap: anywhere; }
-  #ctx-menu { max-height: 48vh; max-width: min(295px, 98vw); overflow: auto; }
+  #ctx-menu { max-height: calc(100vh - 96px); max-width: min(310px, 98vw); overflow-y: auto; }
+  body:has(#ctx-menu[style*="display: block"]) .vis-tooltip { display: none !important; }
   #ctx-menu .requested-topics, #ctx-menu .topic-feedback {
     padding: 3px 14px; overflow-wrap: anywhere; }
   #ctx-menu:has(.requested-topics[open]) { width: 295px; scrollbar-gutter: stable; }
@@ -389,7 +402,7 @@
     border: 1px solid #3676a0; border-radius: 4px; padding: 6px; font: inherit; }
   .mission-scenario-bar button:disabled { opacity: .4; }
   #mission-scenario-status { color: #e3b2ad; }
-  #mission-map-scale { position: absolute; bottom: 18px; left: 20px; width: 100px;
+  #mission-map-scale { position: absolute; bottom: 42px; left: 20px; width: 100px;
     border-top: 2px solid #b1c5c8; padding-top: 4px; color: #b1c5c8; text-align: center; pointer-events: none; }
   .mission-cluster { cursor: zoom-in; }
   body[data-active-tab="mission"] #mission-panel { display: flex; flex-direction: column; }
@@ -570,7 +583,7 @@
 </style>
 </head>
 <body>
-<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh" aria-label="ACT"><svg class="brand-a" viewBox="0 0 18 16" aria-hidden="true"><polygon points="7.1,0 10.9,0 18,16 14.2,16 9,4.0 3.8,16 0,16" fill="currentColor"/></svg>CT</span></div>
+<div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh">ACT</span></div>
 <nav id="app-tabs" aria-label="Operator workspace">
   <button type="button" data-tab="mesh" aria-selected="true">Graph</button>
   <button type="button" data-tab="mission" aria-selected="false">Mission</button>
@@ -969,11 +982,11 @@
 <script src="vendor/vis-network.min.js"></script>
 <script src="traffic_rates.js?v=20261209-10s-avg"></script>
 <script src="platform_restart.js?v=20261209-concurrent-restart-all-v3"></script>
-<script src="mesh_graph.js?v=20261210-edge-detail-hide-v1"></script>
+  <script src="mesh_graph.js?v=20261211-ui-polish-v1"></script>
 <script src="traffic_chart.js?v=20261209-10s-smooth-v3"></script>
-  <script src="operator_tabs.js?v=20261208-gw-topics-v1"></script>
+  <script src="operator_tabs.js?v=20261211-ui-polish-v1"></script>
 <script src="config_tab.js?v=20261210-5op-union-v1"></script>
 <script src="mission_map.js?v=20261103-coast-v1"></script>
-<script src="mission.js?v=20261112-boat-selection-v1"></script>
+  <script src="mission.js?v=20261211-ui-polish-v1"></script>
 </body>
 </html>

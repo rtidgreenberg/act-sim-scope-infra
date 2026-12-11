@@ -104,7 +104,7 @@
     background.appendChild(element("path", {
       d: map.landPath(), fill: "#070a0b", stroke: "#526164", "stroke-width": 1.5, "fill-rule": "evenodd",
     }));
-    background.appendChild(element("text", { x: 30, y: 40, fill: "#859599", "font-size": 16 }, "PACIFIC OCEAN"));
+    background.appendChild(element("text", { x: 30, y: 86, fill: "#859599", "font-size": 16 }, "PACIFIC OCEAN"));
     const city = map.project([32.7157, -117.1611]);
     background.appendChild(element("text", { x: city.x, y: city.y - 24, fill: "#859599", "font-size": 16 }, "SAN DIEGO"));
     const base = element("g", { class: "mission-base", transform: `translate(${city.x} ${city.y})` });

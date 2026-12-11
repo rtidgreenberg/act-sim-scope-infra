@@ -184,9 +184,10 @@
   const nodeRates = new Map(); // node name -> capture-time DDS rate history
   function reportedMissionState(node) {
     const view = topicViews.get(node.id);
-    if (view) return missionLabel(view.snapshot?.mission_state);
+    if (view && view.snapshot?.mission_state) return missionLabel(view.snapshot.mission_state);
     if (node.presence !== "PRESENCE_ALIVE") return "Unknown";
-    const phase = node.health?.receive_state;
+    const boat = missionFleet.get(node.id);
+    const phase = boat?.mission?.phase || boat?.mission?.navigation_state || node.health?.receive_state;
     if (["TRANSIT", "ORBIT", "RTB", "HOLDING"].includes(phase)) return "Mission";
     if (["IDLE", "COMPLETE", "CANCELLED", "Init"].includes(phase)) return "Idle";
     return "Unknown";
@@ -1290,18 +1291,29 @@
       });
     });
     if (!topicRows.length) {
-      return `<div class="edge-detail-empty">Per-topic link counters have not arrived on GwLinkStats yet.</div>`;
+      return `<div class="edge-detail-empty">Per-topic link counters have not arrived on GwStatus yet.</div>`;
     }
 
-    const body = topicRows.map((row) => {
-      const cells = [...[row.samples, row.nacks, row.repair, row.duplicates, row.heartbeats, row.uncommitted].map(formatCount), row.fragments, row.readerLost];
-      return `<tr><td title="${escHtml(row.topic)} · ${escHtml(row.endpoint)}">${escHtml(row.topic)}<br>${escHtml(row.endpoint)}</td>` +
-        cells.map((value) => `<td title="${escHtml(value)}">${escHtml(value)}</td>`).join("") + `</tr>`;
+    const metric = (label, value, warn = false) =>
+      `<div class="edge-topic-metric${warn ? " warn" : ""}"><span class="mk">${label}</span><span class="mv">${escHtml(formatCount(value))}</span></div>`;
+    const cards = topicRows.map((row) => {
+      const extra = [];
+      if (row.fragments !== "—") extra.push(`<span>Frags RX/drop/NACK: ${escHtml(row.fragments)}</span>`);
+      if (row.readerLost !== "—") extra.push(`<span>Lost: ${escHtml(row.readerLost)}</span>`);
+      return `<div class="edge-topic-card">` +
+        `<div class="edge-topic-card-head"><strong>${escHtml(row.topic)}</strong><span>${escHtml(row.endpoint)}</span></div>` +
+        `<div class="edge-topic-metrics">` +
+          metric("Samples", row.samples) +
+          metric("NACKs", row.nacks, row.nacks > 0) +
+          metric("Repair", row.repair, row.repair > 0) +
+          metric("HB", row.heartbeats) +
+          metric("Backlog", row.uncommitted, row.uncommitted > 0) +
+          metric("Dups", row.duplicates, row.duplicates > 0) +
+        `</div>` +
+        (extra.length ? `<div class="edge-topic-extra">${extra.join("")}</div>` : "") +
+      `</div>`;
     }).join("");
-    return `<div class="edge-table-controls">Columns: <button type="button" data-pan="-1" aria-label="Scroll columns left">← Left</button> <button type="button" data-pan="1" aria-label="Scroll columns right">Right →</button></div>` +
-      `<div class="edge-detail-table-scroll" tabindex="0" role="region" aria-label="Per-topic counters; scroll horizontally for all columns">` +
-      `<table class="edge-detail-table"><thead><tr><th>Topic</th><th>Samples</th><th>NACK</th><th>Repair</th><th>Duplicates</th><th>HB</th>` +
-      `<th>Uncommitted</th><th title="RTPS fragments received / dropped / fragment NACKs sent">Fragments<br>RX / drop / NACK</th><th title="Cumulative for this reader since creation, not loss from the selected peer">Reader lost (all senders)</th></tr></thead><tbody>${body}</tbody></table></div>`;
+    return `<div class="edge-topic-cards">${cards}</div>`;
   }
 
   edgeDetailEl.addEventListener("click", (event) => {
@@ -2414,13 +2426,15 @@
     });
     ctxMenu.appendChild(inspect);
 
-    ctxMenu.style.left = `${Math.max(0, Math.min(pageX, window.innerWidth - 260))}px`;
-    ctxMenu.style.top = `${Math.max(0, Math.min(pageY, window.innerHeight - 260))}px`;
+    document.querySelectorAll(".vis-tooltip").forEach(el => { el.style.visibility = "hidden"; });
+    ctxMenu.style.left = `${Math.max(0, Math.min(pageX, window.innerWidth - 280))}px`;
+    ctxMenu.style.top = `${Math.max(56, Math.min(pageY, window.innerHeight - 300))}px`;
     ctxMenu.style.display = "block";
   }
 
   network.on("oncontext", (params) => {
     params.event.preventDefault();
+    document.querySelectorAll(".vis-tooltip").forEach(el => { el.style.visibility = "hidden"; });
     const nodeId = network.getNodeAt(params.pointer.DOM);
     if (!nodeId) {
       const edgeId = network.getEdgeAt(params.pointer.DOM);
@@ -2454,9 +2468,18 @@
     }
     syncTopicViews(true);
     renderRequestedTopics(nodeId);
-    ctxMenu.style.left = `${Math.max(0, Math.min(params.event.pageX, window.innerWidth - 300))}px`;
-    ctxMenu.style.top = `${Math.max(0, Math.min(params.event.pageY, window.innerHeight / 2))}px`;
+    const clampCtxMenu = () => {
+      const rect = ctxMenu.getBoundingClientRect();
+      const maxTop = Math.max(56, window.innerHeight - rect.height - 36);
+      const curTop = parseFloat(ctxMenu.style.top) || params.event.pageY;
+      ctxMenu.style.top = `${Math.max(56, Math.min(curTop, maxTop))}px`;
+    };
+    ctxMenu.style.left = `${Math.max(8, Math.min(params.event.pageX, window.innerWidth - 320))}px`;
+    ctxMenu.style.top = `${Math.max(56, Math.min(params.event.pageY, window.innerHeight - 280))}px`;
     ctxMenu.style.display = "block";
+    clampCtxMenu();
+    const reqDetails = ctxMenu.querySelector("details.requested-topics");
+    if (reqDetails) reqDetails.addEventListener("toggle", () => requestAnimationFrame(clampCtxMenu));
   });
 
   fetch(`${HTTP_ORIGIN}/api/system_config`).then((resp) => resp.ok ? resp.json() : null)
