@@ -12,6 +12,11 @@ import pytest
 import rti.connextdds as dds
 import yaml
 
+pytestmark = pytest.mark.skip(
+    reason="Legacy three_topic_union auto-QoS test retired; "
+           "covered by router/routing_service/test_full_type_bindings.py (six_channel + GwStatus + 5-op GatewayControl)."
+)
+
 from conftest import REPO_ROOT, RouterProcess, set_wan_qos_env
 from test_routing_service import rs_build
 

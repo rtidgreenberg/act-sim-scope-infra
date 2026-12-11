@@ -125,18 +125,39 @@ class GatewayConfigHttpTests(unittest.IsolatedAsyncioTestCase):
             "accepted": True,
             "source_node": "Control_20",
             "state_revision": 42,
-            "message": "topic priority updated",
+            "message": "publications updated",
+            "active_teams": [],
+            "async_bandwidth_bps": 4000000,
+            "publications": [{
+                "topic_name": "ContactReport",
+                "enabled": True,
+                "wan_channel": "High_Event",
+                "min_separation_ms": 0,
+                "audience_scope": "team",
+                "lan_matched": True,
+            }],
+            "subscriptions": [],
         }
         self.bridge.control_requester.send_request.return_value = "req-1"
         self.bridge.control_requester.receive_replies.return_value = [reply]
         live = await self.client.post(
             "/api/gateway_config/live_control",
-            json={"operation": "set_topic_priority", "topic_name": "ContactReport", "priority": "high"},
+            json={
+                "operation": "set_publications",
+                "replace_all": False,
+                "publications": [{
+                    "topic_name": "ContactReport",
+                    "enabled": True,
+                    "wan_channel": "High_Event",
+                    "min_separation_ms": -1,
+                }],
+            },
         )
         self.assertEqual(live.status, 200, await live.text())
         body = await live.json()
         self.assertTrue(body["accepted"])
         self.assertEqual(body["state_revision"], 42)
+        self.assertEqual(body["publications"][0]["wan_channel"], "High_Event")
 
 
 if __name__ == "__main__":

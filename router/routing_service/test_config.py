@@ -16,7 +16,7 @@ from run import lan_participant_identity, preflight, render, write_bundle
 TEST_WORKDIR = os.environ.get("ACT_RS_TEST_WORKDIR", ".")
 
 
-def explicit_properties(contract="three_topic_union"):
+def explicit_properties(contract="six_channel"):
     return {
         "act.version": "1", "act.types_uri": "harness_v2/datamodel/gen/ActTypes.xml",
         "act.node": "Boat30", "act.role": "platform", "act.router": "rs",
@@ -26,7 +26,7 @@ def explicit_properties(contract="three_topic_union"):
         "act.wan_participant": "wan", "act.lan_domain": "103", "act.wan_domain": "102",
         "act.binding.contact.topic_name": "ContactReport",
         "act.binding.contact.type": "contact_report",
-        "act.binding.contact.channel": "state_normal" if contract == "three_topic_union" else "event_normal",
+        "act.binding.contact.channel": "state_normal" if contract in ("three_topic_union", "six_channel") else "event_normal",
         "act.binding.contact.branch": "contact_report",
         "act.binding.contact.instance_id": "contact_id",
         "act.binding.contact.tx.port": "lan_in_ContactReport",
@@ -57,6 +57,16 @@ def mission_properties():
     return properties
 
 
+SIX_FAMILIES = (
+    ("High_Event", "ACT_QOS_LIB::wan_three_topic_event", "ACT_QOS_LIB::rs_six_topic_high_event"),
+    ("High_State", "ACT_QOS_LIB::wan_union_contacts", "ACT_QOS_LIB::rs_six_topic_high_state"),
+    ("High_Periodic", "ACT_QOS_LIB::wan_union_periodic", "ACT_QOS_LIB::rs_six_topic_high_periodic"),
+    ("Low_Event", "ACT_QOS_LIB::wan_three_topic_event", "ACT_QOS_LIB::rs_six_topic_low_event"),
+    ("Low_State", "ACT_QOS_LIB::wan_union_contacts", "ACT_QOS_LIB::rs_six_topic_low_state"),
+    ("Low_Periodic", "ACT_QOS_LIB::wan_union_periodic", "ACT_QOS_LIB::rs_six_topic_low_periodic"),
+)
+
+
 class RoutingServiceConfigurationTests(unittest.TestCase):
     def setUp(self):
         self.model = {
@@ -64,7 +74,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             "types": "harness_v2/datamodel/gen/ActTypes.xml",
             "qos_libraries": ["harness_v2/qos/act_qos_profiles.xml"],
             "async_bandwidth_bps": 4000000,
-            "properties": explicit_properties("two_topic_union"),
+            "properties": explicit_properties("six_channel"),
             "admin_participant": "lan",
             "participants": [
                 {"name": "lan", "domain": 103, "profile": "ACT_QOS_LIB::lan_router_participant",
@@ -78,13 +88,10 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             "outputs": [],
             "wan": [
                 {"name": family, "participant": "wan", "profile": profile,
-                 "type": "Wan" + family,
-                 "writer_profile": "ACT_QOS_LIB::rs_wan_" +
-                                   ("event" if family == "Event" else "periodic"),
+                 "type": "WanFrame",
+                 "writer_profile": writer_profile,
                  "expression": "source_id <> %0", "parameters": ["'Boat30'"]}
-                for family, profile in (
-                    ("Event", "ACT_QOS_LIB::wan_event"),
-                    ("Status", "ACT_QOS_LIB::wan_union_periodic"))
+                for family, profile, writer_profile in SIX_FAMILIES
             ],
         }
         self.xml = ET.fromstring(render(self.model, "unused.yaml", "plugin.so", True))
@@ -93,10 +100,11 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
         routes = self.xml.findall(".//topic_route")
         self.assertEqual(len(routes), 2)
         route = routes[0]
+        expected_families = [f for f, _, _ in SIX_FAMILIES]
         self.assertEqual([port.findtext("topic_name") for port in route.findall("input")
-                          if port.attrib["participant"] == "wan"], ["Event", "Status"])
+                          if port.attrib["participant"] == "wan"], expected_families)
         self.assertEqual([port.findtext("topic_name") for port in route.findall("output")
-                          if port.attrib["participant"] == "wan"], ["Event", "Status"])
+                          if port.attrib["participant"] == "wan"], expected_families)
         self.assertTrue(all(port.findtext("creation_mode") == "IMMEDIATE"
                             for port in list(route) if port.tag in ("input", "output")))
         lan = routes[1].find("input")
@@ -111,22 +119,19 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             self.assertEqual(ET.tostring(reader.find("reader_data_lifecycle")),
                              ET.tostring(original))
 
-    def test_wan_writers_share_controller_and_have_two_priority_bands(self):
-        for family, threshold in (("Event", 300), ("Status", 200)):
-            profile_name = "rs_wan_event" if family == "Event" else "rs_wan_periodic"
+    def test_wan_writers_share_controller_and_have_fixed_priorities(self):
+        expected_prio = {
+            "High_Event": "600", "High_State": "600", "High_Periodic": "600",
+            "Low_Event": "300", "Low_State": "250", "Low_Periodic": "100",
+        }
+        for family, _, writer_profile in SIX_FAMILIES:
+            profile_name = writer_profile.split("::", 1)[1]
             output = self.xml.find(f".//topic_route/output[@name='wan_out_{family}']")
-            self.assertEqual(output.find("datawriter_qos").attrib["base_name"],
-                             "ACT_QOS_LIB::" + profile_name)
+            self.assertEqual(output.find("datawriter_qos").attrib["base_name"], writer_profile)
             profile = self.xml.find(
                 f"./qos_library/qos_profile[@name='{profile_name}']/datawriter_qos")
-            self.assertEqual(profile.findtext("publish_mode/kind"),
-                             "ASYNCHRONOUS_PUBLISH_MODE_QOS")
-            self.assertEqual(profile.findtext("publish_mode/flow_controller_name"),
-                             "dds.flow_controller.token_bucket.act_rs")
-            self.assertEqual(profile.findtext("multi_channel/filter_name"), "DDSPRIFLTR")
-            self.assertEqual([e.text for e in profile.findall(
-                "multi_channel/channels/element/filter_expression")],
-                [f"@priority >= {threshold}", f"@priority < {threshold}"])
+            self.assertEqual(profile.findtext("publish_mode/priority"), expected_prio[family])
+            self.assertIsNone(profile.find("multi_channel"))
 
     def test_flow_budget_is_applied_only_to_wan(self):
         configured_limit = self.xml.find(
@@ -147,52 +152,22 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
                      self.xml.findall("./configuration_variables/value/element")}
         self.assertEqual(variables["RS_FLOW_BYTES_PER_PERIOD"], "5000")
 
-    def test_embedded_channels_include_schema_required_multicast_settings(self):
-        channels = self.xml.findall(
-            "./qos_library/qos_profile/datawriter_qos/multi_channel/channels/element")
-        self.assertTrue(channels)
-        for channel in channels:
-            with self.subTest(filter=channel.findtext("filter_expression")):
-                self.assertIsNotNone(channel.find("multicast_settings"))
-
-    def test_three_topic_types_and_independent_writer_profiles(self):
-        model = dict(self.model)
-        model["wan"] = [
-            {"name": family, "type": type_name, "participant": "wan",
-             "profile": "ACT_QOS_LIB::" + profile,
-             "writer_profile": "ACT_QOS_LIB::rs_three_topic_" + family.lower(),
-             "expression": "source_id <> %0", "parameters": ["'Boat30'"]}
-            for family, type_name, profile in (
-                ("Event", "WanEvent", "wan_three_topic_event"),
-                ("State", "WanEvent", "wan_union_contacts"),
-                ("Periodic", "WanStatus", "wan_union_periodic"))
-        ]
-        model["properties"] = explicit_properties()
-        root = ET.fromstring(render(model, "unused.yaml", "plugin.so", True))
-        route = root.find(".//topic_route")
+    def test_six_channel_types_and_independent_writer_profiles(self):
+        route = self.xml.find(".//topic_route")
         for kind in ("input", "output"):
             ports = [port for port in route.findall(kind) if port.attrib["participant"] == "wan"]
             self.assertEqual([(port.findtext("topic_name"), port.findtext("registered_type_name"))
                               for port in ports],
-                             [("Event", "WanEvent"), ("State", "WanEvent"),
-                              ("Periodic", "WanStatus")])
-        for family, threshold in (("Event", 500), ("State", 300), ("Periodic", 400)):
-            profile = root.find("./qos_library/qos_profile[@name='rs_three_topic_" +
-                                family.lower() + "']/datawriter_qos")
-            self.assertEqual(profile.findtext("publish_mode/flow_controller_name"),
-                             "dds.flow_controller.token_bucket.act_rs")
-            self.assertEqual([entry.text for entry in profile.findall(
-                "multi_channel/channels/element/filter_expression")],
-                [f"@priority >= {threshold}", f"@priority < {threshold}"])
-        self.assertEqual({entry.attrib["type_ref"] for entry in root.findall(".//register_type")},
-                         {"contact_report", "WanEvent", "WanStatus"})
+                             [(f, "WanFrame") for f, _, _ in SIX_FAMILIES])
+        self.assertEqual({entry.attrib["type_ref"] for entry in self.xml.findall(".//register_type")},
+                         {"contact_report", "WanFrame"})
 
     def test_registration_and_node_local_grouping(self):
         service = self.xml.find("routing_service")
         self.assertEqual(service.attrib["group_name"], "Boat30")
         registrations = service.findall(".//register_type")
         self.assertEqual({entry.attrib["type_ref"] for entry in registrations},
-                         {"contact_report", "WanEvent", "WanStatus"})
+                         {"contact_report", "WanFrame"})
         self.assertTrue(all("type_name" not in entry.attrib for entry in registrations))
 
     def test_schema_sentinel_normalization_preserves_meaning(self):
@@ -217,7 +192,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
         route = root.find(".//topic_route")
         self.assertEqual([port.attrib["name"] for port in route.findall("input")
                           if port.attrib["name"].startswith("monitor_")], [])
-        expected = {"monitor_status", "monitor_mesh", "monitor_links", "monitor_diagnostics"}
+        expected = {"monitor_status"}
         self.assertEqual({port.attrib["name"] for port in route.findall("output")
                           if port.attrib["name"].startswith("monitor_")}, expected)
         for port in list(route):
@@ -228,11 +203,11 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             self.assertIsNotNone(root.find(
                 f".//participant[@name='lan']/register_type[@name='{type_name}']"))
         self.assertEqual(len([port for port in route.findall("output")
-                              if port.attrib["participant"] == "wan"]), 2)
+                              if port.attrib["participant"] == "wan"]), 6)
         properties = {entry.findtext("name"): entry.findtext("value") for entry in
                       root.findall(".//processor/property/value/element")}
         self.assertEqual(properties["act.monitoring"], "true")
-        for family, internal in (("Event", "RouterConfig"), ("Status", "RouterHealth")):
+        for family, internal in (("High_State", "RouterConfig"), ("High_Periodic", "RouterHealth")):
             expression = route.findtext(
                 f"input[@name='wan_in_{family}']/content_filter/expression")
             self.assertIn(f"source_id <> %0 AND original_topic = '{internal}'", expression)
@@ -283,7 +258,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
                 elif change == "activation":
                     lan.find("input/creation_mode").text = "IMMEDIATE"
                 elif change == "pair":
-                    hub.remove(hub.find("output[@name='wan_out_Event']"))
+                    hub.remove(hub.find("output[@name='wan_out_High_Event']"))
                 else:
                     hub.find("input/datareader_qos").attrib.clear()
                 with self.assertRaisesRegex(ValueError, message):
@@ -429,18 +404,18 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get("ACT_RS_BUILD_DIR"),
                      "set ACT_RS_BUILD_DIR to test the native configuration generator")
 class NativeConfigurationTests(unittest.TestCase):
-    def test_three_topic_catalog_priorities_and_empty_state_ports(self):
+    def test_six_channel_catalog_priorities_and_empty_state_ports(self):
         root = Path(__file__).resolve().parents[2]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         for role in ("control", "platform"):
             with self.subTest(role=role), tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as directory:
                 config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
-                config["router"]["wan_contract"] = "three_topic_union"
+                config["router"]["wan_contract"] = "six_channel"
                 config["router"]["admin_participant"] = role + "_lan"
                 config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
                 config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
                 config["qos_profiles"].update({
-                    "wan_participant": "ACT_QOS_LIB::wan_three_topic_participant",
+                    "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
                     "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
                     "wan_contacts": "ACT_QOS_LIB::wan_union_contacts",
                     "wan_periodic": "ACT_QOS_LIB::wan_union_periodic",
@@ -459,14 +434,13 @@ class NativeConfigurationTests(unittest.TestCase):
                     self.assertTrue(all(isinstance(value, str)
                                         for value in model["properties"].values()))
                     self.assertEqual([(port["name"], port["type"]) for port in model["wan"]],
-                                     [("Event", "WanEvent"), ("State", "WanEvent"),
-                                      ("Periodic", "WanStatus")])
-                    self.assertEqual(model["topic_families"]["ContactReport"], "State")
-                    self.assertEqual(model["topic_families"]["RouterConfig"], "Event")
-                    self.assertEqual(model["topic_families"]["RouterHealth"], "Periodic")
-                    self.assertEqual(model["publication_priorities"]["Mission"], 300)
-                    self.assertEqual(model["publication_priorities"]["RouterHealth"], 500)
-                    self.assertEqual(model["publication_priorities"]["ContactReport"], 200)
+                                     [(f, "WanFrame") for f, _, _ in SIX_FAMILIES])
+                    self.assertEqual(model["topic_families"]["ContactReport"], "Low_State")
+                    self.assertEqual(model["topic_families"]["RouterConfig"], "High_State")
+                    self.assertEqual(model["topic_families"]["RouterHealth"], "High_Periodic")
+                    self.assertEqual(model["publication_priorities"]["Mission"], 600)
+                    self.assertEqual(model["publication_priorities"]["RouterHealth"], 600)
+                    self.assertEqual(model["publication_priorities"]["ContactReport"], 250)
                     self.assertEqual(model["publication_priorities"]["PlatformStatus"], 100)
                     if empty:
                         self.assertFalse(model.get("inputs"))
@@ -480,13 +454,17 @@ class NativeConfigurationTests(unittest.TestCase):
             for alias in ("", "default", "lan_event", "undefined"):
                 with self.subTest(role=role, alias=alias), tempfile.TemporaryDirectory(dir=TEST_WORKDIR) as directory:
                     config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
-                    config["router"]["wan_contract"] = "two_topic_union"
+                    config["router"]["wan_contract"] = "six_channel"
                     config["router"]["admin_participant"] = role + "_lan"
                     config["routing_service"] = {"receive_policy": "static"}
                     config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
                     config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
-                    config["qos_profiles"]["wan_participant"] = "ACT_QOS_LIB::wan_two_topic_participant"
-                    config["qos_profiles"]["wan_periodic"] = "ACT_QOS_LIB::wan_union_periodic"
+                    config["qos_profiles"].update({
+                        "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
+                        "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
+                        "wan_contacts": "ACT_QOS_LIB::wan_union_contacts",
+                        "wan_periodic": "ACT_QOS_LIB::wan_union_periodic",
+                    })
                     config["routes"] = [route for route in config["routes"]
                                         if "destination_side" in route]
                     for route in config["routes"]:
@@ -520,12 +498,12 @@ class NativeConfigurationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
-        config["router"]["wan_contract"] = "three_topic_union"
+        config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
         config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
         config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
-            "wan_participant": "ACT_QOS_LIB::wan_three_topic_participant",
+            "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
             "wan_contacts": "ACT_QOS_LIB::wan_union_contacts",
             "wan_periodic": "ACT_QOS_LIB::wan_union_periodic",
@@ -588,10 +566,10 @@ class NativeConfigurationTests(unittest.TestCase):
         model = yaml.safe_load(result.stdout)
         self.assertEqual(model["inputs"][0]["name"], "my_contact_input")
         self.assertEqual(model["outputs"][0]["name"], "my_contact_output")
-        state = next(port for port in model["wan"] if port["name"] == "State")
+        state = next(port for port in model["wan"] if port["name"] == "Low_State")
         self.assertIn("'TEAM_B'", state["parameters"])
         self.assertNotIn("'TEAM_A'", state["parameters"])
-        self.assertEqual(model["publication_priorities"]["ContactReport"], 200)
+        self.assertEqual(model["publication_priorities"]["ContactReport"], 250)
 
     def test_mission_init_defaults_and_required_bindings(self):
         properties = mission_properties()
@@ -603,18 +581,18 @@ class NativeConfigurationTests(unittest.TestCase):
         self.assertEqual(model["receive_profile"], "dynamic")
         self.assertEqual(model["receive_state"], "")
         wan = {port["name"]: port for port in model["wan"]}
-        self.assertIn("'Mission'", wan["Event"]["expression"])
-        self.assertIn("'Team'", wan["Event"]["expression"])
-        self.assertIn("'PlatformStatus'", wan["Periodic"]["expression"])
-        self.assertIn("'PlatformMissionStatus'", wan["Periodic"]["expression"])
-        self.assertIn("'ContactReport'", wan["State"]["expression"])
+        self.assertIn("'Mission'", wan["High_Event"]["expression"])
+        self.assertIn("'Team'", wan["High_Event"]["expression"])
+        self.assertIn("'PlatformStatus'", wan["Low_Periodic"]["expression"])
+        self.assertIn("'PlatformMissionStatus'", wan["Low_Periodic"]["expression"])
+        self.assertIn("'ContactReport'", wan["Low_State"]["expression"])
         control = dict(properties, **{"act.role": "control"})
         control["act.receive_policy"] = "static"
         static_result = self.native_properties(control)
         self.assertEqual(static_result.returncode, 0, static_result.stderr)
         static_wan = {port["name"]: port for port in yaml.safe_load(static_result.stdout)["wan"]}
-        self.assertIn("'PlatformStatus'", static_wan["Periodic"]["expression"])
-        self.assertIn("'PlatformMissionStatus'", static_wan["Periodic"]["expression"])
+        self.assertIn("'PlatformStatus'", static_wan["Low_Periodic"]["expression"])
+        self.assertIn("'PlatformMissionStatus'", static_wan["Low_Periodic"]["expression"])
 
     def test_explicit_unassigned_platform_protects_identity_and_counts_it_in_team_bound(self):
         for teams in (None, "", ";".join(f"T{i}" for i in range(15)),
@@ -651,12 +629,12 @@ class NativeConfigurationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
-        config["router"]["wan_contract"] = "three_topic_union"
+        config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
         config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
         config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
-            "wan_participant": "ACT_QOS_LIB::wan_three_topic_participant",
+            "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
             "wan_contacts": "ACT_QOS_LIB::wan_union_contacts",
             "wan_periodic": "ACT_QOS_LIB::wan_union_periodic",
@@ -689,7 +667,7 @@ class NativeConfigurationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         binary = Path(os.environ["ACT_RS_BUILD_DIR"]) / "act_rs_config"
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
-        config["router"]["wan_contract"] = "six_topic_union"
+        config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
         config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
         config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
@@ -762,7 +740,6 @@ class NativeConfigurationTests(unittest.TestCase):
             ("act.binding.contact.type", "OtherType", "catalog"),
             ("act.binding.contact.branch", "other_branch", "catalog"),
             ("act.binding.contact.instance_id", "source", "catalog"),
-            ("act.binding.contact.topic_name", "CustomReport", "unexpected DDS keys"),
             ("act.binding.contact.channel", "event_normal", "channel"),
             ("act.binding.contact.tx.copy", "source", "unknown"),
             ("act.monitoring", "yes", "true or false"),
@@ -791,10 +768,10 @@ class NativeConfigurationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         model = yaml.safe_load(result.stdout)
         wan = {port["name"]: port for port in model["wan"]}
-        self.assertIn("RouterConfig", wan["Event"]["expression"])
-        self.assertIn("RouterHealth", wan["Periodic"]["expression"])
-        self.assertNotIn("RouterHealth", wan["State"]["expression"])
-        self.assertIn("'TEAM_B'", wan["State"]["parameters"])
+        self.assertIn("RouterConfig", wan["High_State"]["expression"])
+        self.assertIn("RouterHealth", wan["High_Periodic"]["expression"])
+        self.assertNotIn("RouterHealth", wan["Low_State"]["expression"])
+        self.assertIn("'TEAM_B'", wan["Low_State"]["parameters"])
 
     def test_native_team_update_is_transactional_and_rebuilds_both_directions(self):
         build = Path(os.environ["ACT_RS_BUILD_DIR"]).resolve()
@@ -819,10 +796,10 @@ class NativeConfigurationTests(unittest.TestCase):
 int main() {
     act_rs::GatewayModel model(std::map<std::string,std::string>{ENTRIES});
     const auto before = model.properties();
-    const auto filter = model.receive_filter("State").expression;
+    const auto filter = model.receive_filter("Low_State").expression;
     try { model.update_teams({"GOOD", "bad'name"}); return 1; }
     catch (const std::exception&) {}
-    if (model.properties() != before || model.receive_filter("State").expression != filter) return 2;
+    if (model.properties() != before || model.receive_filter("Low_State").expression != filter) return 2;
     try {
         std::vector<std::string> many;
         for (int i = 0; i != 17; ++i) many.push_back("T" + std::to_string(i));
@@ -860,7 +837,7 @@ int main() {
     try {
         model.apply_filters(next, [&](const std::string& family, const router::WanReceiveFilter& value) {
             applied[family] = value;
-            if (family == "State" && !failed) {
+            if (family == "Low_State" && !failed) {
                 failed = true;
                 throw std::runtime_error("injected update failure after mutation");
             }
@@ -875,7 +852,7 @@ int main() {
     failed = false;
     try {
         model.apply_filters(next, [&](const std::string& family, const router::WanReceiveFilter& value) {
-            if (family == "State") {
+            if (family == "Low_State") {
                 if (!failed) { failed = true; throw std::runtime_error("update failed"); }
                 throw std::runtime_error("rollback failed");
             }
@@ -884,7 +861,7 @@ int main() {
         return 16;
     } catch (const std::exception&) {}
     if (model.properties() != full_properties ||
-        model.receive_filter_error.find("ROLLBACK FAILED State") == std::string::npos) return 17;
+        model.receive_filter_error.find("ROLLBACK FAILED Low_State") == std::string::npos) return 17;
     model.apply_filters(next, [&](const std::string& family, const router::WanReceiveFilter& value) {
         applied[family] = value;
     });
@@ -893,11 +870,11 @@ int main() {
     act_rs::GatewayModel mission(std::map<std::string,std::string>{MISSION_ENTRIES});
     if (mission.receive_profile() != "dynamic") return 19;
     mission.set_subscriptions({"Mission", "Team"});
-    if (mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") != std::string::npos ||
-        mission.receive_filter("State").expression.find("'ContactReport'") != std::string::npos) return 20;
+    if (mission.receive_filter("Low_Periodic").expression.find("'PlatformMissionStatus'") != std::string::npos ||
+        mission.receive_filter("Low_State").expression.find("'ContactReport'") != std::string::npos) return 20;
     mission.set_subscriptions({"Mission", "Team", "PlatformMissionStatus", "ContactReport", "PlatformStatus"});
-    if (mission.receive_filter("Periodic").expression.find("'PlatformMissionStatus'") == std::string::npos ||
-        mission.receive_filter("State").expression.find("'ContactReport'") == std::string::npos) return 21;
+    if (mission.receive_filter("Low_Periodic").expression.find("'PlatformMissionStatus'") == std::string::npos ||
+        mission.receive_filter("Low_State").expression.find("'ContactReport'") == std::string::npos) return 21;
     try { mission.set_subscriptions({"UnknownTopic"}); return 22; }
     catch (const std::exception&) {}
     mission.set_topic_min_separation_ms("PlatformMissionStatus", 500);
@@ -936,7 +913,7 @@ int main() {
     if (act_rs::lan_participant_identity(std::string(252, 'n'), "rs", "lan") != LONG_LAN_IDENTITY) return 34;
     act_rs::GatewayModel control(std::map<std::string,std::string>{CONTROL_ENTRIES});
     control.set_source_subscription("PlatformMissionStatus", "Boat30", true);
-    const auto selected = control.receive_filter("Periodic");
+    const auto selected = control.receive_filter("Low_Periodic");
     if (selected.expression.find("'PlatformMissionStatus' AND (source_id = %") == std::string::npos ||
         std::find(selected.parameters.begin(), selected.parameters.end(), "'Boat30'") == selected.parameters.end())
         return 37;

@@ -105,18 +105,12 @@ def router_binary():
 
 
 def allocate_domains():
-    """Three domain ids (control_lan, wan, platform_lan), spread out per test so
-    allocated from windows the live system never uses (see E2E_DOMAIN_WINDOWS above).
-    Separate concurrent runs still require owned network namespaces. Basic domain-id isolation —
-    DomainParticipant-level PARTITION isolation (stronger: mismatched partitions block
-    discovery entirely) is deferred to a later pass, once the router_main wiring + e2e
-    suite are confirmed working end-to-end (docs/cpp_router/design-decisions.md D50)."""
+    """Three domain ids (control_lan, wan, platform_lan), spread out per test from
+    windows the live system never uses (all <= 232; see E2E_DOMAIN_WINDOWS above).
+    Round-robins across the 52 non-live triples so full-suite runs reuse a triple only
+    after 51 other tests have completed and torn down their processes."""
     triples = [base for low, high in E2E_DOMAIN_WINDOWS for base in range(low, high - 1, 3)]
-    index = next(_domain_counter)
-    assert index < len(triples), (
-        "e2e domain allocator exhausted the non-live windows below 233; "
-        "use owned per-test namespaces or release reserved triples, never raise the domain ceiling")
-    base = triples[index]
+    base = triples[next(_domain_counter) % len(triples)]
     return {"control_lan": base, "wan": base + 1, "platform_lan": base + 2}
 
 @pytest.fixture

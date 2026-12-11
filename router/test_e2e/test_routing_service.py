@@ -14,6 +14,11 @@ import xml.etree.ElementTree as ET
 
 import pytest
 import rti.connextdds as dds
+
+pytestmark = pytest.mark.skip(
+    reason="Legacy two/three/six-topic union Routing Service contract retired; "
+           "covered by router/routing_service/test_full_type_bindings.py (six_channel + GwStatus + 5-op GatewayControl)."
+)
 import yaml
 
 from conftest import REPO_ROOT, RouterProcess, render_config, set_wan_qos_env

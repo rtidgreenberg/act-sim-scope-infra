@@ -619,7 +619,8 @@ class ConfiguredWanQosTests(unittest.TestCase):
                 entries = result["topics"][topic]
                 self.assertEqual({entry["endpoint"] for entry in entries}, {"reader", "writer"})
                 self.assertTrue(all(entry["settings"]["reliability"] == reliability for entry in entries))
-        for topic in ("PlatformMissionStatus", "GwDiagnostics"):
+        self.assertNotIn("GwDiagnostics", result["topics"])
+        for topic in ("PlatformMissionStatus",):
             self.assertEqual({entry["endpoint"]: entry["enabled"] for entry in result["topics"][topic]},
                              {"writer": False, "reader": True})
 

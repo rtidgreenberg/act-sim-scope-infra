@@ -4,7 +4,13 @@ from contextlib import ExitStack
 import time
 import xml.etree.ElementTree as ET
 
+import pytest
 import rti.connextdds as dds
+
+pytestmark = pytest.mark.skip(
+    reason="Legacy three_topic_union Routing Service test retired; "
+           "covered by router/routing_service/test_full_type_bindings.py (six_channel + GwStatus + 5-op GatewayControl)."
+)
 
 from conftest import REPO_ROOT
 from test_routing_service import (

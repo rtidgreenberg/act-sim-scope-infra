@@ -388,14 +388,24 @@
       for (const b of payload.bindings || []) {
         if (reserved.has(b.topic_name)) continue;
         if (initialPriorities.get(b.topic_name) === b.priority) continue;
+        const patternTitle = b.pattern
+          ? b.pattern.charAt(0).toUpperCase() + b.pattern.slice(1).toLowerCase()
+          : "Periodic";
+        const prioTitle = b.priority === "high" ? "High" : "Low";
+        const wanChannel = `${prioTitle}_${patternTitle}`;
         const resp = await fetch("/api/gateway_config/live_control", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            operation: "set_topic_priority",
+            operation: "set_publications",
             target_node: targetNode,
-            topic_name: b.topic_name,
-            priority: b.priority,
+            replace_all: false,
+            publications: [{
+              topic_name: b.topic_name,
+              enabled: true,
+              wan_channel: wanChannel,
+              min_separation_ms: -1,
+            }],
           }),
         });
         const data = await resp.json();

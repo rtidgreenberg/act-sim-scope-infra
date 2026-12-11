@@ -17,18 +17,18 @@ dashboard bridge so Control_20 has a single owner for dynamic filtering.
 
 Key customer-example C2 orchestrator hooks in DdsBridge:
   - self.c2_tracker               : C2MissionTracker (loaded from mission_policy.yaml)
-  - get_gateway_topics()          : calls GW_GET_AVAILABLE_TOPICS on Control_20
+  - get_gateway_topics()          : calls GW_GET_TOPICS on Control_20
   - _reconcile_c2_subscriptions() : pushes per-platform GW_SET_SUBSCRIPTIONS on
                                     mission transitions and gateway restarts
-  - set_platform_topic()          : applies operator toggles via GW_SET_SOURCE_SUBSCRIPTIONS
+  - set_platform_topic()          : applies operator toggles via GW_SET_SUBSCRIPTIONS
   - send_gateway_control()        : generic LAN GatewayControl RPC dispatcher
 
 HTTP / WebSocket endpoints served for gui/mesh_dashboard/static/:
   GET  /api/mesh_status        -> [{"data": {...}}, ...]  (GwMeshStatus cache)
-  GET  /api/gateway_topics     -> live GW_GET_AVAILABLE_TOPICS from Control_20
+  GET  /api/gateway_topics     -> live GW_GET_TOPICS from Control_20
   GET  /ws                     -> WebSocket; pushes {"data": {...}} per new sample
-  GET/POST /api/platform_topics -> inspect (GW_GET_AVAILABLE_TOPICS) / toggle
-                                   (GW_SET_SOURCE_SUBSCRIPTIONS) C2 report filters
+  GET/POST /api/platform_topics -> inspect (GW_GET_TOPICS) / toggle
+                                   (GW_SET_SUBSCRIPTIONS) C2 report filters
   POST /api/team_assignment    -> writes one Team sample on High_State, 204 on success
   POST /api/mission_validate   -> {targets, waypoints}; returns a five-minute plan_id
   POST /api/mission_commands   -> {operation, plan_id} or {operation, targets, ...}
@@ -53,14 +53,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from harness_v2.receive_policy import ReceivePolicyHistory
 from harness_v2.scripts.gw_orchestrator_policy import (
     C2MissionTracker,
-    GW_GET_AVAILABLE_TOPICS,
-    GW_SET_BANDWIDTH_BPS,
-    GW_SET_PUBLICATIONS,
-    GW_SET_SOURCE_SUBSCRIPTIONS,
-    GW_SET_SUBSCRIPTIONS,
-    GW_SET_TEAMS,
-    GW_SET_TOPIC_MIN_SEPARATION,
-    GW_SET_TOPIC_PRIORITY,
     MissionPolicy,
     subscription_signature,
 )
@@ -120,10 +112,8 @@ DEFAULT_TYPES_XML = _THIS_FILE.parents[3] / "harness_v2" / "datamodel" / "gen" /
 DEFAULT_QOS_XML = _THIS_FILE.parents[3] / "harness_v2" / "qos" / "act_qos_profiles.xml"
 DEFAULT_STATIC_DIR = _THIS_FILE.parents[1] / "static"
 
-MESH_STATUS_TOPIC = "GwMeshStatus"
-MESH_STATUS_TYPE = "RouterMeshStatus"
-LINK_STATS_TOPIC = "GwLinkStats"
-LINK_STATS_TYPE = "RouterLinkStats"
+GW_STATUS_TOPIC = "GwStatus"
+GW_STATUS_TYPE = "RouterStatus"
 LINK_THRESHOLDS_TOPIC = "GwLinkThresholds"
 LINK_THRESHOLDS_TYPE = "LinkDegradationThresholds"
 DEFAULT_LINK_THRESHOLDS = {
@@ -327,9 +317,7 @@ class DdsBridge:
                  "WAN wire delivery grace for non-reliable samples."],
             ],
         })
-        mesh_type = qp.type(MESH_STATUS_TYPE)
-        link_stats_type = qp.type(LINK_STATS_TYPE)
-        diagnostics_type = qp.type("RouterDiagnostics")
+        gw_status_type = qp.type(GW_STATUS_TYPE)
         team_type = qp.type(TEAM_ASSIGNMENT_TYPE)
         status_mode_type = qp.type(STATUS_MODE_TYPE)
         control_command_type = qp.type(CONTROL_COMMAND_TYPE)
@@ -342,19 +330,13 @@ class DdsBridge:
         self._builtin_pub_reader = self.participant.publication_reader
         self._builtin_sub_reader = self.participant.subscription_reader
 
-        mesh_topic = dds.DynamicData.Topic(self.participant, MESH_STATUS_TOPIC, mesh_type)
+        gw_status_topic = dds.DynamicData.Topic(self.participant, GW_STATUS_TOPIC, gw_status_type)
         subscriber = dds.Subscriber(self.participant)
         self.reader = dds.DynamicData.DataReader(
-            subscriber, mesh_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_mesh_status"))
-        diagnostics_topic = dds.DynamicData.Topic(self.participant, "GwDiagnostics", diagnostics_type)
-        self.diagnostics_reader = dds.DynamicData.DataReader(
-            subscriber, diagnostics_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::lan_status"))
+            subscriber, gw_status_topic, qp.datareader_qos_from_profile("ACT_QOS_LIB::router_admin_status"))
+        self.diagnostics_reader = None
         self.router_diagnostics_cache = {}
-        link_stats_topic = dds.DynamicData.Topic(self.participant, LINK_STATS_TOPIC,
-                                                 link_stats_type)
-        link_stats_qos = qp.datareader_qos_from_profile("ACT_QOS_LIB::router_link_stats")
-        self.link_stats_reader = dds.DynamicData.DataReader(
-            subscriber, link_stats_topic, link_stats_qos)
+        self.link_stats_reader = None
         self.link_stats_cache = {}
         self.link_stats_received_at = {}
         self.link_thresholds_type = qp.type(LINK_THRESHOLDS_TYPE)
@@ -469,12 +451,69 @@ class DdsBridge:
                 if not info.valid:
                     continue
                 sample = json.loads(data.to_json())
-                key = sample.get("observer_node", "?")
+                target_node = sample.get("target_node") or sample.get("observer_node", "?")
+                target_router = sample.get("target_router") or ""
+                observer_router = (
+                    sample.get("observer_router")
+                    or (f"{target_node}/{target_router}" if target_router else target_node)
+                )
+                mesh_sample = {
+                    "observer_node": target_node,
+                    "observer_router": observer_router,
+                    "state_revision": sample.get("state_revision", 0),
+                    "peers": sample.get("peers") or [],
+                    "observer_health": sample.get("observer_health") or {},
+                    "observer_health_age_ms": sample.get("observer_health_age_ms", 0),
+                    "observer_wan_writer_filters_age_ms": sample.get("observer_wan_writer_filters_age_ms", -1),
+                }
+                now_mono = time.monotonic()
+                now_ms = int(time.time() * 1000)
                 with self.cache_lock:
-                    self.cache[key] = sample
-                    self.mesh_received_at[key] = time.monotonic()
-                    self.mesh_updated_at[key] = int(time.time() * 1000)
-                if key == "Control_20" and hasattr(self, "c2_lock"):
+                    self.cache[target_node] = mesh_sample
+                    self.mesh_received_at[target_node] = now_mono
+                    self.mesh_updated_at[target_node] = now_ms
+                if "process_rss_kib" in sample:
+                    self.record_router_diagnostics({
+                        "router": observer_router,
+                        "send_timestamp": int(time.time_ns()),
+                        "state_revision": sample.get("state_revision", 0),
+                        "process_cpu_pct": sample.get("process_cpu_pct", 0.0),
+                        "process_rss_kib": sample.get("process_rss_kib", 0),
+                        "dispatch_avg_us": sample.get("dispatch_avg_us", 0),
+                        "dispatch_max_us": sample.get("dispatch_max_us", 0),
+                        "wan_writer_queue_depth": sample.get("wan_writer_queue_depth", 0),
+                        "wan_reader_queue_depth": sample.get("wan_reader_queue_depth", 0),
+                    })
+                for peer in mesh_sample["peers"]:
+                    ph = peer.get("health") or {}
+                    if ph.get("router") and "process_rss_kib" in ph:
+                        self.record_router_diagnostics({
+                            "router": ph["router"],
+                            "send_timestamp": int(ph.get("send_timestamp") or time.time_ns()),
+                            "state_revision": ph.get("state_revision", 0),
+                            "process_cpu_pct": ph.get("process_cpu_pct", 0.0),
+                            "process_rss_kib": ph.get("process_rss_kib", 0),
+                            "dispatch_avg_us": ph.get("dispatch_avg_us", 0),
+                            "dispatch_max_us": ph.get("dispatch_max_us", 0),
+                            "wan_writer_queue_depth": ph.get("wan_writer_queue_depth", 0),
+                            "wan_reader_queue_depth": ph.get("wan_reader_queue_depth", 0),
+                        })
+                link_stats_updated = False
+                for ls in (sample.get("link_stats") or []):
+                    ls_key = (
+                        ls.get("observer_router", ""),
+                        ls.get("peer_router", ""),
+                        ls.get("network", ""),
+                    )
+                    ls_copy = dict(ls)
+                    ls_copy["telemetry_sample_id"] = uuid.uuid4().hex
+                    with self.cache_lock:
+                        self.link_stats_cache[ls_key] = ls_copy
+                        self.link_stats_received_at[ls_key] = now_mono
+                    link_stats_updated = True
+                if link_stats_updated:
+                    self._broadcast({"type": "link_stats", "data": self.link_stats_snapshot()})
+                if target_node == "Control_20" and hasattr(self, "c2_lock"):
                     rev = int(sample.get("state_revision") or 0)
                     with self.c2_lock:
                         if rev > 0 and rev < self._c2_last_gw_rev:
@@ -483,7 +522,7 @@ class DdsBridge:
                         if rev > 0:
                             self._c2_last_gw_rev = rev
 
-                self._broadcast({"type": "mesh_status", "data": sample})
+                self._broadcast({"type": "mesh_status", "data": mesh_sample})
                 self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
 
             for data, info in self.command_ack_reader.take():
@@ -492,11 +531,12 @@ class DdsBridge:
                 sample = json.loads(data.to_json())
                 self._record_report("PlatformCommandAck", sample)
                 self.record_mission_ack(sample)
-            for data, info in self.diagnostics_reader.take():
-                if info.valid:
-                    sample = json.loads(data.to_json())
-                    self._record_report("GwDiagnostics", sample)
-                    self.record_router_diagnostics(sample)
+            if getattr(self, "diagnostics_reader", None) is not None:
+                for data, info in self.diagnostics_reader.take():
+                    if info.valid:
+                        sample = json.loads(data.to_json())
+                        self._record_report("GwDiagnostics", sample)
+                        self.record_router_diagnostics(sample)
             for data, info in self.scenario_reader.take():
                 if info.valid:
                     sample = json.loads(data.to_json())
@@ -569,21 +609,6 @@ class DdsBridge:
                             "data": self.mission_inventory_snapshot(),
                         })
 
-                for data, info in self.link_stats_reader.take():
-                    if not info.valid:
-                        continue
-                    sample = json.loads(data.to_json())
-                    key = (
-                        sample.get("observer_router", ""),
-                        sample.get("peer_router", ""),
-                        sample.get("network", ""),
-                    )
-                    sample["telemetry_sample_id"] = uuid.uuid4().hex
-                    with self.cache_lock:
-                        self.link_stats_cache[key] = sample
-                        self.link_stats_received_at[key] = time.monotonic()
-                    self._broadcast({"type": "link_stats", "data": self.link_stats_snapshot()})
-
             self.poll_audit_events()
             self.poll_wire_events()
             now = time.monotonic()
@@ -640,7 +665,7 @@ class DdsBridge:
         try:
             reply = self.get_gateway_topics("Control_20")
             if reply and reply.get("accepted"):
-                return reply.get("available_topics")
+                return reply.get("available_topics") or None
         except Exception:
             return None
         return None
@@ -697,13 +722,47 @@ class DdsBridge:
             router = self.cache.get("Control_20", {}).get("observer_router")
             if not router:
                 raise RuntimeError("Exact C2 router identity is unavailable")
+        current_entry = next(
+            (t for t in (gateway_topics or [])
+             if t.get("topic_name") == topic and t.get("direction") == "rx"),
+            None,
+        )
+        if current_entry is not None:
+            if current_entry.get("enabled") and current_entry.get("all_sources"):
+                raise MissionConflict(
+                    f"Cannot toggle single source on all-sources subscription '{topic}'"
+                )
+            sources = set(current_entry.get("source_nodes") or []) if current_entry.get("enabled") else set()
+        elif hasattr(self, "c2_tracker") and hasattr(self, "c2_lock"):
+            with self.c2_lock:
+                tracker_subs = self.c2_tracker.desired_source_subscriptions()
+            tracker_entry = next(
+                (s for s in tracker_subs if s.get("topic_name") == topic),
+                None,
+            )
+            if tracker_entry is not None and tracker_entry.get("enabled") and tracker_entry.get("all_sources"):
+                raise MissionConflict(
+                    f"Cannot toggle single source on all-sources subscription '{topic}'"
+                )
+            sources = set(tracker_entry.get("source_nodes") or []) if (tracker_entry and tracker_entry.get("enabled")) else set()
+        else:
+            sources = set()
+        if enabled:
+            sources.add(node)
+        else:
+            sources.discard(node)
         req = dds.DynamicData(self.control_request_type)
         req["request_id"] = uuid.uuid4().hex
         req["target_node"] = "Control_20"
-        req["operation"] = GW_SET_SOURCE_SUBSCRIPTIONS
-        req["source_node"] = node
-        req["topic_name"] = topic
-        req["enabled"] = enabled
+        req["body.subscriptions"] = {
+            "replace_all": False,
+            "subscriptions": [{
+                "topic_name": topic,
+                "enabled": bool(sources),
+                "all_sources": False,
+                "source_nodes": sorted(sources),
+            }],
+        }
         with self.control_lock:
             self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
             req_id = self.control_requester.send_request(req)
@@ -803,69 +862,77 @@ class DdsBridge:
         return updated
 
     def send_gateway_control(self, body):
-        """Invoke local GatewayControl Request-Reply service (set_teams, set_subscriptions, set_topic_priority)."""
+        """Invoke local GatewayControl Request-Reply service (5-op discriminated union)."""
         if not isinstance(body, dict):
             raise ValueError("Expected JSON object")
-        op_map = {
-            "set_teams": GW_SET_TEAMS,
-            "set_subscriptions": GW_SET_SUBSCRIPTIONS,
-            "set_topic_priority": GW_SET_TOPIC_PRIORITY,
-            "set_source_subscriptions": GW_SET_SOURCE_SUBSCRIPTIONS,
-            "get_available_topics": GW_GET_AVAILABLE_TOPICS,
-            "set_publications": GW_SET_PUBLICATIONS,
-            "set_bandwidth_bps": GW_SET_BANDWIDTH_BPS,
-            "set_topic_min_separation": GW_SET_TOPIC_MIN_SEPARATION,
+        valid_ops = {
+            "set_teams",
+            "set_subscriptions",
+            "set_publications",
+            "set_bandwidth_bps",
+            "get_topics",
+            "get_available_topics",
         }
         op_name = str(body.get("operation", "")).strip().lower()
-        if op_name not in op_map:
-            raise ValueError(
-                "operation must be one of: " + ", ".join(sorted(op_map))
-            )
+        if op_name not in valid_ops:
+            raise ValueError("operation must be one of: " + ", ".join(sorted(valid_ops)))
         target_node = str(body.get("target_node") or "Control_20")
         req = dds.DynamicData(self.control_request_type)
         req["request_id"] = uuid.uuid4().hex
         req["target_node"] = target_node
-        req["operation"] = op_map[op_name]
         if op_name == "set_teams":
             teams = body.get("teams")
             if not isinstance(teams, list):
                 raise ValueError("teams must be a list of strings")
-            req["teams"] = [str(t) for t in teams]
+            req["body.teams"] = [str(t) for t in teams]
         elif op_name == "set_subscriptions":
-            if "source_subscriptions" in body and body["source_subscriptions"] is not None:
-                req["source_subscriptions"] = list(body["source_subscriptions"])
-            else:
-                topics = body.get("topics")
-                if not isinstance(topics, list):
-                    raise ValueError("topics must be a list of strings")
-                req["topics"] = [str(t) for t in topics]
-        elif op_name == "set_source_subscriptions":
-            if "source_subscriptions" in body and body["source_subscriptions"] is not None:
-                req["source_subscriptions"] = list(body["source_subscriptions"])
-            else:
-                req["topic_name"] = str(body.get("topic_name", "")).strip()
-                req["source_node"] = str(body.get("source_node", "")).strip()
-                req["enabled"] = bool(body.get("enabled", False))
+            subs = body.get("subscriptions")
+            if subs is None and "source_subscriptions" in body:
+                subs = body["source_subscriptions"]
+            if subs is None and isinstance(body.get("topics"), list):
+                subs = [
+                    {"topic_name": str(t), "enabled": True, "all_sources": True, "source_nodes": []}
+                    for t in body["topics"]
+                ]
+            if not isinstance(subs, list):
+                raise ValueError("subscriptions must be a list")
+            normalized = []
+            for item in subs:
+                normalized.append({
+                    "topic_name": str(item["topic_name"]),
+                    "enabled": bool(item.get("enabled", True)),
+                    "all_sources": bool(item.get("all_sources", True)),
+                    "source_nodes": [str(s) for s in (item.get("source_nodes") or [])],
+                })
+            req["body.subscriptions"] = {
+                "replace_all": bool(body.get("replace_all", True)),
+                "subscriptions": normalized,
+            }
         elif op_name == "set_publications":
-            topics = body.get("topics")
-            if not isinstance(topics, list):
-                raise ValueError("topics must be a list of strings")
-            req["topics"] = [str(t) for t in topics]
-        elif op_name == "set_topic_priority":
-            topic_name = str(body.get("topic_name", "")).strip()
-            priority = str(body.get("priority", "")).strip().lower()
-            if not topic_name or priority not in ("high", "low"):
-                raise ValueError("set_topic_priority requires topic_name and priority ('high' or 'low')")
-            req["topic_name"] = topic_name
-            req["priority"] = priority
+            pubs = body.get("publications")
+            if pubs is None and isinstance(body.get("topics"), list):
+                pubs = [
+                    {"topic_name": str(t), "enabled": True, "wan_channel": "", "min_separation_ms": -1}
+                    for t in body["topics"]
+                ]
+            if not isinstance(pubs, list):
+                raise ValueError("publications must be a list")
+            normalized = []
+            for item in pubs:
+                normalized.append({
+                    "topic_name": str(item["topic_name"]),
+                    "enabled": bool(item.get("enabled", True)),
+                    "wan_channel": str(item.get("wan_channel", "")),
+                    "min_separation_ms": int(item.get("min_separation_ms", -1)),
+                })
+            req["body.publications"] = {
+                "replace_all": bool(body.get("replace_all", False)),
+                "publications": normalized,
+            }
         elif op_name == "set_bandwidth_bps":
-            req["bandwidth_bps"] = int(body.get("bandwidth_bps", 0))
-        elif op_name == "set_topic_min_separation":
-            topic_name = str(body.get("topic_name", "")).strip()
-            if not topic_name:
-                raise ValueError("set_topic_min_separation requires topic_name")
-            req["topic_name"] = topic_name
-            req["min_separation_ms"] = int(body.get("min_separation_ms", 0))
+            req["body.bandwidth_bps"] = int(body.get("bandwidth_bps", 0))
+        elif op_name in ("get_topics", "get_available_topics"):
+            req["body.include_matched"] = bool(body.get("include_matched", True))
         with self.control_lock:
             self.control_requester.wait_for_service(dds.Duration.from_seconds(REPORT_COMMAND_TIMEOUT))
             req_id = self.control_requester.send_request(req)
@@ -876,41 +943,84 @@ class DdsBridge:
             )
             for sample in replies:
                 if sample.info.valid:
+                    def _field(obj, key, default=None):
+                        if isinstance(obj, dict):
+                            return obj.get(key, default)
+                        try:
+                            return obj[key]
+                        except Exception:
+                            return default
+
+                    pubs_out = [
+                        {
+                            "topic_name": str(_field(p, "topic_name", "")),
+                            "enabled": bool(_field(p, "enabled", False)),
+                            "wan_channel": str(_field(p, "wan_channel", "")),
+                            "min_separation_ms": int(_field(p, "min_separation_ms", 0) or 0),
+                            "audience_scope": str(_field(p, "audience_scope", "")),
+                            "lan_matched": bool(_field(p, "lan_matched", False)),
+                        }
+                        for p in (_field(sample.data, "publications", None) or [])
+                    ]
+                    subs_out = [
+                        {
+                            "topic_name": str(_field(s, "topic_name", "")),
+                            "enabled": bool(_field(s, "enabled", False)),
+                            "all_sources": bool(_field(s, "all_sources", False)),
+                            "source_nodes": [str(n) for n in (_field(s, "source_nodes", None) or [])],
+                            "wan_channel": str(_field(s, "wan_channel", "")),
+                            "audience_scope": str(_field(s, "audience_scope", "")),
+                            "lan_matched": bool(_field(s, "lan_matched", False)),
+                        }
+                        for s in (_field(sample.data, "subscriptions", None) or [])
+                    ]
                     result = {
-                        "accepted": bool(sample.data["accepted"]),
-                        "source_node": str(sample.data["source_node"]),
-                        "state_revision": int(sample.data["state_revision"]),
-                        "message": str(sample.data["message"]),
-                        "active_teams": [str(t) for t in (sample.data["active_teams"] or [])],
-                        "async_bandwidth_bps": int(sample.data["async_bandwidth_bps"] or 0),
+                        "accepted": bool(_field(sample.data, "accepted", False)),
+                        "source_node": str(_field(sample.data, "source_node", "")),
+                        "state_revision": int(_field(sample.data, "state_revision", 0) or 0),
+                        "message": str(_field(sample.data, "message", "")),
+                        "active_teams": [str(t) for t in (_field(sample.data, "active_teams", None) or [])],
+                        "async_bandwidth_bps": int(_field(sample.data, "async_bandwidth_bps", 0) or 0),
+                        "publications": pubs_out,
+                        "subscriptions": subs_out,
                     }
-                    if op_name == "get_available_topics":
+                    if op_name in ("get_topics", "get_available_topics"):
                         topics_list = [
                             {
-                                "topic_name": str(t["topic_name"]),
-                                "direction": str(t["direction"]),
-                                "wan_channel": str(t["wan_channel"]),
-                                "audience_scope": str(t["audience_scope"]),
-                                "enabled": bool(t["enabled"]),
-                                "lan_matched": bool(t["lan_matched"]),
-                                "all_sources": bool(t["all_sources"]),
-                                "source_nodes": [str(s) for s in (t["source_nodes"] or [])],
-                                "min_separation_ms": int((t.get("min_separation_ms") if isinstance(t, dict) else t["min_separation_ms"]) or 0),
+                                "topic_name": p["topic_name"],
+                                "direction": "tx",
+                                "wan_channel": p["wan_channel"],
+                                "audience_scope": p["audience_scope"],
+                                "enabled": p["enabled"],
+                                "lan_matched": p["lan_matched"],
+                                "min_separation_ms": p["min_separation_ms"],
                             }
-                            for t in (sample.data["available_topics"] or [])
+                            for p in pubs_out
+                        ] + [
+                            {
+                                "topic_name": s["topic_name"],
+                                "direction": "rx",
+                                "wan_channel": s["wan_channel"],
+                                "audience_scope": s["audience_scope"],
+                                "enabled": s["enabled"],
+                                "lan_matched": s["lan_matched"],
+                                "all_sources": s["all_sources"],
+                                "source_nodes": s["source_nodes"],
+                            }
+                            for s in subs_out
                         ]
                         result["available_topics"] = topics_list
                         if target_node == "Control_20" and hasattr(self, "c2_tracker") and hasattr(self, "c2_lock"):
                             with self.c2_lock:
                                 self.c2_tracker.set_available_rx_topics([
-                                    t["topic_name"] for t in topics_list if t["direction"] == "rx"
+                                    s["topic_name"] for s in subs_out
                                 ])
                     return result
         raise RuntimeError("Timed out waiting for GatewayControlReply")
 
     def get_gateway_topics(self, target_node="Control_20"):
         return self.send_gateway_control({
-            "operation": "get_available_topics",
+            "operation": "get_topics",
             "target_node": target_node,
         })
 
@@ -926,7 +1036,7 @@ class DdsBridge:
             try:
                 self.get_gateway_topics("Control_20")
             except Exception as exc:
-                logger.debug("C2 GW_GET_AVAILABLE_TOPICS pending: %s", exc)
+                logger.debug("C2 GW_GET_TOPICS pending: %s", exc)
                 with self.c2_lock:
                     self._c2_next_retry_at = now + 2.0
                 return

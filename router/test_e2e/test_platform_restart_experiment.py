@@ -104,7 +104,7 @@ class LifecycleRequestTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(node, windows.pinned)
             with self.assertRaises(RestartBusy):
                 manager.start(node)
-            await manager.task
+            await manager.tasks[node]
         record = manager.status(node)["experiment"]
         self.assertEqual(record["state"], "recovered")
         self.assertEqual(record["started_at_ms"], stamp)
@@ -129,7 +129,7 @@ class LifecycleRequestTest(unittest.IsolatedAsyncioTestCase):
         with patch("gui.mesh_dashboard.server.platform_restart.restart_stack", owner), \
                 patch("gui.mesh_dashboard.server.platform_restart.asyncio.sleep", AsyncMock()):
             manager.start(node)
-            await manager.task
+            await manager.tasks[node]
             failed = manager.status(node)["experiment"]
             self.assertTrue(failed["retryable"])
             self.assertEqual(failed["started_at_ms"], stamp)
@@ -145,7 +145,7 @@ class LifecycleRequestTest(unittest.IsolatedAsyncioTestCase):
             manager._evidence.side_effect = [("old", rows, overrides), ("new", rows, {}), ("new", rows, overrides)]
             self.assertIsNone(manager.start(node)["experiment"]["started_at_ms"])
             manager._evidence.assert_not_called()
-            await manager.task
+            await manager.tasks[node]
         owner.assert_awaited_with("/unused", node, "run", "opaque")
         self.assertEqual(manager._evidence.call_count, 3)
         self.assertEqual([r["state"] for r in changes],
@@ -163,7 +163,7 @@ class LifecycleRequestTest(unittest.IsolatedAsyncioTestCase):
         with patch("gui.mesh_dashboard.server.platform_restart.restart_stack",
                    AsyncMock(side_effect=asyncio.TimeoutError())) as owner:
             manager.start(node)
-            await manager.task
+            await manager.tasks[node]
             failed, = manager.snapshot()
             self.assertFalse(failed["retryable"])
             self.assertEqual(failed["state"], "failed")

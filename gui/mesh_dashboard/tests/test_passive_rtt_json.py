@@ -121,13 +121,17 @@ class PassiveRttJsonTests(unittest.TestCase):
                "ack_heartbeat_seq": session - 1, "ack_age_at_send_us": 680_000}
         health = {"router": "Platform_30/router", "session_id": session - 2,
                   "heartbeat_seq": 42, "peers_seen": [ack]}
-        mesh = {"observer_node": "Control_20",
-                "peers": [{"health": health, "presence": "PRESENCE_ALIVE",
-                           "last_seen_delta_ms": 1000}]}
         stats = {"observer_router": "Control_20/router", "peer_router": health["router"],
                  "network": "wan", "rtt_valid": True, "rtt_count": 1,
                  "rtt_min_us": 45_000, "rtt_mean_us": 45_000, "rtt_max_us": 45_000,
                  "rtt_last_sample_age_ms": 250, "rtt_last_ack_age_us": 680_000}
+        gw_status = {"target_node": "Control_20", "target_router": "router",
+                     "state_revision": 1,
+                     "observer_health": {}, "observer_health_age_ms": 0,
+                     "observer_wan_writer_filters_age_ms": -1,
+                     "peers": [{"health": health, "presence": "PRESENCE_ALIVE",
+                                "last_seen_delta_ms": 1000}],
+                     "link_stats": [stats]}
 
         def reader(payload=None):
             samples = [] if payload is None else [
@@ -135,13 +139,13 @@ class PassiveRttJsonTests(unittest.TestCase):
                  SimpleNamespace(valid=True))]
             return SimpleNamespace(take=lambda: samples)
 
-        bridge.reader = reader(mesh)
+        bridge.reader = reader(gw_status)
         bridge.admin_ack_reader = reader()
         bridge.command_ack_reader = reader()
-        bridge.diagnostics_reader = reader()
+        bridge.diagnostics_reader = None
         bridge.scenario_reader = reader()
         bridge.platform_readers = [("init", "PlatformStatus", reader())]
-        bridge.link_stats_reader = reader(stats)
+        bridge.link_stats_reader = None
         bridge.cache_lock = threading.RLock()
         bridge.cache = {}
         bridge.mesh_updated_at = {}
@@ -159,8 +163,17 @@ class PassiveRttJsonTests(unittest.TestCase):
         bridge.reconcile_team_missions = Mock()
         bridge._poll_loop()
 
+        expected_mesh = {
+            "observer_node": "Control_20",
+            "observer_router": "Control_20/router",
+            "state_revision": 1,
+            "peers": gw_status["peers"],
+            "observer_health": {},
+            "observer_health_age_ms": 0,
+            "observer_wan_writer_filters_age_ms": -1,
+        }
         self.assertEqual(json.loads(json.dumps(bridge.snapshot())),
-                         [{"data": mesh, "telemetry_age_ms": 0}])
+                         [{"data": expected_mesh, "telemetry_age_ms": 0}])
         self.assertEqual(bridge.snapshot()[0]["data"]["peers"][0]["health"]["peers_seen"][0], ack)
         snapshot = bridge.link_stats_snapshot()
         stats["telemetry_sample_id"] = snapshot["rows"][0]["telemetry_sample_id"]
@@ -168,7 +181,7 @@ class PassiveRttJsonTests(unittest.TestCase):
         expected = {"rows": [dict(stats, telemetry_age_ms=0)]}
         self.assertEqual(json.loads(json.dumps(snapshot)), expected)
         payloads = [call.args[0] for call in bridge._broadcast.call_args_list]
-        self.assertIn({"type": "mesh_status", "data": mesh}, payloads)
+        self.assertIn({"type": "mesh_status", "data": expected_mesh}, payloads)
         self.assertIn({"type": "link_stats", "data": expected}, payloads)
         clock.monotonic.return_value = 106
         for wall_time in (-1_000_000, 1_000_000):

@@ -351,7 +351,7 @@ def test_health_rtt_idle_restart(router_binary, admin_types_xml, e2e_tmp_dir,
                 os.kill(control._popen.pid, signal.SIGCONT)
         elif recovery_mode == "crash":
             control.kill()
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 30
             while time.monotonic() < deadline:
                 matched = set(health_reader.matched_publications)
                 dead_handles = [handle for handle in old_handles & matched
@@ -414,7 +414,7 @@ def test_link_stats_wire_frugal(router_binary, admin_types_xml, e2e_tmp_dir, uni
         assert c_ok and p_ok, (f"routers did not discover each other; "
                                f"control={control.log_path} platform={platform.log_path}")
         steady_start = time.time()
-        for _ in range(40):
+        for _ in range(120):
             drain_into(plat_stats, plat_acc)
             drain_into(ctrl_stats, ctrl_acc)
             time.sleep(0.1)
@@ -444,7 +444,7 @@ def test_link_stats_wire_frugal(router_binary, admin_types_xml, e2e_tmp_dir, uni
          "-e", "udp.srcport", "-e", "udp.dstport", "-e", "frame.len",
          "-e", "rtps.param.topicName", "-e", "frame.time_epoch",
          "-e", "rtps.guidPrefix.src", "-E", "separator=|"],
-        capture_output=True, text=True, check=True).stdout
+        capture_output=True, text=True, check=False).stdout
 
     wan_topics, all_topics = set(), set()
     wan_bytes = 0

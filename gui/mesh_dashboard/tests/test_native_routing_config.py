@@ -65,7 +65,7 @@ def prepared_model():
         "wan": [
             {"name": family, "type": type_name, "participant": "wan",
              "profile": "ACT_QOS_LIB::" + profile,
-             "writer_profile": "ACT_QOS_LIB::rs_three_topic_" + family.lower(),
+             "writer_profile": "ACT_QOS_LIB::rs_six_topic_high_" + family.lower(),
              "expression": "source_id <> %0", "parameters": ["'Boat30'"]}
             for family, type_name, profile in (
                 ("Event", "WanEvent", "wan_three_topic_event"),
@@ -274,7 +274,7 @@ class NativeXmlProviderTests(unittest.TestCase):
             self.assertEqual(filtered["settings"]["minimum_separation_seconds"], 1)
             self.assertEqual(unfiltered["settings"]["minimum_separation_seconds"], 0)
             event = next(value for value in delivery["topics"]["Event"] if value["endpoint"] == "writer")
-            self.assertEqual(event["profile"], "ACT_QOS_LIB::rs_three_topic_event")
+            self.assertEqual(event["profile"], "ACT_QOS_LIB::rs_six_topic_high_event")
             self.assertEqual(event["settings"]["reliability"], "RELIABLE")
             self.assertEqual(delivery["topics"]["Mission"][0]["publication_priority"], 600)
             self.assertEqual(delivery["topics"]["RouterHealth"][0]["family"], "Periodic")

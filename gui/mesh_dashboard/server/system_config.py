@@ -81,7 +81,7 @@ def load_system_config(path, provider_factory, infinite_duration):
              "WAN_MESSAGE_SIZE_MAX; UDPv6 transport fragment ceiling set at startup."],
             ["Receive filtering",
              "Orchestrator-driven dynamic CFT" if native["receive_policy"] in ("dynamic", "mission") else "Static CFT bindings",
-             "Driven via GatewayControl RPCs (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_SOURCE_SUBSCRIPTIONS)."],
+             "Driven via GatewayControl RPCs (GW_SET_TEAMS, GW_SET_SUBSCRIPTIONS, GW_SET_PUBLICATIONS, GW_SET_BANDWIDTH_BPS, GW_GET_TOPICS)."],
         ])
     presence = section("presence", "Presence and reachability",
                        "Router reachability is separate from application position freshness and DDS discovery.",

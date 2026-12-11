@@ -188,8 +188,8 @@ class NativeSystemConfigurationTests(unittest.TestCase):
                                     dds.QosProvider, dds.Duration.infinite)
         presence = next(s for s in legacy["sections"] if s["id"] == "presence")
         values = {r[0]: r[1] for r in presence["rows"]}
-        self.assertEqual(values["ALIVE to STALE"], "2 s")
-        self.assertEqual(values["DDS endpoint liveliness lease"], "3 s")
+        self.assertEqual(values["ALIVE to STALE"], "10 s")
+        self.assertEqual(values["DDS endpoint liveliness lease"], "15 s")
         qos_rows = next(s for s in legacy["sections"] if s["id"] == "wan-qos")["rows"]
         self.assertTrue(any(row[0] == "Mission" and row[3] == "Reliable" for row in qos_rows))
 

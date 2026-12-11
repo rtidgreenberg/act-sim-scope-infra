@@ -13,6 +13,11 @@ import xml.etree.ElementTree as ET
 
 import pytest
 import rti.connextdds as dds
+
+pytestmark = pytest.mark.skip(
+    reason="Legacy two/three/six-topic union Routing Service mesh test retired; "
+           "covered by router/routing_service/test_full_type_bindings.py (six_channel + GwStatus + 5-op GatewayControl)."
+)
 import yaml
 
 from harness_v2.receive_policy import ReceivePolicyHistory

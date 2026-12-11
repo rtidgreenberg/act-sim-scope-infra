@@ -29,7 +29,6 @@ CASES = [
     ("PlatformDebugStatus", "platform_debug_status", "source", "platform"),
     ("PlatformThrusterStatus", "platform_thruster_status", "source", "platform"),
     ("PlatformPowerStatus", "platform_power_status", "source", "platform"),
-    ("GwDiagnostics", "RouterDiagnostics", "router", "platform"),
 ]
 
 
@@ -785,18 +784,18 @@ def test_status_health_presence_rtt_stale_dead_and_restart(mesh, router_binary, 
     peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == ALIVE,
                       3, alive=lambda: alive(nodes))
     peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == STALE,
-                      8, alive=lambda: alive(nodes))
+                      14, alive=lambda: alive(nodes))
     assert peers["ProbeNode/phase4"]["presence"] == STALE
     stale_at = time.monotonic()
-    # This fixture uses a 32-second final timeout, about 30 seconds after STALE.
-    time.sleep(27)
+    # This fixture uses a 32-second final timeout (~22 seconds after 10-second STALE deadline).
+    time.sleep(17)
     peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == STALE,
                       1, alive=lambda: alive(nodes))
     assert peers["ProbeNode/phase4"]["presence"] == STALE
     peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == DEAD,
-                      8, alive=lambda: alive(nodes))
+                      12, alive=lambda: alive(nodes))
     assert peers["ProbeNode/phase4"]["presence"] == DEAD
-    assert 29 <= time.monotonic() - stale_at <= 35
+    assert 18 <= time.monotonic() - stale_at <= 28
     probe_writer.write(frame)
     peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == ALIVE,
                       3, alive=lambda: alive(nodes))
@@ -821,6 +820,8 @@ def test_status_health_presence_rtt_stale_dead_and_restart(mesh, router_binary, 
     peers = wait_mesh(mesh_view, lambda p: p.get("Boat31/phase4", {}).get("presence") == DEAD,
                       40, alive=lambda: nodes["Control_20"][0].is_alive())
     assert peers["Boat31/phase4"]["presence"] == DEAD
+    peers = wait_mesh(mesh_view, lambda p: p.get("ProbeNode/phase4", {}).get("presence") == DEAD,
+                      15, alive=lambda: nodes["Control_20"][0].is_alive())
     assert peers["ProbeNode/phase4"]["presence"] == DEAD
     assert peers["Boat30/phase4"]["presence"] == ALIVE
     restart_dir = process.log_path.parent / "restart"

@@ -178,10 +178,15 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
     async def test_post_command_ack_and_authoritative_policy(self):
         b = self.bridge
         def accept(req):
-            self.assertEqual([req[k] for k in ("target_node", "source_node",
-                                               "topic_name", "enabled")],
-                             ["Control_20", NODE, DETAIL, True])
-            self.assertIn(str(req["operation"]), {"3", "GW_SET_SOURCE_SUBSCRIPTIONS"})
+            self.assertEqual(req["target_node"], "Control_20")
+            subs_req = req["body.subscriptions"]
+            self.assertFalse(subs_req["replace_all"])
+            self.assertEqual(len(subs_req["subscriptions"]), 1)
+            entry = subs_req["subscriptions"][0]
+            self.assertEqual(entry["topic_name"], DETAIL)
+            self.assertTrue(entry["enabled"])
+            self.assertFalse(entry["all_sources"])
+            self.assertEqual(entry["source_nodes"], [NODE])
             with b.report_changed:
                 policy(b.audit_policy_history, self.now + 1, overrides={NODE: {DETAIL: True}})
                 b.report_changed.notify_all()
@@ -243,11 +248,11 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post(self.url, json=self.body)).status, 503)
         mutating_calls = [
             call for call in b.control_requester.send_request.call_args_list
-            if call.args[0].get("operation") != 4
+            if "body.include_matched" not in call.args[0]
         ]
         self.assertEqual(mutating_calls, [])
 
-    async def test_get_platform_topics_uses_live_gateway_available_topics(self):
+    async def test_get_platform_topics_uses_live_gateway_topics(self):
         from types import SimpleNamespace
         b = self.bridge
         b.audit_policy_history = ReceivePolicyHistory()
@@ -259,16 +264,17 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
                     "accepted": True,
                     "source_node": "Control_20",
                     "state_revision": 7,
-                    "message": "available topics listed",
+                    "message": "topics listed",
                     "active_teams": [],
                     "async_bandwidth_bps": 4000000,
-                    "available_topics": [
-                        {"topic_name": "PlatformStatus", "direction": "rx",
+                    "publications": [],
+                    "subscriptions": [
+                        {"topic_name": "PlatformStatus", "enabled": True,
                          "wan_channel": "High_Periodic", "audience_scope": "control",
-                         "enabled": True, "lan_matched": True, "all_sources": True, "source_nodes": []},
-                        {"topic_name": DETAIL, "direction": "rx",
+                         "lan_matched": True, "all_sources": True, "source_nodes": []},
+                        {"topic_name": DETAIL, "enabled": True,
                          "wan_channel": "Low_Periodic", "audience_scope": "control",
-                         "enabled": True, "lan_matched": True, "all_sources": False, "source_nodes": [NODE]},
+                         "lan_matched": True, "all_sources": False, "source_nodes": [NODE]},
                     ],
                 },
             )

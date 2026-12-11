@@ -82,8 +82,10 @@ def _parse_channel(channel, topic_name):
     parts = (channel or "periodic_normal").split("_", 1)
     family = parts[0] if parts[0] in VALID_FAMILIES else "periodic"
     level = parts[1] if len(parts) > 1 else "normal"
-    if topic_name in ("RouterConfig", "Team"):
+    if topic_name == "RouterConfig":
         return "state", "high"
+    if topic_name == "Team":
+        return "event", "high"
     if topic_name == "RouterHealth":
         return "periodic", "high"
     if family == "event":
@@ -97,7 +99,7 @@ def _parse_channel(channel, topic_name):
 
 def _channel_for(family, priority, topic_name):
     if topic_name == "Team":
-        return "state_high"
+        return "event_high"
     if topic_name == "RouterHealth":
         return "periodic_high"
     if family == "event":
@@ -153,7 +155,7 @@ def default_draft():
                 "type": "TeamAssignment",
                 "branch": "team_assignment",
                 "instance_id": "platform_node",
-                "family": "state",
+                "family": "event",
                 "priority": "high",
                 "direction": "rx",
                 "audience": "global",

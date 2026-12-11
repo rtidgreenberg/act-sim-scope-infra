@@ -2245,8 +2245,12 @@
 
   setInterval(() => syncTopicViews(true), 1500);
   window.addEventListener("act-workspace-change", ({detail}) => {
-    if (detail.name !== "mesh") hideCtxMenu();
-    else syncTopicViews(true);
+    if (detail.name !== "mesh") {
+      hideCtxMenu();
+      hideEdgeDetail();
+    } else {
+      syncTopicViews(true);
+    }
   });
   document.addEventListener("keydown", event => {
     if (event.key === "Escape" && ctxNodeId) hideCtxMenu();

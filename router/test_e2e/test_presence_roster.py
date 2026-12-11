@@ -56,9 +56,9 @@ ALIVE, STALE, DEAD = 0, 1, 2  # RouterPresenceState ordinals (declaration order)
 PRESENCE = {0: "ALIVE", 1: "STALE", 2: "DEAD"}
 
 # D75-pinned demo numbers (must mirror router/src/core/PresenceMonitor.hpp).
-HEARTBEAT_PERIOD_S = 1.0
-HEALTH_DEADLINE_S = 2.0
-HEALTH_LEASE_S = 3.0
+HEARTBEAT_PERIOD_S = 5.0
+HEALTH_DEADLINE_S = 10.0
+HEALTH_LEASE_S = 15.0
 
 
 def sha256_of(path):
@@ -318,7 +318,7 @@ def test_presence_roster_mesh_dead_and_rejoin(
         platform.kill()
         peers = wait_mesh(control_view,
                           lambda p: p.get(PLATFORM, {}).get("presence") == DEAD,
-                          timeout_s=HEALTH_LEASE_S + 7,
+                          timeout_s=HEALTH_LEASE_S + 15,
                           alive=lambda: control.is_alive())
         t_dead = time.monotonic() - t0
         assert peers and peers.get(PLATFORM, {}).get("presence") == DEAD, (
@@ -327,7 +327,7 @@ def test_presence_roster_mesh_dead_and_rejoin(
         # The WAN participants run the DEFAULT participant lease (100 s), so a DEAD
         # observed within seconds is liveliness-driven — the participant is still in the
         # discovery DB (D16 ordering; purge trailing was measured in spikes/presence/).
-        assert t_dead < HEALTH_LEASE_S + 7, f"DEAD took {t_dead:.1f}s"
+        assert t_dead < HEALTH_LEASE_S + 15, f"DEAD took {t_dead:.1f}s"
         # E-R2 extension (D77): the edge FLIPS to DEAD on the survivor's heartbeat
         # rather than disappearing — C2 can tell "lost this peer" from "never saw it".
         edges = wait_edges(
