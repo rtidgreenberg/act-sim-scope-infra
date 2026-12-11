@@ -18,12 +18,11 @@ style: |
   section.lead h2 { color: #ffffff; font-weight: 600; font-size: 30px; margin-top: 4px; }
   section.lead p { color: #e2e8f0; font-size: 23px; margin-top: 14px; }
   .brand-act { color: var(--rti-orange); letter-spacing: 0.04em; }
-  .brand-a { height: 0.72em; width: 0.80em; vertical-align: baseline; display: inline-block; margin-right: 0.03em; }
 ---
 
 <!-- _class: lead -->
 
-# Connext <span class="brand-act"><svg class="brand-a" viewBox="0 0 18 16" aria-hidden="true"><polygon points="7.1,0 10.9,0 18,16 14.2,16 9,4.0 3.8,16 0,16" fill="currentColor"/></svg>CT</span>
+# Connext <span class="brand-act">ACT</span>
 ## Internal Technical Overview & Design Decisions
 
 Why the gateway is built the way it is — in plain language, backed by spike outcomes
