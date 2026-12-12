@@ -11,8 +11,8 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from harness_v2.receive_policy import ReceivePolicyHistory
-from harness_v2.sims.delivery_audit import sample_key
+from example.receive_policy import ReceivePolicyHistory
+from example.sims.delivery_audit import sample_key
 
 
 def load_events(debug_root, run_id, nodes):

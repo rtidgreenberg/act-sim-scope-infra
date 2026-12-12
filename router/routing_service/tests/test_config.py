@@ -18,7 +18,7 @@ TEST_WORKDIR = os.environ.get("ACT_RS_TEST_WORKDIR", ".")
 
 def explicit_properties(contract="six_channel"):
     return {
-        "act.version": "1", "act.types_uri": "harness_v2/datamodel/gen/ActTypes.xml",
+        "act.version": "1", "act.types_uri": "example/datamodel/gen/ActTypes.xml",
         "act.node": "Boat30", "act.role": "platform", "act.router": "rs",
         "act.wan_contract": contract, "act.monitoring": "false", "act.teams": "TEAM_A",
         "act.receive_policy": "static",
@@ -71,8 +71,8 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
     def setUp(self):
         self.model = {
             "node": "Boat30", "role": "platform", "router": "rs", "teams": ["TEAM_A"],
-            "types": "harness_v2/datamodel/gen/ActTypes.xml",
-            "qos_libraries": ["harness_v2/qos/act_qos_profiles.xml"],
+            "types": "example/datamodel/gen/ActTypes.xml",
+            "qos_libraries": ["example/qos/act_qos_profiles.xml"],
             "async_bandwidth_bps": 4000000,
             "properties": explicit_properties("six_channel"),
             "admin_participant": "lan",
@@ -319,7 +319,7 @@ class RoutingServiceConfigurationTests(unittest.TestCase):
             self.assertEqual(types.read_bytes(), Path(self.model["types"]).read_bytes())
             self.assertEqual(preflight(path)["act.types_uri"], str(types))
             self.assertEqual(self.model["properties"]["act.types_uri"],
-                             "harness_v2/datamodel/gen/ActTypes.xml")
+                             "example/datamodel/gen/ActTypes.xml")
 
     def test_preflight_rejects_duplicate_unknown_missing_and_unresolved_properties(self):
         for name, value, message in (
@@ -415,8 +415,8 @@ class NativeConfigurationTests(unittest.TestCase):
                 config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
                 config["router"]["wan_contract"] = "six_channel"
                 config["router"]["admin_participant"] = role + "_lan"
-                config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
-                config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
+                config["types"]["xml"] = str(root / "example/datamodel/gen/ActTypes.xml")
+                config["qos_libraries"] = [str(root / "example/qos/act_qos_profiles.xml")]
                 config["qos_profiles"].update({
                     "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
                     "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
@@ -460,8 +460,8 @@ class NativeConfigurationTests(unittest.TestCase):
                     config["router"]["wan_contract"] = "six_channel"
                     config["router"]["admin_participant"] = role + "_lan"
                     config["routing_service"] = {"receive_policy": "static"}
-                    config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
-                    config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
+                    config["types"]["xml"] = str(root / "example/datamodel/gen/ActTypes.xml")
+                    config["qos_libraries"] = [str(root / "example/qos/act_qos_profiles.xml")]
                     config["qos_profiles"].update({
                         "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
                         "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
@@ -503,8 +503,8 @@ class NativeConfigurationTests(unittest.TestCase):
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
-        config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
-        config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
+        config["types"]["xml"] = str(root / "example/datamodel/gen/ActTypes.xml")
+        config["qos_libraries"] = [str(root / "example/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
             "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
@@ -634,8 +634,8 @@ class NativeConfigurationTests(unittest.TestCase):
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
-        config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
-        config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
+        config["types"]["xml"] = str(root / "example/datamodel/gen/ActTypes.xml")
+        config["qos_libraries"] = [str(root / "example/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
             "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",
@@ -672,8 +672,8 @@ class NativeConfigurationTests(unittest.TestCase):
         config = yaml.safe_load((root / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
-        config["types"]["xml"] = str(root / "harness_v2/datamodel/gen/ActTypes.xml")
-        config["qos_libraries"] = [str(root / "harness_v2/qos/act_qos_profiles.xml")]
+        config["types"]["xml"] = str(root / "example/datamodel/gen/ActTypes.xml")
+        config["qos_libraries"] = [str(root / "example/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
             "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",

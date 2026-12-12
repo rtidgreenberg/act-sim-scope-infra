@@ -1,5 +1,5 @@
 #!/bin/bash
-# harness_v2 simulator environment (trimmed v2).
+# example simulator environment (trimmed v2).
 #
 # The v2 node sims are LAN-side participants (ACT_QOS_LIB::lan_*_participant), so they
 # need only the LAN QoS library plus the ACT datamodel on NDDS_QOS_PROFILES. The legacy ACT

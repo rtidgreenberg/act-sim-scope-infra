@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from harness_v2.receive_policy import ReceivePolicyHistory
+from example.receive_policy import ReceivePolicyHistory
 
 
 class PassiveRttJsonTests(unittest.TestCase):

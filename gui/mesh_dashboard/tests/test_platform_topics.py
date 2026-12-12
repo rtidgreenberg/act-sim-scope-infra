@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from gui.mesh_dashboard.server.platform_topics import FRESH_NS, ReportSamples
-from harness_v2.receive_policy import ReceivePolicyHistory
+from example.receive_policy import ReceivePolicyHistory
 
 
 NODE = "Platform_30"
@@ -29,7 +29,7 @@ def rows(snapshot):
 
 class InspectorTests(unittest.TestCase):
     def test_delivery_audit_uses_selection_at_send_not_current_selection(self):
-        from harness_v2.scripts.delivery_audit_report import expected_receivers
+        from example.scripts.delivery_audit_report import expected_receivers
         history = ReceivePolicyHistory()
         policy(history, 100)
         policy(history, 200, overrides={NODE: {DETAIL: True}})

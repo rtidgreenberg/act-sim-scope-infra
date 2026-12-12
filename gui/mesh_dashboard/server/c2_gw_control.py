@@ -50,13 +50,13 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
-from harness_v2.receive_policy import ReceivePolicyHistory
-from harness_v2.scripts.gw_orchestrator_policy import (
+from example.receive_policy import ReceivePolicyHistory
+from example.scripts.gw_orchestrator_policy import (
     C2MissionTracker,
     MissionPolicy,
     subscription_signature,
 )
-from harness_v2.sims.delivery_audit import sample_key
+from example.sims.delivery_audit import sample_key
 from gui.mesh_dashboard.server.platform_topics import ReportSamples
 from gui.mesh_dashboard.server.platform_restart import DiscoveryWindows, RestartBusy, RestartExperiments
 from gui.mesh_dashboard.server.topic_verification import verify_topics
@@ -108,8 +108,8 @@ except ModuleNotFoundError:
 logger = logging.getLogger(__name__)
 
 _THIS_FILE = Path(__file__).resolve()
-DEFAULT_TYPES_XML = _THIS_FILE.parents[3] / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
-DEFAULT_QOS_XML = _THIS_FILE.parents[3] / "harness_v2" / "qos" / "act_qos_profiles.xml"
+DEFAULT_TYPES_XML = _THIS_FILE.parents[3] / "example" / "datamodel" / "gen" / "ActTypes.xml"
+DEFAULT_QOS_XML = _THIS_FILE.parents[3] / "example" / "qos" / "act_qos_profiles.xml"
 DEFAULT_STATIC_DIR = _THIS_FILE.parents[1] / "static"
 
 GW_STATUS_TOPIC = "GwStatus"
@@ -1421,6 +1421,80 @@ class DdsBridge:
                     row["percentage_ready"] = False
             return snapshot
 
+    def application_delivery_snapshot(self, window_ms=30_000):
+        now_ns = time.time_ns()
+        earliest_ns = now_ns - window_ms * 1_000_000
+        with self.cache_lock:
+            self.audit_policy_errors = set(self.audit_policy_record_errors.get(self.audit_run_id, ()))
+            flows = {}
+            node_modes = {}
+            for key, sent in self.audit_sent.items():
+                if sent["sent_at_ns"] < earliest_ns:
+                    continue
+                for recipient in self._expected_recipients(sent):
+                    flows.setdefault((sent["topic"], sent["source_node"], recipient), []).append((key, sent))
+            rows = []
+            for (topic, source, recipient), events in flows.items():
+                if source.startswith("Platform_"):
+                    node_modes[source] = self._reported_status_mode(source)
+                settle_ms = self._delivery_settle_ms(topic)
+                settled_cutoff_ns = now_ns - settle_ms * 1_000_000
+                events.sort(key=lambda item: item[1]["sent_at_ns"])
+                settled_events = [(key, event) for key, event in events
+                                  if event["sent_at_ns"] <= settled_cutoff_ns]
+                settled_keys = {key for key, _ in settled_events}
+                pending = sum((key + (recipient,)) not in self.audit_received
+                              for key, _ in events if key not in settled_keys)
+                received = sum((key + (recipient,)) in self.audit_received for key, _ in events)
+                settled_received = sum((key + (recipient,)) in self.audit_received for key, _ in settled_events)
+                lost = len(settled_events) - settled_received
+                rate_hz = None
+                if len(events) > 1:
+                    elapsed_ns = events[-1][1]["sent_at_ns"] - events[0][1]["sent_at_ns"]
+                    if elapsed_ns > 0:
+                        rate_hz = (len(events) - 1) * 1_000_000_000 / elapsed_ns
+                sent_version, received_version = self._audit_version((topic, source, recipient))
+                settled_window_ms = max(1, window_ms - settle_ms)
+                required_samples = self._required_samples_for_full_set(rate_hz, settled_window_ms)
+                percentage_ready = len(settled_events) >= required_samples
+                delivery_percentage = None
+                loss_percentage = None
+                if percentage_ready:
+                    delivery_percentage = 100 * settled_received / len(settled_events)
+                    loss_percentage = 100 * lost / len(settled_events)
+                rows.append({
+                    "topic": topic,
+                    "source": source,
+                    "recipient": recipient,
+                    "expected": len(settled_events),
+                    "settled": len(settled_events),
+                    "sent": len(events),
+                    "received": received,
+                    "settled_received": settled_received,
+                    "missing": lost,
+                    "lost": lost,
+                    "pending": pending,
+                    "percentage": delivery_percentage,
+                    "delivery_percentage": delivery_percentage,
+                    "loss_percentage": loss_percentage,
+                    "percentage_ready": percentage_ready,
+                    "percentage_min_samples": PERCENTAGE_MIN_SAMPLES,
+                    "percentage_required_samples": required_samples,
+                    "settle_ms": settle_ms,
+                    "settled_window_ms": settled_window_ms,
+                    "send_rate_hz": rate_hz,
+                    "sent_event_version": sent_version,
+                    "received_event_version": received_version,
+                    "last_updated_ms": events[-1][1]["sent_at_ns"] // 1_000_000,
+                })
+            return {
+                "window_ms": window_ms,
+                "node_modes": node_modes,
+                "coverage_complete": not self.audit_policy_errors,
+                "evidence_errors": sorted(self.audit_policy_errors),
+                "rows": sorted(rows, key=lambda row: (row["topic"], row["source"], row["recipient"])),
+            }
+
     def _init_traffic(self, observers, run_id):
         self.traffic_observers = set(observers or [])
         self.traffic_run_id = run_id or None
@@ -1636,6 +1710,9 @@ class DdsBridge:
                              stale=(totals[key]["stale"] or now_ms > totals[key]["fresh_until_ms"]
                                     or totals[key].get("reported_at_ms", now_ms) > now_ms + 1000))
                         for key in sorted(totals)]
+
+    def update_traffic(self, sample):
+        return self.ingest_traffic([sample])[1]
 
     def update_emane(self, sample):
         """Store one MAC TX delta and return an all-node aggregate when complete."""
@@ -1861,6 +1938,13 @@ class DdsBridge:
         self._broadcast({"type": "mission_command", "data": command})
         self._broadcast({"type": "mission_inventory", "data": self.mission_inventory_snapshot()})
         return True
+
+    def mission_ack_snapshot(self):
+        self.expire_mission_commands()
+        with self.cache_lock:
+            acks = [dict(ack) for ack in self.mission_acks.values()]
+        acks.sort(key=lambda ack: ack["received_at"], reverse=True)
+        return {"acks": acks}
 
     def mission_command_snapshot(self):
         self.expire_mission_commands()

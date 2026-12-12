@@ -80,7 +80,7 @@ def mesh_reader(probe, provider):
 
 
 def health_reader(probe, provider):
-    qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+    qos = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
     return probe.reader(
         HEALTH_TOPIC, "RouterHealth",
         qos=qos.datareader_qos_from_profile("ACT_QOS_LIB::router_health"),
@@ -89,7 +89,7 @@ def health_reader(probe, provider):
 
 def test_router_health_qos_is_best_effort_without_changing_event_reliability():
     set_wan_qos_env()
-    provider = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+    provider = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
     for resolve in (provider.datawriter_qos_from_profile, provider.datareader_qos_from_profile):
         health = resolve("ACT_QOS_LIB::router_health")
         assert health.reliability.kind == dds.ReliabilityKind.BEST_EFFORT
@@ -278,7 +278,7 @@ def test_presence_roster_mesh_dead_and_rejoin(
         # heartbeat-withholding probe goes STALE, never DEAD, nothing torn down ---
         stale_probe = Probe(wan, participant_profile="wan_router_participant")  # WAN domain: router WAN participants are SPDP2 (D94)
         health_qos = dds.QosProvider(
-            str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml")
+            str(REPO_ROOT / "example/qos/act_qos_profiles.xml")
         ).datawriter_qos_from_profile("ACT_QOS_LIB::router_health")
         health_type = provider.type("RouterHealth")
         probe_writer = stale_probe.writer(HEALTH_TOPIC, "RouterHealth",

@@ -32,7 +32,7 @@ pytest router/test_e2e -v
 ## QoS source of truth
 
 Normal test participants, readers and writers load
-[`ACT_QOS_LIB`](../../harness_v2/qos/act_qos_profiles.xml), the same XML library
+[`ACT_QOS_LIB`](../../example/qos/act_qos_profiles.xml), the same XML library
 used by the deployed router, dashboard and journal subscriber. There is no test
 QoS library or parallel set of policy defaults. The probe defaults use
 `lan_router_participant`, `router_default_reader` and `router_default_writer`;

@@ -525,7 +525,7 @@ class ConfiguredWanQosTests(unittest.TestCase):
 
     def test_wan_aliases_reader_writer_settings_and_auto_qos_are_distinct(self):
         config = {
-            "qos_libraries": [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")],
+            "qos_libraries": [str(ROOT / "example/qos/act_qos_profiles.xml")],
             "qos_profiles": {"events": "Test::Events"}, "router": {},
             "participants": {
                 "wan": {"on_wan": True, "role": "platform", "domain": 200},
@@ -583,7 +583,7 @@ class ConfiguredWanQosTests(unittest.TestCase):
             liveliness=SimpleNamespace(kind="LivelinessKind.AUTOMATIC", lease_duration=3))
         provider = SimpleNamespace(datawriter_qos_from_profile=lambda _: qos,
                                    datareader_qos_from_profile=lambda _: qos)
-        config = {"qos_libraries": [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")],
+        config = {"qos_libraries": [str(ROOT / "example/qos/act_qos_profiles.xml")],
                   "router": {}, "routes": [],
                   "participants": {"wan": {"on_wan": True, "role": "control", "domain": 200}}}
         with tempfile.TemporaryDirectory() as temporary:
@@ -631,7 +631,7 @@ class ConfiguredWanQosTests(unittest.TestCase):
             if error.name not in ("rti", "rti.connextdds"):
                 raise
             self.skipTest("Installed Connext binding required; no DDS entities created")
-        provider = dds.QosProvider(str(ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+        provider = dds.QosProvider(str(ROOT / "example/qos/act_qos_profiles.xml"))
         profiles = (
             "participant_discovery_base", "lan_participant_base", "router_journal_participant",
             "lan_transport_loopback", "lan_router_participant",
@@ -704,7 +704,7 @@ class ProductionTestQosTests(unittest.TestCase):
             self.skipTest("Connext SDK not installed")
         from util import dds_probe
 
-        provider = dds.QosProvider(str(ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+        provider = dds.QosProvider(str(ROOT / "example/qos/act_qos_profiles.xml"))
         profiles = ("lan_event", "lan_status", "router_admin_status",
                     "router_admin_command", "router_admin_command_ack",
                     "router_controller_journal", "router_link_stats", "router_mesh_status",
@@ -753,15 +753,15 @@ class ContainerDiscoveryTests(unittest.TestCase):
     def test_container_peers_probe_ids_zero_and_one(self):
         with tempfile.TemporaryDirectory(prefix="container-discovery-") as work:
             root = Path(work)
-            script = root / "harness_v2/scripts/run_container_baseline.sh"
+            script = root / "example/scripts/run_container_baseline.sh"
             config = root / "router/config/control-platform.yaml"
             script.parent.mkdir(parents=True)
             config.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / "harness_v2/scripts/run_container_baseline.sh", script)
+            shutil.copyfile(ROOT / "example/scripts/run_container_baseline.sh", script)
             shutil.copyfile(ROOT / "router/config/control-platform.yaml", config)
-            policy = root / "harness_v2/qos/wan_policy.py"
+            policy = root / "example/qos/wan_policy.py"
             policy.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / "harness_v2/qos/wan_policy.py", policy)
+            shutil.copyfile(ROOT / "example/qos/wan_policy.py", policy)
             for emane, contract in ((False, "legacy"), (True, "legacy"),
                                     (False, "two_topic_union"), (True, "two_topic_union"),
                                     (False, "three_topic_union"), (True, "three_topic_union")):

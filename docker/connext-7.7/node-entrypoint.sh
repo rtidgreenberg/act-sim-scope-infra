@@ -34,7 +34,7 @@ case "$ROUTER_BACKEND" in
         else
             export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_v6}"
         fi
-        export ACT_TYPES_XML="${ACT_TYPES_XML:-${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml}"
+        export ACT_TYPES_XML="${ACT_TYPES_XML:-${WORKSPACE}/example/datamodel/gen/ActTypes.xml}"
         export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${WORKSPACE}/router/build/routing_service/libact_gateway_processor.so}"
         export ACT_LAN_ALLOW_TOPICS="${ACT_LAN_ALLOW_TOPICS:-*}"
         export ACT_LAN_DENY_TOPICS="${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
@@ -57,7 +57,7 @@ dds_worker() {
     case "$1" in
         router)
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
-                export NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml"
+                export NDDS_QOS_PROFILES="${WORKSPACE}/example/qos/act_qos_profiles.xml"
                 exec "${NDDSHOME}/bin/rtiroutingservice" \
                     -cfgFile "${ACT_TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
                     -verbosity "${ROUTER_VERBOSITY:-1}"
@@ -77,19 +77,19 @@ dds_worker() {
             export ACT_PARTICIPANT_NAME="${NODE_NAME}/${NODE_ROLE}_sim"
             export ACT_PARTICIPANT_ROLE="act.${NODE_ROLE}_sim"
             if [[ "$NODE_ROLE" == control ]]; then
-                exec bash "$WORKSPACE/harness_v2/scripts/start_control_sim.sh" --id "$NODE_ID" \
+                exec bash "$WORKSPACE/example/scripts/start_control_sim.sh" --id "$NODE_ID" \
                     --destination "${SIM_DESTINATION:-Platform_30}" --verbosity "${SIM_VERBOSITY:-1}" \
                     --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
             fi
-            exec bash "$WORKSPACE/harness_v2/scripts/start_platform_sim.sh" --id "$NODE_ID" \
+            exec bash "$WORKSPACE/example/scripts/start_platform_sim.sh" --id "$NODE_ID" \
                 --destination "${SIM_DESTINATION:-Control_20}" --verbosity "${SIM_VERBOSITY:-1}" \
                 --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
             ;;
         mesh_control)
-            export NDDS_QOS_PROFILES="${WORKSPACE}/harness_v2/qos/act_qos_profiles.xml;${WORKSPACE}/harness_v2/datamodel/gen/ActTypes.xml"
+            export NDDS_QOS_PROFILES="${WORKSPACE}/example/qos/act_qos_profiles.xml;${WORKSPACE}/example/datamodel/gen/ActTypes.xml"
             export ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_gw_control"
             export ACT_PARTICIPANT_ROLE="gw.platform_control"
-            exec -a "${NODE_NAME}-gw-control" python3 "$WORKSPACE/harness_v2/scripts/platform_gw_control.py" \
+            exec -a "${NODE_NAME}-gw-control" python3 "$WORKSPACE/example/scripts/platform_gw_control.py" \
                 --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME"
             ;;
         *) return 2 ;;
@@ -194,7 +194,7 @@ fi
 
 cd "$WORKSPACE"
 
-policy_environment="$(python3 harness_v2/qos/wan_policy.py)"
+policy_environment="$(python3 example/qos/wan_policy.py)"
 source /dev/stdin <<< "$policy_environment"
 
 if [[ "${EMANE_ENABLED:-0}" == "1" ]]; then
@@ -250,7 +250,7 @@ if [[ "$NODE_ROLE" == platform ]]; then
     workers+=(mesh_control)
 fi
 if [[ "$NODE_ROLE" == platform && "${EMANE_ENABLED:-0}" == 1 && "${PLATFORM_DDS_RESTART:-0}" == 1 ]]; then
-    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/harness_v2/scripts/platform_dds_owner.py" &
+    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/example/scripts/platform_dds_owner.py" &
     PIDS+=("$!")
 else
     for worker in "${workers[@]}"; do

@@ -20,7 +20,7 @@ WORKDIR = os.environ.get("ACT_RS_TEST_WORKDIR", ".")
 
 def prepared_model():
     properties = {
-        "act.version": "1", "act.types_uri": str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml"),
+        "act.version": "1", "act.types_uri": str(ROOT / "example/datamodel/gen/ActTypes.xml"),
         "act.node": "Boat30", "act.role": "platform", "act.router": "rs",
         "act.wan_contract": "three_topic_union", "act.monitoring": "true", "act.teams": "TEAM_A",
         "act.admin_participant": "lan", "act.lan_participant": "lan",
@@ -55,8 +55,8 @@ def prepared_model():
     return {
         "node": "Boat30", "role": "platform", "router": "rs", "teams": ["TEAM_A"],
         "admin_participant": "lan", "async_bandwidth_bps": 4000000,
-        "types": str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml"),
-        "qos_libraries": [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")],
+        "types": str(ROOT / "example/datamodel/gen/ActTypes.xml"),
+        "qos_libraries": [str(ROOT / "example/qos/act_qos_profiles.xml")],
         "properties": properties, "inputs": inputs, "outputs": outputs,
         "participants": [
             {"name": "lan", "domain": 30, "partitions": [], "profile": "ACT_QOS_LIB::lan_router_participant"},
@@ -306,8 +306,8 @@ class NativeXmlProviderTests(unittest.TestCase):
         config = yaml.safe_load((ROOT / "router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "six_channel"
         config["router"]["admin_participant"] = "platform_lan"
-        config["types"]["xml"] = str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml")
-        config["qos_libraries"] = [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")]
+        config["types"]["xml"] = str(ROOT / "example/datamodel/gen/ActTypes.xml")
+        config["qos_libraries"] = [str(ROOT / "example/qos/act_qos_profiles.xml")]
         config["qos_profiles"].update({
             "wan_participant": "ACT_QOS_LIB::rs_six_topic_participant_v6",
             "wan_event": "ACT_QOS_LIB::wan_three_topic_event",

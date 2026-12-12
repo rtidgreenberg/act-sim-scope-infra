@@ -42,8 +42,8 @@ class IndependentGateway:
         self.cleanup = cleanup
         self.auto = auto
         self.qos = dds.QosProvider(str(SERVICE / "tests/fixtures/auto_qos.xml"))
-        self.wan_qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
-        self.types = dds.QosProvider(str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+        self.wan_qos = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
+        self.types = dds.QosProvider(str(REPO_ROOT / "example/datamodel/gen/ActTypes.xml"))
         self.lan = dds.DomainParticipant(
             domains["platform_lan"], self.qos.participant_qos_from_profile("AUTOQOS_TEST::participant"))
         cleanup.callback(self.lan.close)
@@ -71,7 +71,7 @@ class IndependentGateway:
             self.wan_readers[family], self.wan_writers[family] = reader, writer
         properties = {
             "act.version": "1", "act.node": "Gateway", "act.role": "platform", "act.router": "rs",
-            "act.types_uri": str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"),
+            "act.types_uri": str(REPO_ROOT / "example/datamodel/gen/ActTypes.xml"),
             "act.wan_contract": "three_topic_union", "act.receive_policy": "static",
             "act.monitoring": "false", "act.admin_participant": "lan", "act.lan_participant": "lan",
             "act.wan_participant": "wan", "act.lan_domain": str(domains["platform_lan"]),
@@ -93,7 +93,7 @@ class IndependentGateway:
             text=True, capture_output=True, check=True, cwd=REPO_ROOT)
         model = yaml.safe_load(generated.stdout)
         model["qos_libraries"] = [
-            str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"),
+            str(REPO_ROOT / "example/qos/act_qos_profiles.xml"),
             str(SERVICE / "tests/fixtures/auto_qos.xml"),
         ]
         for participant in model["participants"]:

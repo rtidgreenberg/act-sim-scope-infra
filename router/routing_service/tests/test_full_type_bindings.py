@@ -17,7 +17,7 @@ from run import preflight, write_bundle
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).parent / "fixtures/full_type_bindings.xml"
-ACT_TYPES = ROOT / "harness_v2/datamodel/gen/ActTypes.xml"
+ACT_TYPES = ROOT / "example/datamodel/gen/ActTypes.xml"
 CUSTOM_CASES = (
     ("command", "DeviceCommands", "DeviceCommand", "device_command", "request_id", "event_high"),
     ("status", "DeviceUpdates", "DeviceStatus", "device_status", "device_id", "periodic_normal"))
@@ -80,7 +80,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
             [str(self.build / "act_rs_config"), "--properties", str(path)],
             text=True, capture_output=True, check=True, cwd=ROOT)
         model = yaml.safe_load(generated.stdout)
-        model["qos_libraries"] = [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")]
+        model["qos_libraries"] = [str(ROOT / "example/qos/act_qos_profiles.xml")]
         for participant in model["participants"]:
             participant["profile"] = "ACT_QOS_LIB::" + (
                 "router_journal_participant" if participant["name"] == "lan"
@@ -256,7 +256,7 @@ class FullTypeConfigurationTests(unittest.TestCase):
             types_path = (self.combined_types_xml() if (monitoring and not act)
                           else (ACT_TYPES if act else FIXTURE))
             types = dds.QosProvider(str(types_path))
-            qos = dds.QosProvider(str(ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+            qos = dds.QosProvider(str(ROOT / "example/qos/act_qos_profiles.xml"))
             for node, domain in (("DeviceA", 103), ("DeviceB", 105)):
                 model = self.model(node, domain, act, dotted, contract, monitoring=monitoring)
                 path = write_bundle(model, self.build / "libact_gateway_processor.so",

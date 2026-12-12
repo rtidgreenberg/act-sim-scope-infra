@@ -17,7 +17,7 @@
 # router/test_e2e/ — see that dir's README and D52.
 #
 # Modeled on the proven spikes/isc_recovery/relay/cpp/CMakeLists.txt. rtiddsgen generates C++11 type support
-# from harness_v2/datamodel/ActTypes.idl at configure/build time (no committed generated code).
+# from example/datamodel/ActTypes.idl at configure/build time (no committed generated code).
 
 cmake_minimum_required(VERSION 3.11)
 project(act_router_cpp LANGUAGES CXX)
@@ -52,7 +52,7 @@ FetchContent_MakeAvailable(yaml-cpp)
 # Generate the admin command/status type support (C++11 == "Modern C++").
 # Sets RouterAdminTypes_CXX11_GENERATED_SOURCES and the generated/ include dir.
 connextdds_rtiddsgen_run(
-    IDL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../harness_v2/datamodel/ActTypes.idl"
+    IDL_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../example/datamodel/ActTypes.idl"
     OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/generated"
     LANG "C++11"
     VAR RouterAdminTypes
@@ -186,7 +186,7 @@ add_executable(test_wan_codec
 target_include_directories(test_wan_codec PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(test_wan_codec RTIConnextDDS::cpp2_api)
 add_test(NAME wan_codec COMMAND test_wan_codec
-    "${CMAKE_CURRENT_SOURCE_DIR}/../harness_v2/datamodel/gen/ActTypes.xml")
+    "${CMAKE_CURRENT_SOURCE_DIR}/../example/datamodel/gen/ActTypes.xml")
 
 add_executable(test_wan_interests
     test/test_wan_interests.cxx
@@ -198,8 +198,8 @@ add_executable(test_wan_interests
 target_include_directories(test_wan_interests PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_link_libraries(test_wan_interests RTIConnextDDS::cpp2_api yaml-cpp::yaml-cpp)
 add_test(NAME wan_interests COMMAND test_wan_interests
-    "${CMAKE_CURRENT_SOURCE_DIR}/../harness_v2/datamodel/gen/ActTypes.xml"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../harness_v2/qos/act_qos_profiles.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../example/datamodel/gen/ActTypes.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../example/qos/act_qos_profiles.xml"
     "${CMAKE_CURRENT_SOURCE_DIR}/config/control-platform.yaml")
 
 add_executable(test_dispatcher_lifecycle

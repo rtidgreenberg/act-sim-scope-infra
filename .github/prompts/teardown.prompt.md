@@ -10,7 +10,7 @@ If Docker is installed but this shell has not received the `docker` group member
 Follow this sequence:
 1. If the `connext-7.7` container exists and is running, invoke only the harness lifecycle command:
    ```bash
-   docker exec -w /workspace connext-7.7 bash harness_v2/scripts/run_mesh.sh down --workdir /tmp/act_mesh_launch
+   docker exec -w /workspace connext-7.7 bash example/scripts/run_mesh.sh down --workdir /tmp/act_mesh_launch
    ```
    Do not use `pkill`, `kill`, or manually stop individual mesh processes.
 2. Stop and remove the Docker Compose container from the repository root:

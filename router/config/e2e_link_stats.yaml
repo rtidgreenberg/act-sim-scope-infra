@@ -27,7 +27,7 @@ router:
   link_stats_period_ms: 1000        # config-fixed poll cadence (D14/D81; the default)
 
 types:
-  xml: harness_v2/datamodel/gen/ActTypes.xml
+  xml: example/datamodel/gen/ActTypes.xml
 
 # Real production endpoint QoS aliases (same names control-platform.yaml uses): wan_periodic is
 # BEST_EFFORT (periodic status), wan_event is RELIABLE (events). Loading only the WAN lib —
@@ -35,7 +35,7 @@ types:
 # participant profile is env-templated, so router_pair() initializes those variables before
 # launching the routers.
 qos_libraries:
-  - harness_v2/qos/act_qos_profiles.xml
+  - example/qos/act_qos_profiles.xml
 
 qos_profiles:
   router_lan_participant: ACT_QOS_LIB::lan_router_participant

@@ -124,7 +124,7 @@ is removed.
 
 ### Production QoS boundary
 
-[act_qos_profiles.xml](../../harness_v2/qos/act_qos_profiles.xml) contains runtime
+[act_qos_profiles.xml](../../example/qos/act_qos_profiles.xml) contains runtime
 profiles only: shared participant/endpoint bases, LAN administration/monitoring,
 legacy and two-topic support, the current three-topic policies, and the six-topic
 IPv6 policies. The `rs_priority_participant` controller and `rs_wan_*` /
@@ -319,7 +319,7 @@ second copy:
 
 ```bash
 CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 \
-  harness_v2/scripts/run_mesh.sh up --emane --platforms 6 \
+  example/scripts/run_mesh.sh up --emane --platforms 6 \
   --router-backend routing_service --wan-contract three_topic_union \
   --with-dashboard --workdir "$PWD/debug/mesh_runs/emane"
 ```
@@ -330,7 +330,7 @@ configs, rebuild live binaries or restart an individual router.**
 
 ```bash
 CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 \
-  harness_v2/scripts/run_mesh.sh down --emane \
+  example/scripts/run_mesh.sh down --emane \
   --workdir "$PWD/debug/mesh_runs/emane"
 ```
 
@@ -353,8 +353,8 @@ and independent one-way LAN binding routes:
   There is no additional WAN participant, intermediate DDS bus or plugin backlog.
 - The production [codec](../src/core/WanCodec.cxx), [audience rules](../src/core/WanInterests.cxx),
   [configuration parser](../src/config/RouteConfigParser.cxx),
-  [IDL](../../harness_v2/datamodel/ActTypes.idl), and
-  [QoS XML](../../harness_v2/qos/act_qos_profiles.xml) are reused.
+  [IDL](../../example/datamodel/ActTypes.idl), and
+  [QoS XML](../../example/qos/act_qos_profiles.xml) are reused.
 
 Previously prepared combined-route XML remains supported. It has one processor
 without independent-runtime role properties; it retains the old startup barrier.

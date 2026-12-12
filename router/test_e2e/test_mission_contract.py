@@ -16,7 +16,7 @@ from conftest import REPO_ROOT, set_wan_qos_env
 @pytest.fixture(scope="module")
 def mission_modules():
     set_wan_qos_env()
-    sim_dir = REPO_ROOT / "harness_v2" / "sims"
+    sim_dir = REPO_ROOT / "example" / "sims"
     server_dir = REPO_ROOT / "gui/mesh_dashboard/server"
     sys.path.insert(0, str(sim_dir))
     sys.path.insert(0, str(server_dir))
@@ -269,7 +269,7 @@ def test_64_waypoints_round_trip_through_dds_type(mission_modules):
     })
     assert 100 < len(request["payload"]) <= 8192
     import rti.connextdds as dds
-    provider = dds.QosProvider(str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+    provider = dds.QosProvider(str(REPO_ROOT / "example/datamodel/gen/ActTypes.xml"))
     sample = dds.DynamicData(provider.type("control_command"))
     sample["payload"] = list(request["payload"])
     result = simulator.parse_mission_payload(sample["payload"])

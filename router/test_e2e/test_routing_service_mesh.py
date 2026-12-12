@@ -20,8 +20,8 @@ pytestmark = pytest.mark.skip(
 )
 import yaml
 
-from harness_v2.receive_policy import ReceivePolicyHistory
-from harness_v2.scripts.delivery_audit_report import expected_receivers
+from example.receive_policy import ReceivePolicyHistory
+from example.scripts.delivery_audit_report import expected_receivers
 from test_routing_service import rs_build, rs_contract, rs_mesh, configure_contract
 from conftest import REPO_ROOT, RouterProcess, render_config, set_wan_qos_env
 from util.dds_probe import COMMAND_KIND, Probe, reader_qos, writer_qos, write_until_seen
@@ -1235,17 +1235,17 @@ def rs_platform_stacks(rs_mesh, unique_domains, extra_domains, e2e_tmp_dir):
             domain = (unique_domains if node == "Boat30" else extra_domains)["platform_lan"]
             processes = []
             for name, script, arguments, role in (
-                ("simulator", "harness_v2/sims/platform_sim.py",
+                ("simulator", "example/sims/platform_sim.py",
                  ["--source", node, "--destination", "Control_20", "--domain_id", str(domain),
                   "--qos_profile", "ACT_QOS_LIB::lan_platform_participant",
                   "--run-id", f"stack-{generation[node]}-{node}"], "act.platform_sim"),
-                ("controller", "harness_v2/scripts/platform_mesh_control.py",
+                ("controller", "example/scripts/platform_mesh_control.py",
                  ["--domain", str(domain), "--node", node, "--router-name", "rs",
                   "--always-on-reports"], "act.platform_mesh_control"),
             ):
                 environment = dict(os.environ,
                     NDDS_QOS_PROFILES=";".join(str(REPO_ROOT / path) for path in (
-                        "harness_v2/qos/act_qos_profiles.xml", "harness_v2/datamodel/gen/ActTypes.xml")),
+                        "example/qos/act_qos_profiles.xml", "example/datamodel/gen/ActTypes.xml")),
                     ACT_PARTICIPANT_NAME=f"{node}/{name}", ACT_PARTICIPANT_ROLE=role,
                     NODE_DEBUG_DIR=str(work), PYTHONUNBUFFERED="1")
                 log_path = work / f"{name}.log"

@@ -30,11 +30,11 @@ Follow this sequence exactly:
    ```
 5. Launch only through the harness from `/workspace`:
    ```bash
-   docker exec -w /workspace connext-7.7 bash harness_v2/scripts/run_mesh.sh up --platforms <ARGUMENT> --with-dashboard --dashboard-port 18081 --workdir /tmp/act_mesh_launch
+   docker exec -w /workspace connext-7.7 bash example/scripts/run_mesh.sh up --platforms <ARGUMENT> --with-dashboard --dashboard-port 18081 --workdir /tmp/act_mesh_launch
    ```
 6. Verify that port `18081` is listening, each router log contains `router.start.ok`, and the dashboard returns HTTP 200. Open the dashboard in the shared browser and confirm it renders live nodes and data, not merely an HTML page.
 
-Do not edit project files, use an ad-hoc launch command, or leave an incomplete mesh running. If a launch step after the harness starts fails, invoke exactly `docker exec -w /workspace connext-7.7 bash harness_v2/scripts/run_mesh.sh down --workdir /tmp/act_mesh_launch` before reporting the failure.
+Do not edit project files, use an ad-hoc launch command, or leave an incomplete mesh running. If a launch step after the harness starts fails, invoke exactly `docker exec -w /workspace connext-7.7 bash example/scripts/run_mesh.sh down --workdir /tmp/act_mesh_launch` before reporting the failure.
 
 Finish with the dashboard URL as a standalone line:
 `http://127.0.0.1:18081/`

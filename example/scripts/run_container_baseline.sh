@@ -275,7 +275,7 @@ startup_delay_sec() {
 
 write_compose() {
     local compose_file="$WORKDIR/compose.yaml" id policy_environment
-    policy_environment="$(python3 "$REPO_ROOT/harness_v2/qos/wan_policy.py")"
+    policy_environment="$(python3 "$REPO_ROOT/example/qos/wan_policy.py")"
     source /dev/stdin <<< "$policy_environment"
     WAN_PEERS=()
     WAN_PEERS_V6=()
@@ -489,8 +489,8 @@ prepare_routing_service_configs() {
     }
     local xml
     for xml in \
-        "$REPO_ROOT/harness_v2/datamodel/gen/ActTypes.xml" \
-        "$REPO_ROOT/harness_v2/qos/act_qos_profiles.xml" \
+        "$REPO_ROOT/example/datamodel/gen/ActTypes.xml" \
+        "$REPO_ROOT/example/qos/act_qos_profiles.xml" \
         "$REPO_ROOT/router/routing_service/config/gateway.xml"; do
         [[ -s "$xml" ]] || {
             echo "Missing static gateway XML: $xml" >&2

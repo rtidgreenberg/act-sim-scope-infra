@@ -41,13 +41,13 @@ class WanTimeFilterTests(unittest.TestCase):
     def setUpClass(cls):
         cls.work = tempfile.TemporaryDirectory(prefix="act-rs-tbf-")
         cls.addClassCleanup(cls.work.cleanup)
-        root = ET.parse(ROOT / "harness_v2/qos/act_qos_profiles.xml").getroot()
+        root = ET.parse(ROOT / "example/qos/act_qos_profiles.xml").getroot()
         fixture = ET.parse(Path(__file__).parent / "fixtures/wan_time_filter.xml").getroot()
         root.extend(fixture.findall("qos_library"))
         path = Path(cls.work.name) / "qos.xml"
         ET.ElementTree(root).write(path)
         cls.qos = dds.QosProvider(str(path))
-        cls.types = dds.QosProvider(str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+        cls.types = dds.QosProvider(str(ROOT / "example/datamodel/gen/ActTypes.xml"))
 
     def setUp(self):
         self.cleanup = ExitStack()

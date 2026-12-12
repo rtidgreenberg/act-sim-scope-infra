@@ -20,10 +20,10 @@ router:
   admin_participant: platform_lan
 
 types:
-  xml: harness_v2/datamodel/gen/ActTypes.xml
+  xml: example/datamodel/gen/ActTypes.xml
 
 qos_libraries:
-  - harness_v2/qos/act_qos_profiles.xml
+  - example/qos/act_qos_profiles.xml
 
 qos_profiles:
   router_lan_participant: ACT_QOS_LIB::lan_router_participant

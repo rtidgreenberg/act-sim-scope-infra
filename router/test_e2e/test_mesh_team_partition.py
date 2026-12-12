@@ -73,7 +73,7 @@ def _partition_cmd(command_type, node_name, command_id, kind, partition_name):
 
 
 def health_reader(probe, provider):
-    qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+    qos = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
     return probe.reader(
         HEALTH_TOPIC, "RouterHealth",
         qos=qos.datareader_qos_from_profile("ACT_QOS_LIB::router_health"),

@@ -288,7 +288,7 @@ def test_rs_priority_defaults_and_overrides(priority_config, rs_contract):
     assert model["publication_priorities"]["RouterHealth"] == (500 if three_topic else 300)
     assert model["publication_priorities"]["ContactReport"] == 200
     assert model["publication_priorities"]["PlatformStatus"] == 100
-    qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+    qos = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
     assert all(qos.datareader_qos_from_profile(port["profile"])
                .time_based_filter.minimum_separation == dds.Duration.zero
                for port in model["inputs"] if port["type"].startswith("platform_"))
@@ -320,13 +320,13 @@ def test_rs_four_classes_overtake_pending_lower_classes(priority_config, unique_
     result = priority_config()
     assert result.returncode == 0, result.stderr
     priorities = yaml.safe_load(result.stdout)["publication_priorities"]
-    root = ET.parse(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml").getroot()
+    root = ET.parse(REPO_ROOT / "example/qos/act_qos_profiles.xml").getroot()
     fixture = ET.parse(REPO_ROOT / "router/routing_service/fixtures/wan_priority.xml").getroot()
     root.extend(fixture.findall("qos_library"))
     path = e2e_tmp_dir / "priorities.xml"
     ET.ElementTree(root).write(path)
     provider = dds.QosProvider(str(path))
-    types = dds.QosProvider(str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+    types = dds.QosProvider(str(REPO_ROOT / "example/datamodel/gen/ActTypes.xml"))
     with ExitStack() as cleanup:
         participant = dds.DomainParticipant(
             unique_domains["wan"],

@@ -38,7 +38,7 @@ import rti.connextdds as dds
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPT_DIR.parent.parent
-TYPES_XML = REPO_ROOT / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
+TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
 
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
@@ -83,8 +83,8 @@ def _sample_timestamp_ns(data) -> int:
 def get_types_xml():
     if not TYPES_XML.exists():
         sys.exit(f"Types XML not found at {TYPES_XML} — run: "
-                 f"rtiddsgen -convertToXml -d harness_v2/datamodel/gen "
-                 f"harness_v2/datamodel/ActTypes.idl")
+                 f"rtiddsgen -convertToXml -d example/datamodel/gen "
+                 f"example/datamodel/ActTypes.idl")
     return TYPES_XML
 
 

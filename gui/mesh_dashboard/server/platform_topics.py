@@ -4,7 +4,7 @@ import json
 import re
 import time
 
-from harness_v2.receive_policy import control_report_selected
+from example.receive_policy import control_report_selected
 
 REPORTS = (
     "PlatformStatus", "PlatformMissionStatus", "PlatformDetailStatus", "PlatformWaypointStatus",

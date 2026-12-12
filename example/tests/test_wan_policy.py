@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
-from harness_v2.qos.wan_policy import resolve_wan_policy
+from example.qos.wan_policy import resolve_wan_policy
 
 
 class WanPolicyTests(unittest.TestCase):

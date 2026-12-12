@@ -12,7 +12,7 @@ import uuid
 
 
 ROOT = Path(__file__).resolve().parents[2]
-OWNER = ROOT / "harness_v2/scripts/platform_dds_owner.py"
+OWNER = ROOT / "example/scripts/platform_dds_owner.py"
 ENTRYPOINT = ROOT / "docker/connext-7.7/node-entrypoint.sh"
 REQUEST = {"operation": "restart", "platform_node": "Platform_30", "run_id": "test-run"}
 
@@ -48,13 +48,13 @@ class PlatformOwnerTest(unittest.TestCase):
         (self.root / "docker/connext-7.7").mkdir(parents=True)
         (self.root / "docker/connext-7.7/node-entrypoint.sh").symlink_to(ENTRYPOINT)
         for path in ["router/build/router_main", "debug/scripts/router_journal_subscriber.py",
-                     "harness_v2/scripts/platform_gw_control.py", "harness_v2/sims/platform_sim.py"]:
+                     "example/scripts/platform_gw_control.py", "example/sims/platform_sim.py"]:
             f = self.root / path
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_text("#!/usr/bin/env python3\n" + STANDIN)
             f.chmod(0o755)
-        (self.root / "harness_v2/scripts/start_platform_sim.sh").write_text(
-            'exec python3 "$ACT_WORKSPACE/harness_v2/sims/platform_sim.py" "$@"\n')
+        (self.root / "example/scripts/start_platform_sim.sh").write_text(
+            'exec python3 "$ACT_WORKSPACE/example/sims/platform_sim.py" "$@"\n')
         # A detached native stand-in ignores TERM; shorten only this test's stop grace.
         self.owner = subprocess.Popen(
             [sys.executable, "-c",

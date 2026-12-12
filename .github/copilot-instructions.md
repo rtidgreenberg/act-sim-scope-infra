@@ -496,7 +496,7 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
   are local ignored evidence. Never overwrite a running router binary; use a
   coordinated owned teardown/rebuild/relaunch for further wire-contract changes.
 - Use the owned lifecycle for teardown, not individual router restarts:
-  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 harness_v2/scripts/run_mesh.sh down --emane --workdir /home/ssm-user/act-sim-scope-infra/debug/mesh_runs/emane`.
+  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 example/scripts/run_mesh.sh down --emane --workdir /home/ssm-user/act-sim-scope-infra/debug/mesh_runs/emane`.
   Do not run DDS e2e tests against this live mesh.
 
 ### Agreed conversion rules
@@ -754,7 +754,7 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
 - Treat a running mesh as immutable during diagnosis: inspect logs, bridge JSON, and code
   read-only first. Do not patch a generated config or manually kill/relaunch one router in a
   live mesh.
-- Use `harness_v2/scripts/run_mesh.sh up --emane` and `down --emane` as the default live-mesh
+- Use `example/scripts/run_mesh.sh up --emane` and `down --emane` as the default live-mesh
   lifecycle. The containerized EMANE path is the normal launch mode for dashboard and mesh
   validation; use the host-process path only when explicitly requested or when debugging the
   host harness itself. The runner owns its PIDs and cleanup; do not bypass it with ad hoc
@@ -769,7 +769,7 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
 - Prefer unit tests and builds for controller/UI diagnostic changes. Do not launch a live mesh
   solely to validate code that can be exercised in-process.
 - For EMANE RF Pipe discovery tests, preserve the validated pathloss-event invocation in
-  `harness_v2/scripts/run_container_baseline.sh`: use the range form
+  `example/scripts/run_container_baseline.sh`: use the range form
   `emaneevent-pathloss ... "${source_nem}:${target_nem}" 0`. The installed utility also
   documents target/reference controls, but validate packet counters before changing the
   harness's nominal RF setup.
@@ -1017,7 +1017,7 @@ directory markers. Stop the associated mesh, test, or capture process before cle
 - **All fixed DDS QoS must be authored in external XML profiles.** Do not construct or tune
   reliability, durability, history, deadline, liveliness, publish mode, RTPS protocol, data
   representation, transport, discovery, resource-limit, or application-ack behavior in C++
-  or Python code. Add or update profiles in `harness_v2/qos/act_qos_profiles.xml`, then load
+  or Python code. Add or update profiles in `example/qos/act_qos_profiles.xml`, then load
   them through `dds::core::QosProvider` / `QosResolver`.
 - Route endpoint aliases such as `wan_event`, `wan_periodic`, and internal profiles such as
   `router_health`, `router_link_probe`, `router_link_stats`, `router_mesh_status`,
@@ -1147,23 +1147,23 @@ as `/workspace`, rebuild inside that environment, and run the tests there.
   `TOPIC_IDLE` because no publication propagates an inline TypeObject (e.g. WIS writers)
   is immediately visible instead of requiring log-grepping.
 
-- **Live mesh** (`harness_v2/scripts/run_mesh.sh --emane`): default launcher for a full
+- **Live mesh** (`example/scripts/run_mesh.sh --emane`): default launcher for a full
   N-platform router mesh in containers with EMANE, platform sims, mesh-control helpers, and the
   dashboard (`--with-dashboard`). Use this path for normal live dashboard/mesh runs, e.g.
-  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 harness_v2/scripts/run_mesh.sh up --emane --platforms 8 --with-dashboard`,
+  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 example/scripts/run_mesh.sh up --emane --platforms 8 --with-dashboard`,
   and tear down with
-  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 harness_v2/scripts/run_mesh.sh down --emane`.
+  `CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 example/scripts/run_mesh.sh down --emane`.
   The host-process path without `--emane` is for explicit host-only diagnostics. Logs in
   `debug/logs/mesh/` and generated lifecycle state in the selected workdir.
 
 ## Data model
 
 All DDS types (application payload + router admin/status/presence) are defined in a single
-IDL source of truth: `harness_v2/datamodel/ActTypes.idl`. The generated XML
-(`harness_v2/datamodel/gen/ActTypes.xml`) is committed alongside and must be regenerated
+IDL source of truth: `example/datamodel/ActTypes.idl`. The generated XML
+(`example/datamodel/gen/ActTypes.xml`) is committed alongside and must be regenerated
 after any IDL change:
 ```
-$NDDSHOME/bin/rtiddsgen -convertToXml -d harness_v2/datamodel/gen harness_v2/datamodel/ActTypes.idl
+$NDDSHOME/bin/rtiddsgen -convertToXml -d example/datamodel/gen example/datamodel/ActTypes.idl
 ```
 The router's C++ codegen (`router/CMakeLists.txt`) generates from the same IDL at build
 time. All YAML configs, Python scripts, and WIS reference the generated XML.

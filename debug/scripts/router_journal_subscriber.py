@@ -17,8 +17,8 @@ import rti.connextdds as dds  # noqa: E402
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TYPES_XML = REPO_ROOT / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
-QOS_XML = REPO_ROOT / "harness_v2" / "qos" / "act_qos_profiles.xml"
+TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
+QOS_XML = REPO_ROOT / "example" / "qos" / "act_qos_profiles.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "debug" / "logs" / "journal" / "router_journal.jsonl"
 TOPICS = (
     ("ActRouterControllerJournal", "ControllerJournalRecord", "router_controller_journal"),

@@ -69,13 +69,13 @@ def test_six_priority_classes_overtake_pending_lower_classes(priority_config, un
         ("Event", "Mission", "command", "source", priorities["Mission"]),
     ]
     assert [entry[4] for entry in queued] == [100, 200, 300, 400, 500, 600]
-    root = ET.parse(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml").getroot()
+    root = ET.parse(REPO_ROOT / "example/qos/act_qos_profiles.xml").getroot()
     fixture = ET.parse(REPO_ROOT / "router/routing_service/fixtures/wan_priority.xml").getroot()
     root.extend(fixture.findall("qos_library"))
     path = e2e_tmp_dir / "six-priorities.xml"
     ET.ElementTree(root).write(path)
     provider = dds.QosProvider(str(path))
-    types = dds.QosProvider(str(REPO_ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+    types = dds.QosProvider(str(REPO_ROOT / "example/datamodel/gen/ActTypes.xml"))
     with ExitStack() as cleanup:
         participant = dds.DomainParticipant(
             unique_domains["wan"],

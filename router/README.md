@@ -226,7 +226,7 @@ the default):
 
 ```bash
 CONNEXT_SHARED_DIR=/home/dgreenberg/rti_connext_dds-7.7.0 \
-  harness_v2/scripts/run_mesh.sh up --emane --platforms 5 \
+  example/scripts/run_mesh.sh up --emane --platforms 5 \
   --wan-contract two_topic_union --with-dashboard
 ```
 

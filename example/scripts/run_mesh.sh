@@ -148,7 +148,7 @@ do_up() {
     export CONTROL_LAN_PEER1=127.0.0.1 CONTROL_LAN_PEER2=127.0.0.1 CONTROL_LAN_PEER3=127.0.0.1 WAN_PEER=10@127.0.0.1
     export PLATFORM_LAN_PEER1=127.0.0.1 PLATFORM_LAN_PEER2=127.0.0.1 PLATFORM_LAN_PEER3=127.0.0.1
     export WAN_MAX_BLOCKING_SEC=1 WAN_TTL=1 WAN_RECEIVE_MULTICAST=0
-    policy_environment="$(python3 "$REPO_ROOT/harness_v2/qos/wan_policy.py")"
+    policy_environment="$(python3 "$REPO_ROOT/example/qos/wan_policy.py")"
     source /dev/stdin <<< "$policy_environment"
 
     echo "[run_mesh up] workdir: $WORKDIR"

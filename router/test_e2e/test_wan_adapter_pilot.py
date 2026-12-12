@@ -69,7 +69,7 @@ def pilot(unique_domains, admin_types_xml, tmp_path, request):
     with log_path.open("w") as log:
         process = subprocess.Popen(
             [str(binary), str(admin_types_xml),
-             str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"),
+             str(REPO_ROOT / "example/qos/act_qos_profiles.xml"),
              str(unique_domains["control_lan"]), str(unique_domains["wan"]),
              str(unique_domains["platform_lan"])]
             + (["--three-topic"] if getattr(request, "param", False) else []),
@@ -182,7 +182,7 @@ class Rig:
 
 @pytest.fixture
 def rig(pilot, unique_domains, admin_types_xml):
-    qos = dds.QosProvider(str(REPO_ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+    qos = dds.QosProvider(str(REPO_ROOT / "example/qos/act_qos_profiles.xml"))
     types = dds.QosProvider(str(admin_types_xml))
     participants = [
         dds.DomainParticipant(unique_domains["control_lan"],

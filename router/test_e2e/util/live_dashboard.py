@@ -80,7 +80,7 @@ def legacy_mesh(platforms, port):
         raise RuntimeError("Existing mesh project; refusing self-launch. Use an owned mesh with --skip-mesh.")
     test_id = f"standalone-legacy-{uuid.uuid4().hex}"
     workdir = ROOT / "debug/mesh_runs" / test_id
-    script = str(ROOT / "harness_v2/scripts/run_mesh.sh")
+    script = str(ROOT / "example/scripts/run_mesh.sh")
     flags = ["--emane", "--workdir", str(workdir), "--test-id", test_id,
              "--router-backend", "custom", "--wan-contract", "legacy"]
     try:

@@ -48,7 +48,7 @@ _domain_counter = itertools.count()
 # --- Domain isolation (review 2026-08-11, H3) ---------------------------------------
 #
 # The e2e suite must never allocate a domain the LIVE system uses, or a test run and a
-# `harness_v2/scripts/run_mesh.sh` mesh on this VM discover each other. The live band is:
+# `example/scripts/run_mesh.sh` mesh on this VM discover each other. The live band is:
 #
 #   20        control_lan            (control-platform.yaml, run_mesh.sh --domain 20)
 #   30..99    platform_lan           (one per platform; start_platform_sim.sh's ID range)
@@ -87,12 +87,12 @@ PRODUCTION_DOMAINS = {"control_lan": 20, "wan": 200, "platform_lan": 30}
 def admin_types_xml():
     """Return the committed generated XML type description (ActTypes.xml) containing
     all system types — application payload types + router admin types. Generated from
-    harness_v2/datamodel/ActTypes.idl via rtiddsgen -convertToXml."""
-    xml = REPO_ROOT / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
+    example/datamodel/ActTypes.idl via rtiddsgen -convertToXml."""
+    xml = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
     if not xml.exists():
         pytest.skip(f"ActTypes.xml not found at {xml} — run: "
-                    f"rtiddsgen -convertToXml -d harness_v2/datamodel/gen "
-                    f"harness_v2/datamodel/ActTypes.idl")
+                    f"rtiddsgen -convertToXml -d example/datamodel/gen "
+                    f"example/datamodel/ActTypes.idl")
     return xml
 
 

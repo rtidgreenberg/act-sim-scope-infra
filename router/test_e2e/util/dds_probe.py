@@ -10,10 +10,10 @@ from pathlib import Path
 
 import rti.connextdds as dds
 
-ACT_TYPES_XML = "harness_v2/datamodel/gen/ActTypes.xml"
+ACT_TYPES_XML = "example/datamodel/gen/ActTypes.xml"
 _provider = None
 _qos_provider = None
-QOS_XML = Path(__file__).resolve().parents[3] / "harness_v2/qos/act_qos_profiles.xml"
+QOS_XML = Path(__file__).resolve().parents[3] / "example/qos/act_qos_profiles.xml"
 
 
 def _qos():

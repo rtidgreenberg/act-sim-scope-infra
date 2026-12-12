@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from gui.mesh_dashboard.server.platform_topics import ReportSamples
 from gui.mesh_dashboard.server.topic_verification import verify_topics
-from harness_v2.receive_policy import ReceivePolicyHistory
+from example.receive_policy import ReceivePolicyHistory
 
 
 NOW = 1_800_000_000_000_000_000

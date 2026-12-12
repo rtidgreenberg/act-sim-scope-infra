@@ -9,19 +9,19 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-RUNNER = ROOT / "harness_v2/scripts/run_container_baseline.sh"
+RUNNER = ROOT / "example/scripts/run_container_baseline.sh"
 
 
 class MeshLauncherTests(unittest.TestCase):
     def test_generated_gateway_slots_span_one_second(self):
         with tempfile.TemporaryDirectory(prefix="startup-compose-") as directory:
             root = Path(directory)
-            scripts = root / "harness_v2/scripts"
+            scripts = root / "example/scripts"
             scripts.mkdir(parents=True)
             shutil.copyfile(RUNNER, scripts / RUNNER.name)
             (root / "router").symlink_to(ROOT / "router", target_is_directory=True)
-            (root / "harness_v2/qos").symlink_to(
-                ROOT / "harness_v2/qos", target_is_directory=True)
+            (root / "example/qos").symlink_to(
+                ROOT / "example/qos", target_is_directory=True)
             for count, dashboard in ((1, []), (6, ["--with-dashboard"])):
                 work = root / "debug/render"
                 subprocess.run(
@@ -47,10 +47,10 @@ class MeshLauncherTests(unittest.TestCase):
     def test_entrypoint_delays_actual_gateway_launch(self):
         with tempfile.TemporaryDirectory(prefix="startup-entrypoint-") as directory:
             root = Path(directory)
-            for subdir in ("router/build", "debug/scripts", "harness_v2/scripts", "harness_v2/qos"):
+            for subdir in ("router/build", "debug/scripts", "example/scripts", "example/qos"):
                 (root / subdir).mkdir(parents=True)
-            shutil.copyfile(ROOT / "harness_v2/qos/wan_policy.py",
-                            root / "harness_v2/qos/wan_policy.py")
+            shutil.copyfile(ROOT / "example/qos/wan_policy.py",
+                            root / "example/qos/wan_policy.py")
             router = root / "router/build/router_main"
             router.write_text(
                 "#!/usr/bin/env python3\nimport os,time\nfrom pathlib import Path\n"
@@ -59,7 +59,7 @@ class MeshLauncherTests(unittest.TestCase):
             router.chmod(0o755)
             (root / "debug/scripts/router_journal_subscriber.py").write_text(
                 "import time; time.sleep(3)\n")
-            (root / "harness_v2/scripts/start_control_sim.sh").write_text("sleep 3\n")
+            (root / "example/scripts/start_control_sim.sh").write_text("sleep 3\n")
             entrypoint = ROOT / "docker/connext-7.7/node-entrypoint.sh"
             processes = []
             try:

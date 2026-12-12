@@ -34,7 +34,7 @@ def stop(process):
 def model(direction, domain):
     properties = {
         "act.version": "1",
-        "act.types_uri": str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml"),
+        "act.types_uri": str(ROOT / "example/datamodel/gen/ActTypes.xml"),
         "act.node": "Boat30", "act.role": "platform", "act.router": "rs",
         "act.wan_contract": "two_topic_union", "act.monitoring": "false",
         "act.receive_policy": "static", "act.teams": "",
@@ -55,7 +55,7 @@ def model(direction, domain):
     return {
         "node": "Boat30", "role": "platform", "router": "rs",
         "types": properties["act.types_uri"],
-        "qos_libraries": [str(ROOT / "harness_v2/qos/act_qos_profiles.xml"), str(FIXTURE)],
+        "qos_libraries": [str(ROOT / "example/qos/act_qos_profiles.xml"), str(FIXTURE)],
         "async_bandwidth_bps": 4000000,
         "properties": properties, "admin_participant": "lan",
         "participants": [
@@ -87,13 +87,13 @@ def run_case(auto, direction, timing, profile_mode, creation_mode, index, verbos
     with ExitStack() as cleanup:
         work = Path(cleanup.enter_context(tempfile.TemporaryDirectory(prefix="autoqos-")))
         provider = dds.QosProvider(str(FIXTURE))
-        types = dds.QosProvider(str(ROOT / "harness_v2/datamodel/gen/ActTypes.xml"))
+        types = dds.QosProvider(str(ROOT / "example/datamodel/gen/ActTypes.xml"))
         participant = dds.DomainParticipant(
             domain, provider.participant_qos_from_profile("AUTOQOS_TEST::participant"))
         cleanup.callback(participant.close)
         builtin = participant.subscription_reader if direction == "tx" else participant.publication_reader
         topic = dds.DynamicData.Topic(participant, "ContactReport", types.type("contact_report"))
-        wan_qos = dds.QosProvider(str(ROOT / "harness_v2/qos/act_qos_profiles.xml"))
+        wan_qos = dds.QosProvider(str(ROOT / "example/qos/act_qos_profiles.xml"))
         wan_participant = dds.DomainParticipant(
             domain + 1, wan_qos.participant_qos_from_profile(
                 "ACT_QOS_LIB::wan_two_topic_participant"))

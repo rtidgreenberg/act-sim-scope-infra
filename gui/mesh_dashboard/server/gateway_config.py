@@ -17,8 +17,8 @@ _RENDER_ENV_LOCK = threading.Lock()
 LOCATOR_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]@)?(?:builtin\.)?udpv[46]://", re.IGNORECASE)
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-DEFAULT_TYPES_XML = REPO_ROOT / "harness_v2" / "datamodel" / "gen" / "ActTypes.xml"
-DEFAULT_QOS_XML = REPO_ROOT / "harness_v2" / "qos" / "act_qos_profiles.xml"
+DEFAULT_TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
+DEFAULT_QOS_XML = REPO_ROOT / "example" / "qos" / "act_qos_profiles.xml"
 DEFAULT_RS_BUILD = REPO_ROOT / "router" / "build" / "routing_service"
 
 RADIO_PRESETS = {

@@ -48,7 +48,7 @@ def load_router_config(path, provider_factory):
     root = Path(__file__).resolve().parents[3]
     if str(root) not in sys.path:
         sys.path.insert(0, str(root))
-    from harness_v2.qos.wan_policy import configure_wan_policy
+    from example.qos.wan_policy import configure_wan_policy
 
     configure_wan_policy()
     libraries = [(root / library).resolve(strict=True) for library in config["qos_libraries"]]
@@ -191,7 +191,7 @@ def _load_native_xml(path, text, provider_factory):
         qos_candidates = [
             p.strip() for p in os.environ.get("NDDS_QOS_PROFILES", "").split(";") if p.strip()
         ]
-        default_qos = Path(__file__).resolve().parents[3] / "harness_v2/qos/act_qos_profiles.xml"
+        default_qos = Path(__file__).resolve().parents[3] / "example/qos/act_qos_profiles.xml"
         if not qos_candidates and default_qos.is_file():
             qos_candidates = [str(default_qos)]
         for qpath in qos_candidates:

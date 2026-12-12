@@ -26,7 +26,7 @@
 //                            platform_detail_status, contact_report, etc.
 //
 // Regenerate XML after any IDL edit:
-//   $NDDSHOME/bin/rtiddsgen -convertToXml -replace -d harness_v2/datamodel/gen harness_v2/datamodel/ActTypes.idl
+//   $NDDSHOME/bin/rtiddsgen -convertToXml -replace -d example/datamodel/gen example/datamodel/ActTypes.idl
 
 // ============================================================================
 // Application payload types

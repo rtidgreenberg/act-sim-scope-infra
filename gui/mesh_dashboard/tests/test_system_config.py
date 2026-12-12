@@ -47,7 +47,7 @@ def fake_provider(deadline=2, countdown="300"):
 def configuration():
     return {
         "router": {"wan_contract": "two_topic_union", "presence_participant": {"control": "wan"}},
-        "qos_libraries": [str(ROOT / "harness_v2/qos/act_qos_profiles.xml")],
+        "qos_libraries": [str(ROOT / "example/qos/act_qos_profiles.xml")],
         "qos_profiles": {"wan_event": "Test::Event", "wan_periodic": "Test::Status",
                          "participant": "Test::WAN"},
         "participants": {"wan": {"role": "control", "domain": 200, "on_wan": True, "qos": "participant"}},

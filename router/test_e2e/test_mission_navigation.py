@@ -7,7 +7,7 @@ import pytest
 from conftest import REPO_ROOT
 
 sys.path.insert(0, str(REPO_ROOT / "gui/mesh_dashboard/server"))
-sys.path.insert(0, str(REPO_ROOT / "harness_v2/sims"))
+sys.path.insert(0, str(REPO_ROOT / "example/sims"))
 from mission_navigation import Navigator, geographic, meters, segment_distance, MAX_WALL_SPEED_MPS
 from mission_planning import MIN_BOAT_SEPARATION_M, formation_destination, launch_position_for, orbit_points, project
 

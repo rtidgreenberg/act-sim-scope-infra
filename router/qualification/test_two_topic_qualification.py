@@ -12,9 +12,9 @@ import rti.connextdds as dds
 
 
 ROOT = Path(__file__).resolve().parents[2]
-MODEL = ROOT / "harness_v2/datamodel/ActTypes.idl"
+MODEL = ROOT / "example/datamodel/ActTypes.idl"
 FIXTURE = Path(__file__).parent / "fixtures/two_topic_qualification.idl"
-QOS = ROOT / "harness_v2/qos/act_qos_profiles.xml"
+QOS = ROOT / "example/qos/act_qos_profiles.xml"
 PROFILE = "ACT_QOS_LIB::"
 DOMAINS = itertools.count(201)
 

@@ -91,19 +91,19 @@ many nodes share the same host/domain there.
 
 ```bash
 CONNEXT_SHARED_DIR=/path/to/license-dir \
-bash harness_v2/scripts/run_mesh.sh up --emane \
-	--topology harness_v2/topologies/three_node_emane.json --dashboard-port 8080
+bash example/scripts/run_mesh.sh up --emane \
+	--topology example/topologies/three_node_emane.json --dashboard-port 8080
 ```
 
 Validate delivery and RF interface isolation, then tear down the owned topology:
 
 ```bash
 CONNEXT_SHARED_DIR=/path/to/license-dir \
-bash harness_v2/scripts/run_mesh.sh isolation --emane \
-	--topology harness_v2/topologies/three_node_emane.json
+bash example/scripts/run_mesh.sh isolation --emane \
+	--topology example/topologies/three_node_emane.json
 CONNEXT_SHARED_DIR=/path/to/license-dir \
-bash harness_v2/scripts/run_mesh.sh down --emane \
-	--topology harness_v2/topologies/three_node_emane.json
+bash example/scripts/run_mesh.sh down --emane \
+	--topology example/topologies/three_node_emane.json
 ```
 
 Without `--emane`, `run_mesh.sh` retains the host-process mesh as a legacy local diagnostic

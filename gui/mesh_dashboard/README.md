@@ -538,7 +538,7 @@ rolling deployment. See [measurements, implementation and remaining acceptance g
 `control_lan` (domain `20`), one `DynamicData` reader on `ActRouterMeshStatus`, one
 `DynamicData` writer on `ActTeamAssignment` — built with the plain `rti.connextdds`
 Python binding (`QosProvider` against the real, unmodified
-`harness_v2/datamodel/gen/ActTypes.xml`, no WIS-style XML service-config parsing
+`example/datamodel/gen/ActTypes.xml`, no WIS-style XML service-config parsing
 involved). It exposes:
 
 - `GET /api/mesh_status` — the current cached `ActRouterMeshStatus` samples (REST seed).
@@ -568,7 +568,7 @@ python3 gui/mesh_dashboard/server/mesh_bridge.py --domain 20 --port 8080
 # 3. Open http://localhost:8080/ in a browser.
 ```
 
-`harness_v2/scripts/run_mesh.sh up --with-dashboard` does exactly this (single process,
+`example/scripts/run_mesh.sh up --with-dashboard` does exactly this (single process,
 tracked by one PID in `pids.txt` — no shell-wrapper/child-process pair to track or kill,
 unlike WIS).
 
@@ -649,7 +649,7 @@ app traffic, not just router heartbeats). Reading `PlatformInitStatus` on `contr
 showed `matched_publications: 1` and exactly one visible sample at any time — control's
 single re-publishing writer for this topic had no per-platform key, so each platform's
 update overwrote the same instance rather than coexisting as three trackable values. Fixed
-by keying `platform_init_status` on `msg.source` in `harness_v2/datamodel/act_types.xml`
+by keying `platform_init_status` on `msg.source` in `example/datamodel/act_types.xml`
 (see design-decisions.md D96 for the full rationale, including the empirically-confirmed
 two-level `key="true"` annotation this needed). Verified live: after restarting the 4
 routers + 3 sims to pick up the new type, `control_lan` shows all three sources
