@@ -1,4 +1,35 @@
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
 #pragma once
+
+/**
+ * @file HeartbeatRtt.hpp
+ * @brief Passive round-trip time (RTT) estimator piggybacked on `RouterHealth`
+ * heartbeats (no dedicated ping/pong WAN traffic).
+ *
+ * How passive RTT works:
+ *   1. When peer B's heartbeat `(session_B, seq_B)` arrives at local monotonic
+ *      time `t_rx`, `observe()` records `t_rx`.
+ *   2. When our own next heartbeat `seq_A` is about to be serialized at `t_tx`,
+ *      `acknowledgment("B", t_tx)` stamps `(session_B, seq_B, age_us = t_tx - t_rx)`
+ *      into our outbound `peers_seen` entry for B, and `reserve(seq_A, t_tx)`
+ *      records our send time.
+ *   3. symmetrically, when B echoes our `(session_A, seq_A, hold_age_us)` back
+ *      to us at `t_echo`, `measure()` computes:
+ *        `rtt_us = (t_echo - t_sent(seq_A)) - hold_age_us`
+ *      using strictly local monotonic clocks on each gateway (zero clock-sync
+ *      requirement between nodes!).
+ */
 
 #include "LinkStatsSink.hpp"
 
@@ -12,19 +43,26 @@
 
 namespace router {
 
-// DDS-free, externally synchronized. All times are local monotonic microseconds.
+/**
+ * @brief DDS-free, externally synchronized (`PresenceMonitor::roster_mutex_`)
+ * passive RTT tracker. All timestamps are local monotonic microseconds.
+ */
 class HeartbeatRtt {
 public:
-    static const std::int64_t horizon_us = 32000000;
-    static const std::size_t peer_cap = 256;
+    static const std::int64_t horizon_us = 32000000;  ///< Max valid ack/send age (32 s).
+    static const std::size_t peer_cap = 256;          ///< Max tracked peers/retired sessions.
+
+    /// Outbound/inbound piggybacked heartbeat acknowledgment tuple.
     struct Ack {
-        std::uint64_t session = 0;
-        std::uint64_t sequence = 0;
-        std::uint64_t age_us = 0;
+        std::uint64_t session = 0;   ///< Acknowledged peer's `health_session_` token.
+        std::uint64_t sequence = 0;  ///< Acknowledged peer's `heartbeat_seq`.
+        std::uint64_t age_us = 0;    ///< Local hold time (`t_send - t_receive`) in microseconds.
     };
 
+    /// Initialize tracker with this gateway's nonzero random `session` token.
     explicit HeartbeatRtt(std::uint64_t session) : session_(session) {}
 
+    /// Round-robin rotate live peer names when `live_count` exceeds `peers_seen`'s wire cap (100).
     static void rotate_live_coverage(std::vector<std::string> &names,
                                     std::size_t live_count, std::size_t wire_cap,
                                     std::size_t &cursor) {
@@ -34,6 +72,7 @@ public:
         cursor = (offset + wire_cap) % live_count;
     }
 
+    /// Return the currently bound writer handle string for peer `name` (or `""` if unknown).
     std::string writer_for(const std::string &name) const {
         auto it = peers_.find(name);
         if (it != peers_.end()) return it->second.writer;
@@ -41,6 +80,11 @@ public:
         return dormant == dormant_.end() ? "" : dormant->second.writer;
     }
 
+    /**
+     * @brief Record receipt of peer `name`'s heartbeat `(session, sequence)` at
+     * monotonic `now` (us), rejecting duplicate/replayed writers while the
+     * previous writer is still alive.
+     */
     bool observe(const std::string &name, const std::string &writer,
                  std::uint64_t session, std::uint64_t sequence,
                  std::int64_t now, bool previous_writer_alive) {
@@ -78,6 +122,7 @@ public:
         return true;
     }
 
+    /// Build the outbound `Ack` to embed for peer `name` at send time `now` (zeroed if expired).
     Ack acknowledgment(const std::string &name, std::int64_t now) const {
         Ack ack;
         auto it = peers_.find(name);
@@ -91,12 +136,14 @@ public:
         return ack;
     }
 
+    /// Record our outbound heartbeat `sequence` timestamp before `write_status()` runs.
     void reserve(std::uint64_t sequence, std::int64_t now) {
         expire(now);
         sends_[sequence] = Send{now, false};
         while (sends_.size() > 64) sends_.erase(sends_.begin());
     }
 
+    /// Commit or discard a reserved send once `write_status()` finishes, replaying any early acks.
     void finalize(std::uint64_t sequence, bool success) {
         auto it = sends_.find(sequence);
         if (it != sends_.end()) {
@@ -115,6 +162,7 @@ public:
         }
     }
 
+    /// Compute `(received_us - sent_us) - ack.age_us` from an echoed `Ack` and fold into `name`'s interval stats.
     void measure(const std::string &name, std::uint64_t peer_session,
                  const Ack &ack, std::int64_t received_us) {
         auto pit = peers_.find(name);
@@ -162,6 +210,7 @@ public:
         p.interval.sum_us += us;
     }
 
+    /// Move a forgotten DEAD peer into `dormant_` so high-water marks survive if the same writer rejoins.
     void forget(const std::string &name) {
         disconnect(name);
         auto it = peers_.find(name);
@@ -181,6 +230,7 @@ public:
         }
     }
 
+    /// Clear live RTT validity and pending acks when peer `name` transitions to `DEAD`.
     void disconnect(const std::string &name) {
         auto it = peers_.find(name);
         if (it != peers_.end()) {
@@ -191,6 +241,7 @@ public:
                        [&](const Pending &m) { return m.name == name; }), pending_.end());
     }
 
+    /// Flush each peer's accumulated interval RTT stats into `sink` and reset interval counters.
     void collect(LinkStatsSink &sink, std::int64_t now) {
         expire(now);
         for (auto &entry : peers_) {
@@ -211,12 +262,14 @@ public:
         }
     }
 
+    /// Drain and reset the count of rejected/anomalous RTT samples since the last poll.
     std::uint64_t take_rejections() {
         const auto count = rejections_;
         rejections_ = 0;
         return count;
     }
 
+    /// Record an external RTT validation rejection (e.g. duplicate peer ref in `peers_seen`).
     void note_rejection() { reject(); }
 
 private:
@@ -239,12 +292,15 @@ private:
         Ack ack;
         std::int64_t received_us;
     };
+    /// Increment rejected-sample counter and return false.
     bool reject() { ++rejections_; return false; }
+    /// Record `(writer, session)` in `retired_` so late replays from an old session are rejected.
     void retire(const PeerTiming &p) {
         if (!p.session) return;
         retired_.emplace_back(p.writer, p.session);
         while (retired_.size() > peer_cap) retired_.pop_front();
     }
+    /// Prune outbound send records older than `horizon_us` (32 s).
     void expire(std::int64_t now) {
         for (auto it = sends_.begin(); it != sends_.end();) {
             if (now - it->second.sent_us > horizon_us) it = sends_.erase(it);

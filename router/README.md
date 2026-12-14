@@ -3,8 +3,23 @@
 Application-agnostic RTI Connext DDS 7.7.0 Routing Service gateway that
 auto-discovers local LAN topics via native `<auto_topic_route>` and bridges them
 across 6 shared WAN channels (`High`/`Low` × `Event`/`State`/`Periodic`) using
-compressed binary `WanFrame` envelopes with sender-side Content-Filtered Topic
-(CFT) enforcement.
+binary `WanFrame` envelopes (ZLIB-compressed on the wire via Connext
+`DataRepresentation` QoS in `act_qos_profiles.xml`) with sender-side
+Content-Filtered Topic (CFT) enforcement.
+
+## Processor Plugin Architecture (Connext Reference Overview)
+
+- **`ActGatewayPlugin`** (`ProcessorPlugin` in `src/GatewayProcessor.cxx`):
+  Instantiates one lightweight **`GatewayRouteProcessor`** (`NoOpProcessor`) per
+  configured `<topic_route>` / `<auto_topic_route>`, sharing a single
+  **`GatewayHub`** instance across the process.
+- **`wan_hub` (`act.route_role=hub`, `IMMEDIATE`)**:
+  Owns the 6 shared `WanFrame` inputs/outputs, `GatewayMonitor` (`GwStatus` +
+  `GatewayControl` Request-Reply replier), and the 50 ms `pump()` loop.
+- **`lan_auto` (`act.route_role=auto_lan`, `ON_DOMAIN_MATCH`)**:
+  Delegates LAN topic discovery, TypeLookup, and QoS matching to Routing
+  Service's native `<auto_topic_route>`, attaching/detaching the underlying
+  `DynamicData` `DataReader` / `DataWriter` handles in `GatewayPorts`.
 
 ## Key Properties
 
@@ -26,7 +41,7 @@ compressed binary `WanFrame` envelopes with sender-side Content-Filtered Topic
 - `CMakeLists.txt` — builds `libact_gateway_processor.so` and `test_full_type_bindings`
 - `config/gateway.xml` — single static Routing Service config shared by control and platform nodes
 - `src/` — `GatewayProcessor.cxx`, `GatewayModel.{hpp,cxx}`, `GatewayMonitor.{hpp,cxx}`, `GatewayPorts.hpp`, plus `src/config/Sha256.*` and `src/core/*`
-- `tests/` — C++ unit test (`test_full_type_bindings.cxx`) and launcher tests (`test_mesh_launcher.py`)
+- `tests/` — C++ unit test (`test_full_type_bindings.cxx`), launcher tests (`test_mesh_launcher.py`), and live Routing Service E2E test (`test_gateway_e2e.py`)
 - `run_tests.sh` — CTest runner for `router/build`
 
 ## Build & Test
@@ -39,8 +54,8 @@ cmake --build router/build -j4
 # C++ unit test
 bash router/run_tests.sh
 
-# Launcher unit tests
-python3 -m unittest router/tests/test_mesh_launcher.py -v
+# Launcher & live Routing Service E2E tests
+python3 -m unittest discover -s router/tests -v
 ```
 
 ## Running Directly with `rtiroutingservice`

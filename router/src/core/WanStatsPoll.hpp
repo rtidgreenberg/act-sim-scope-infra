@@ -1,13 +1,35 @@
-// WanStatsPoll.hpp — the shared per-matched-endpoint protocol-status poll (Phase 9,
-// D14/D81). Templated on the payload type so it works for a route's DynamicData WAN leg
-// (RouteTopicRuntime) and for PresenceMonitor's typed RouterHealth pair (the mandatory
-// idle-mesh bellwether) without duplicating the discovery-DB attribution + delta logic.
-//
-// The protocol-status getters are typed-only (AnyDataWriter/AnyDataReader expose none —
-// verified), which is exactly why polling lives with the typed entity (D81 item 2). The
-// call surface here is the one compile-verified in spikes/matched_endpoints/
-// cpp_compile_check.cxx (P9-1/P9-2). Callers own the baseline maps (dropped with the
-// endpoint) and invoke these only on the controller strand — no locking.
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
+/**
+ * @file WanStatsPoll.hpp
+ * @brief Per-matched-endpoint Connext RTPS protocol-status polling helpers.
+ *
+ * Connext 7.7 reference APIs demonstrated here:
+ *   - `dds::pub::matched_subscriptions` / `dds::sub::matched_publications`
+ *       Enumerate currently matched remote endpoints on a WAN DataWriter/Reader.
+ *   - `rti::pub::matched_subscription_participant_data` /
+ *     `rti::sub::matched_publication_participant_data`
+ *       Resolve the remote DomainParticipant's `EntityName` (`participant_name`)
+ *       directly from Connext's discovery cache so RTPS counters can be grouped
+ *       by peer gateway (`<node>/<router>`).
+ *   - `writer->matched_subscription_datawriter_protocol_status(handle)` /
+ *     `reader->matched_publication_datareader_protocol_status(handle)`
+ *       Read per-peer RTPS push/pull sample & byte totals, heartbeats, ACKs,
+ *       NACKs, NACK-fragments, and dropped fragments. Note `operator->` to
+ *       access RTI's C++11 extension methods on typed `DataWriter<T>` /
+ *       `DataReader<T>` handles (non-const because Connext updates internal
+ *       change counters on read).
+ */
 
 #pragma once
 
@@ -25,31 +47,33 @@
 
 namespace router {
 
-// Cumulative writer/reader protocol totals per matched-endpoint handle (D14 self-delta).
+/// Baseline cumulative RTPS counters per matched remote reader handle (`wan_handle_key`).
 struct WriterTotals {
     bool reliable_match = false;
     std::uint64_t pushed = 0, pushed_bytes = 0, pulled = 0, pulled_bytes = 0;
     std::uint64_t nacks = 0, nack_frags = 0, heartbeats = 0, rejected = 0;
 };
+
+/// Baseline cumulative RTPS counters per matched remote writer handle (`wan_handle_key`).
 struct ReaderTotals {
     std::uint64_t fragments_received = 0, fragments_dropped = 0, nack_frags_sent = 0;
     std::uint64_t received = 0, duplicates = 0, heartbeats = 0, nacks = 0;
     std::uint64_t out_of_range = 0, rejected = 0;
 };
 
+/// Format a DDS `InstanceHandle` into a deterministic map/sort key string.
 inline std::string wan_handle_key(const dds::core::InstanceHandle &h) {
     std::ostringstream os;
     os << h;
     return os.str();
 }
 
-// Poll this writer's matched subscriptions (peer readers). For each, resolve the peer name
-// via the discovery DB, read the DataWriterProtocolStatus totals, self-compute the interval
-// delta vs the baseline (a new handle or a counter reset = rematch, count from zero and
-// flag the interval — D81 item 5), and fold into the sink. Handles no longer matched drop
-// out of `prev` (baselines released).
-// Non-const entity refs: the per-matched-endpoint protocol-status getters are non-const
-// (they touch internal state), so operator-> onto a const handle would discard qualifiers.
+/**
+ * @brief Poll `writer`'s matched remote readers, attribute each handle to its
+ * peer router via `matched_subscription_participant_data`, compute interval
+ * deltas against `prev` (marking new handles or counter resets as `rematch`),
+ * and fold into `sink`.
+ */
 template <typename T>
 void poll_writer_wan_stats(dds::pub::DataWriter<T> &writer,
                            std::map<std::string, WriterTotals> &prev,
@@ -171,7 +195,11 @@ void poll_writer_wan_stats(dds::pub::DataWriter<T> &writer,
     prev.swap(next);
 }
 
-// Symmetric reader-side poll (peer writers -> this reader).
+/**
+ * @brief Symmetric reader-side RTPS poll: enumerate `reader`'s matched remote
+ * writers, resolve each peer router via `matched_publication_participant_data`,
+ * compute interval deltas against `prev`, and fold into `sink`.
+ */
 template <typename T>
 void poll_reader_wan_stats(dds::sub::DataReader<T> &reader,
                            std::map<std::string, ReaderTotals> &prev,

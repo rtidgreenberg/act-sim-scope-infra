@@ -12,14 +12,22 @@
 
 #pragma once
 
-// ---------------------------------------------------------------------------
-// GatewayPorts — Thread-safe registry of active local LAN DDS endpoints.
-//
-// In independent route mode (ON_DOMAIN_MATCH), each local LAN topic attaches
-// and detaches dynamically as local applications appear or disappear. Only
-// native DDS handles (DataReader / DataWriter) are stored here — never
-// Routing Service Route references — and all accesses serialize on `mutex`.
-// ---------------------------------------------------------------------------
+/**
+ * @file GatewayPorts.hpp
+ * @brief Thread-safe registry of active local LAN `DynamicData` endpoints.
+ *
+ * In Routing Service's `<auto_topic_route>` (`ON_DOMAIN_MATCH`), each matched
+ * local LAN topic instantiates its own `GatewayRouteProcessor` and attaches or
+ * detaches its underlying DDS `DataReader<DynamicData>` (TX) or
+ * `DataWriter<DynamicData>` (RX) here as local applications appear/disappear.
+ *
+ * @note Only native Connext DDS value handles are stored here — never Routing
+ * Service `Route&` references, which belong to an individual route's callback
+ * scope. Writing directly to `dds_data_writer()` bypasses Routing Service's
+ * `StreamWriter` wrapper (so native `<monitoring>` stream counters on
+ * `lan_auto` do not increment; `GatewayMonitor` reports per-topic counts on
+ * `GwStatus` instead).
+ */
 
 #include <dds/dds.hpp>
 #include <map>
@@ -27,13 +35,21 @@
 
 namespace act_rs {
 
+/**
+ * @brief Shared table of currently attached LAN TX readers and RX writers,
+ * serialized across `wan_hub` and `lan_auto` route callbacks via `mutex`.
+ */
 struct GatewayPorts {
     using Data = dds::core::xtypes::DynamicData;
+
+    /// Recursive lock serializing attach/detach callbacks and `wan_hub` pumps.
     std::recursive_mutex mutex;
-    std::map<std::string, dds::sub::DataReader<Data>> inputs;   // LAN -> WAN
-                                                                // (TX)
-    std::map<std::string, dds::pub::DataWriter<Data>> outputs;  // WAN -> LAN
-                                                                // (RX)
+
+    /// Active local LAN -> WAN (TX) `DynamicData` readers keyed by topic name.
+    std::map<std::string, dds::sub::DataReader<Data>> inputs;
+
+    /// Active WAN -> local LAN (RX) `DynamicData` writers keyed by topic name.
+    std::map<std::string, dds::pub::DataWriter<Data>> outputs;
 };
 
 }  // namespace act_rs

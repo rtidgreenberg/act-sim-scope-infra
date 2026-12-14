@@ -10,20 +10,46 @@
  * to use the software.
  */
 
-// ---------------------------------------------------------------------------
-// GatewayProcessor — RTI Routing Service C++11 Processor Plugin.
-//
-// Bridges local LAN application topics onto the 6 shared WAN channels
-// (High/Low x Event/State/Periodic) using compressed binary WanFrame
-// envelopes with typed outer routing headers.
-//
-// Execution model:
-//   - "hub" route (IMMEDIATE): owns the 6 shared WAN endpoints, GatewayMonitor,
-//     and the periodic pump() loop.
-//   - "tx" / "rx" routes (ON_DOMAIN_MATCH): attach and detach local LAN
-//     DataReaders/DataWriters dynamically into GatewayPorts as local apps
-//     appear/disappear, inheriting any active LAN TX TimeBasedFilter rate cap.
-// ---------------------------------------------------------------------------
+/**
+ * @file GatewayProcessor.cxx
+ * @brief RTI Routing Service C++11 Processor Plugin Reference Implementation.
+ *
+ * Bridges local LAN application topics onto 6 shared WAN channels
+ * (`High`/`Low` x `Event`/`State`/`Periodic`) using binary `WanFrame`
+ * envelopes (ZLIB-compressed on the wire via Connext `DataRepresentation` QoS
+ * in `act_qos_profiles.xml`) and sender-side Content-Filtered Topics (CFTs).
+ *
+ * Plugin & Class Roles (read bottom-up from `ActGatewayPlugin`):
+ *   1. `ActGatewayPlugin` (`rti::routing::processor::ProcessorPlugin`):
+ *        Entry point loaded by `rtiroutingservice` (`<processor_plugin>`).
+ *        Creates one `GatewayRouteProcessor` per Routing Service route and
+ *        shares a single `GatewayHub` instance across them.
+ *   2. `GatewayRouteProcessor` (`rti::routing::processor::NoOpProcessor`):
+ *        Lightweight per-route adapter attached to:
+ *          - `wan_hub` (`act.route_role=hub`, `IMMEDIATE`): starts/stops the
+ *            shared WAN hub and drives `GatewayHub::pump()` on `wan_hub` data
+ *            arrival and the session's 50 ms `<periodic_action>`.
+ *          - `lan_auto` (`act.route_role=auto_lan`, `ON_DOMAIN_MATCH` via
+ *            native `<auto_topic_route>`): receives Routing Service's
+ *            `on_input_enabled` / `on_output_enabled` callbacks as local LAN
+ *            topics appear via TypeLookup, registering their `DynamicData`
+ *            readers/writers in `GatewayPorts`.
+ *          - Optional static `tx` / `rx` routes (`act.binding.<id>.*`).
+ *   3. `GatewayHub` (plain C++ class, NOT a `Processor`):
+ *        Owns `GatewayModel`, `WanCodec`, `GatewayMonitor`, and `GatewayPorts`,
+ *        and executes the LAN <-> WAN pack/unpack `pump()`.
+ *
+ * @note Why this plugin unwraps `.dds_data_reader()` / `.dds_data_writer()`:
+ *   Standard 1:1 `Processor` plugins read/write via `Route::input` / `output`.
+ *   Because this gateway multiplexes N dynamically discovered LAN routes onto
+ *   6 shared `wan_hub` channels, it unwraps the underlying Connext DDS handles
+ *   for: (a) `dds::pub::ignore` / `dds::sub::ignore` self-loopback suppression,
+ *   (b) live `ContentFilteredTopic::filter()` updates, (c) live LAN reader
+ *   `TimeBasedFilter` rate caps, and (d) per-instance `Query` + `key_value()`
+ *   WAN demultiplexing. Writing directly to `dds_data_writer()` bypasses
+ *   Routing Service's `StreamWriter` wrapper (so native `<monitoring>` route
+ *   counters do not count those writes; `GwStatus` reports them instead).
+ */
 
 #include "GatewayModel.hpp"
 #include "GatewayMonitor.hpp"
@@ -47,20 +73,29 @@ using Reader = dds::sub::DataReader<Data>;
 using Writer = dds::pub::DataWriter<Data>;
 using Properties = rti::routing::PropertySet;
 
-std::pair<std::string, std::string> classify_lan_qos(
+/**
+ * @brief Map a discovered LAN endpoint's Reliability + Durability QoS onto one
+ * of the three WAN delivery patterns (`Periodic`, `State`, or `Event`).
+ */
+std::string classify_lan_qos(
         const dds::core::policy::Reliability &reliability,
         const dds::core::policy::Durability &durability)
 {
     if (reliability.kind()
         == dds::core::policy::ReliabilityKind::BEST_EFFORT) {
-        return { "Periodic", "ACT_QOS_LIB::lan_status" };
+        return "Periodic";
     }
     if (durability.kind() != dds::core::policy::DurabilityKind::VOLATILE) {
-        return { "State", "ACT_QOS_LIB::lan_state" };
+        return "State";
     }
-    return { "Event", "ACT_QOS_LIB::lan_event" };
+    return "Event";
 }
 
+/**
+ * @brief Verify that a static LAN route's `DomainParticipant` matches the
+ * expected LAN domain ID and `EntityName` (`<node>/<router>/<participant>`).
+ * @throws std::runtime_error on domain or participant-name mismatch.
+ */
 void validate_lan_participant(
         const dds::domain::DomainParticipant &participant,
         const GatewayModel &model,
@@ -92,6 +127,8 @@ void validate_lan_participant(
         throw std::runtime_error("LAN participant/domain mismatch: " + port);
     }
 }
+
+/// Return true if at least one `Binding` for a topic is currently enabled.
 bool enabled(const std::vector<Binding> &bindings)
 {
     return std::any_of(
@@ -100,8 +137,13 @@ bool enabled(const std::vector<Binding> &bindings)
             [](const Binding &binding) { return binding.enabled; });
 }
 
-// Mirror a DDS invalid-data lifecycle sample (DISPOSED or UNREGISTERED) onto
-// the destination DataWriter by looking up the instance handle from its key.
+/**
+ * @brief Mirror a DDS invalid-data lifecycle notification (`NOT_ALIVE_DISPOSED`
+ * or `NOT_ALIVE_NO_WRITERS`) onto `writer` by looking up the destination
+ * instance handle from `key`.
+ * @return True if the instance existed on `writer` and was disposed/unregistered;
+ * false if the instance had never been materialized locally.
+ */
 bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
 {
     const auto handle = writer.lookup_instance(key);
@@ -122,17 +164,24 @@ bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
     return true;
 }
 
-class GatewayProcessor : public rti::routing::processor::NoOpProcessor {
+/**
+ * @brief Shared per-process gateway engine owned by `ActGatewayPlugin` and
+ * driven by the `wan_hub` route's `GatewayRouteProcessor`.
+ */
+class GatewayHub {
 public:
-    explicit GatewayProcessor(const Properties &properties)
+    /// Construct the shared model, XML `QosProvider`, and `WanFrame` codec.
+    explicit GatewayHub(const Properties &properties)
             : model_(properties),
               types_(model_.config.types_xml_path),
               codec_(types_, model_.codec_mappings(), true)
     {
     }
 
+    /// Thread-safe registry of currently active LAN TX readers and RX writers.
     GatewayPorts ports;
 
+    /// Validate `role` (`hub`, `tx`, `rx`) and `topic` at `create_processor` time.
     void validate_registration(
             const std::string &role,
             const std::string &topic) const
@@ -147,9 +196,11 @@ public:
                 + topic);
     }
 
-    // Attach a dynamically activated (ON_DOMAIN_MATCH) LAN route to the shared
-    // gateway hub. TX routes inherit any active TimeBasedFilter rate cap; RX
-    // writers are ignored on the local participant to prevent self-loopback.
+    /**
+     * @brief Attach a statically configured (`ON_DOMAIN_MATCH`) `tx` or `rx`
+     * LAN route to `ports`, applying any active TX `TimeBasedFilter` rate cap
+     * and ignoring RX writers locally to prevent loopback.
+     */
     void attach(Route &route, const std::string &role, const std::string &topic)
     {
         if (role == "tx") {
@@ -199,6 +250,7 @@ public:
                 { { "direction", role }, { "topic", topic } });
     }
 
+    /// Remove a deactivated LAN TX reader or RX writer from `ports`.
     void detach(const std::string &role, const std::string &topic)
     {
         if (role == "tx")
@@ -209,8 +261,14 @@ public:
             monitor_->policy_changed();
     }
 
-    void on_start(Route &route) override
+    /**
+     * @brief Initialize the `wan_hub` route: ignore local WAN endpoints on the
+     * WAN participant to prevent loopback and start `GatewayMonitor` if enabled.
+     */
+    void start_hub(Route &route)
     {
+        // Suppress local loopback on the WAN participant so our own `WanFrame`
+        // publications are never matched or read back by our local WAN inputs.
         for (const auto &family : model_.families()) {
             auto writer =
                     route.output<Data>("wan_out_" + family).dds_data_writer();
@@ -221,8 +279,7 @@ public:
             dds::sub::ignore(participant, reader.instance_handle());
         }
         if (!model_.config.presence_participant.empty()) {
-            monitor_.reset(
-                    new GatewayMonitor(route, model_, codec_, types_, &ports));
+            monitor_.reset(new GatewayMonitor(route, model_, codec_, &ports));
         }
         router::Log::info(
                 "rs.gateway.started",
@@ -232,6 +289,12 @@ public:
                     model_.auto_discover ? "auto_topic_route" : "static" } });
     }
 
+    /**
+     * @brief Register an auto-discovered LAN TX `Input` created by
+     * `<auto_topic_route>`: learn its `DynamicType`, classify its QoS onto a
+     * WAN channel, apply any pre-staged `TimeBasedFilter`, and schedule a CFT refresh.
+     * @return Registered topic name, or `""` if already active.
+     */
     std::string attach_auto_tx(rti::routing::processor::Input &input)
     {
         auto typed = input.get<Data>();
@@ -242,14 +305,14 @@ public:
             return "";
         const auto dyn_type = typed.create_data().type();
         const auto qos = reader.qos();
-        const auto classified = classify_lan_qos(
+        const auto base_family = classify_lan_qos(
                 qos.policy<dds::core::policy::Reliability>(),
                 qos.policy<dds::core::policy::Durability>());
         codec_.register_dynamic_type(topic, type_name, dyn_type);
         model_.register_discovered_topic(
                 topic,
                 type_name,
-                classified.first,
+                base_family,
                 "normal",
                 true,
                 "global",
@@ -273,6 +336,13 @@ public:
         return topic;
     }
 
+    /**
+     * @brief Register an auto-discovered LAN RX `Output` created by
+     * `<auto_topic_route>`: ignore the writer locally so `lan_auto` does not
+     * self-discover it as a TX source, register its `DynamicType`, and schedule
+     * a WAN RX CFT refresh so remote peers start sending `topic`.
+     * @return Registered topic name, or `""` if already active.
+     */
     std::string attach_auto_rx(rti::routing::processor::Output &output)
     {
         auto typed = output.get<Data>();
@@ -283,16 +353,18 @@ public:
             return "";
         const auto dyn_type = typed.create_data().type();
         const auto qos = writer.qos();
-        const auto classified = classify_lan_qos(
+        const auto base_family = classify_lan_qos(
                 qos.policy<dds::core::policy::Reliability>(),
                 qos.policy<dds::core::policy::Durability>());
+        // Ignore our own LAN output writer on the local LAN participant so
+        // `lan_auto` never discovers our RX writer as a new TX publication.
         auto participant = writer.publisher().participant();
         dds::pub::ignore(participant, writer.instance_handle());
         codec_.register_dynamic_type(topic, type_name, dyn_type);
         model_.register_discovered_topic(
                 topic,
                 type_name,
-                classified.first,
+                base_family,
                 "normal",
                 false,
                 "global",
@@ -309,14 +381,7 @@ public:
         return topic;
     }
 
-    void on_data_available(Route &route) override
-    {
-        pump(route);
-    }
-    void on_periodic_action(Route &route) override
-    {
-        pump(route);
-    }
+    /// Tear down `GatewayMonitor` and release all cached LAN reader/writer handles.
     void stop_hub()
     {
         monitor_.reset();
@@ -324,12 +389,13 @@ public:
         ports.outputs.clear();
         lan_types_.clear();
     }
-    void on_stop(Route &) override
-    {
-        stop_hub();
-    }
 
 private:
+    /**
+     * @brief Forward valid samples in `samples` via `forward(data, info, true)`
+     * and synthesize key-only samples via `reader.key_value()` for any instance
+     * whose final state in the batch is `NOT_ALIVE_*` (`forward(key, info, false)`).
+     */
     template <typename Samples, typename Forward>
     void process_native(
             Reader reader,
@@ -374,6 +440,7 @@ private:
         }
     }
 
+    /// Unpack a valid or key-only `WanFrame` and verify it arrived on the expected WAN channel.
     router::WanDecoded decode(
             const std::string &family,
             const Data &frame,
@@ -386,6 +453,18 @@ private:
         return decoded;
     }
 
+    /**
+     * @brief Drain up to 32 samples from `reader` and pass them to `process_native`.
+     *
+     * - `topic.empty()` (LAN TX input): straight `take()` — WAN writers use
+     *   asynchronous publishing + QoS writer caches (`act_qos_profiles.xml`)
+     *   to absorb transient WAN backpressure.
+     * - `!topic.empty()` (shared WAN RX input): two-step per-instance `Query`
+     *   (`read()` one sample via `next_instance`, verify `key_value()`, then
+     *   `take()` that instance). Connext `Query` selection can otherwise
+     *   return invalid-data (`NOT_ALIVE_*`) notifications belonging to other
+     *   `original_topic` instances multiplexed on the same `WanFrame` reader.
+     */
     template <typename Forward>
     void consume_native(
             Reader reader,
@@ -439,6 +518,16 @@ private:
         }
     }
 
+    /**
+     * @brief Poll `sample_rejected_status` and `sample_lost_status` on a WAN
+     * input reader. Expected writer-side replacement on `BEST_EFFORT` Periodic
+     * or `KEEP_LAST(1)` State channels is rate-limited to a 1 Hz warning;
+     * unexpected resource rejection or reliable sample loss is surfaced as a
+     * route error on `GwStatus`.
+     *
+     * @note `lost_status->last_reason()` uses RTI's `operator->` extension on
+     * `dds::core::status::SampleLostStatus`.
+     */
     void observe_admission(Reader reader, const std::string &family)
     {
         const auto rejected = reader.sample_rejected_status().total_count();
@@ -483,13 +572,21 @@ private:
             }
     }
 
+    public:
+    /**
+     * @brief Execute one hub forwarding & control cycle on the session thread:
+     *   1. Push any pending auto-discovery WAN CFT updates (`needs_filter_refresh_`),
+     *   2. Run `GatewayMonitor::tick()` (RPC requests, deadlines, `GwStatus`, `RouterHealth`),
+     *   3. Pack & forward active LAN TX inputs onto `wan_out_<family>`,
+     *   4. Unpack & demux incoming WAN RX frames onto matched LAN RX writers.
+     */
     void pump(Route &route)
     {
         const auto pump_start = std::chrono::steady_clock::now();
         if (needs_filter_refresh_) {
-            needs_filter_refresh_ = false;
             try {
                 GatewayMonitor::apply_model(route, model_, model_);
+                needs_filter_refresh_ = false;
                 if (monitor_)
                     monitor_->policy_changed();
             } catch (const std::exception &error) {
@@ -577,10 +674,15 @@ private:
                 const bool observe_status =
                         monitor_ && family == model_.health_family();
                 if (observe_status) {
-                    // Observe any received status for presence even if its LAN
-                    // destination is pending. Only this pass marks Status READ;
-                    // forwarding selects READ samples, including lifecycle
-                    // data.
+                    // Two-pass Connext SampleState pattern on `High_Periodic`:
+                    //   Pass 1 (`not_read()` + `.read()`): non-destructively
+                    //     observes every newly arrived sample for peer presence
+                    //     even if no local LAN subscriber has matched yet,
+                    //     transitioning those samples from `not_read` -> `read`.
+                    //   Pass 2 (`consume_native(..., observed_only=true)`):
+                    //     selects only `SampleState::read()` when calling
+                    //     `.take()` for matched LAN destinations so no sample
+                    //     is taken before Pass 1 has credited peer reachability.
                     const auto samples =
                             reader.select()
                                     .state(dds::sub::status::SampleState::
@@ -640,6 +742,8 @@ private:
         }
     }
 
+    private:
+    /// Execute `write()` and update `GatewayMonitor` forwarded/timeout/error counters.
     template <typename Write>
     void record_write(
             const std::string &topic,
@@ -672,10 +776,18 @@ private:
             replaceable_loss_reported_;
 };
 
-class IndependentProcessor : public rti::routing::processor::NoOpProcessor {
+/**
+ * @brief Lightweight per-route `Processor` returned to Routing Service:
+ *   - `role == "hub"`: owns the `wan_hub` lifecycle and runs `GatewayHub::pump`.
+ *   - `role == "auto_lan"`: created per discovered LAN topic by `<auto_topic_route>`;
+ *     registers/unregisters its `DynamicData` reader/writer on `GatewayHub::ports`.
+ *   - `role == "tx" | "rx"`: optional static per-topic route mode.
+ */
+class GatewayRouteProcessor : public rti::routing::processor::NoOpProcessor {
 public:
-    IndependentProcessor(
-            std::shared_ptr<GatewayProcessor> owner,
+    /// Bind this route processor to the shared `GatewayHub` and its configured role.
+    GatewayRouteProcessor(
+            std::shared_ptr<GatewayHub> owner,
             const Properties &properties,
             std::string registration_key = "")
             : owner_(std::move(owner)),
@@ -688,7 +800,8 @@ public:
                                                : std::move(registration_key))
     {
     }
-    ~IndependentProcessor() override
+    /// Ensure any still-attached endpoints or hub state are detached on route deletion.
+    ~GatewayRouteProcessor() override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
         if (role_ == "hub") {
@@ -702,28 +815,31 @@ public:
             owner_->detach(role_, topic_);
         }
     }
+    /// Unique registration key tracked by `ActGatewayPlugin::registrations_`.
     std::string registration() const
     {
         return registration_;
     }
+    /// Start `wan_hub` or attach a static `tx`/`rx` route (`auto_lan` uses `on_*_enabled`).
     void on_start(Route &route) override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
         if (role_ == "hub") {
-            owner_->on_start(route);
+            owner_->start_hub(route);
             active_ = true;
         } else if (role_ == "tx" || role_ == "rx") {
             owner_->attach(route, role_, topic_);
             active_ = true;
         }
     }
-    void on_stop(Route &route) override
+    /// Stop `wan_hub` or detach LAN endpoints when Routing Service stops this route.
+    void on_stop(Route &) override
     {
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
         if (role_ == "hub") {
             if (!active_)
                 return;
-            owner_->on_stop(route);
+            owner_->stop_hub();
             active_ = false;
         } else if (role_ == "auto_lan") {
             if (tx_active_ && !tx_topic_.empty()) {
@@ -739,6 +855,7 @@ public:
             active_ = false;
         }
     }
+    /// Attach a newly discovered LAN TX `DataReader` created by `<auto_topic_route>`.
     void on_input_enabled(
             Route &,
             rti::routing::processor::Input &input) override
@@ -755,6 +872,7 @@ public:
                     { { "error", error.what() } });
         }
     }
+    /// Detach a LAN TX `DataReader` when its local publishers disappear.
     void on_input_disabled(Route &, rti::routing::processor::Input &) override
     {
         if (role_ != "auto_lan")
@@ -765,6 +883,7 @@ public:
             tx_active_ = false;
         }
     }
+    /// Attach a newly discovered LAN RX `DataWriter` created by `<auto_topic_route>`.
     void on_output_enabled(
             Route &,
             rti::routing::processor::Output &output) override
@@ -781,6 +900,7 @@ public:
                     { { "error", error.what() } });
         }
     }
+    /// Detach a LAN RX `DataWriter` when its local subscribers disappear.
     void on_output_disabled(
             Route &,
             rti::routing::processor::Output &) override
@@ -793,23 +913,29 @@ public:
             rx_active_ = false;
         }
     }
+    /// Run a hub pump immediately when new WAN data arrives on `wan_hub`.
     void on_data_available(Route &route) override
     {
         pump(route);
     }
+    /// Run a scheduled hub pump on the session's 50 ms `<periodic_action>`.
     void on_periodic_action(Route &route) override
     {
         pump(route);
     }
 
 private:
+    /// Forward pump notifications exclusively for `wan_hub` under `GatewayPorts::mutex`.
     void pump(Route &route)
     {
+        // Only `wan_hub` owns the 6 shared WAN outputs/inputs; callbacks on
+        // child `auto_lan` routes pass the child's `Route&`, so LAN TX draining
+        // runs on `wan_hub`'s 50 ms `<periodic_action>` (and WAN RX wakeups).
         std::lock_guard<std::recursive_mutex> lock(owner_->ports.mutex);
         if (active_ && role_ == "hub")
-            owner_->on_periodic_action(route);
+            owner_->pump(route);
     }
-    std::shared_ptr<GatewayProcessor> owner_;
+    std::shared_ptr<GatewayHub> owner_;
     std::string role_, topic_, tx_topic_, rx_topic_, registration_;
     bool active_ = false;
     bool tx_active_ = false;
@@ -818,11 +944,21 @@ private:
 
 }}  // namespace act_rs
 
+/**
+ * @brief Routing Service `ProcessorPlugin` factory exported as
+ * `ActGatewayPlugin_create_processor_plugin` (declared in `<plugin_library>`).
+ *
+ * Lazily constructs one shared `GatewayHub` when `wan_hub` is created and hands
+ * out per-route `GatewayRouteProcessor` adapters for `wan_hub` and every
+ * dynamically spawned `lan_auto` route.
+ */
 class ActGatewayPlugin : public rti::routing::processor::ProcessorPlugin {
 public:
+    /// Plugin-level properties are unused; per-route properties are passed to `create_processor`.
     explicit ActGatewayPlugin(const rti::routing::PropertySet &)
     {
     }
+    /// Instantiate a `GatewayRouteProcessor` for `wan_hub`, `lan_auto`, or static `tx`/`rx`.
     rti::routing::processor::Processor *create_processor(
             rti::routing::processor::Route &,
             const rti::routing::PropertySet &properties) override
@@ -840,13 +976,13 @@ public:
             }
             const auto key = role + "#" + std::to_string(++auto_seq_);
             registrations_.insert(key);
-            return new act_rs::IndependentProcessor(owner_, properties, key);
+            return new act_rs::GatewayRouteProcessor(owner_, properties, key);
         }
         auto common = properties;
         common.erase("act.route_role");
         common.erase("act.route_topic");
         if (!owner_) {
-            owner_.reset(new act_rs::GatewayProcessor(properties));
+            owner_.reset(new act_rs::GatewayHub(properties));
             common_ = common;
         } else if (common != common_) {
             throw std::runtime_error(
@@ -858,15 +994,16 @@ public:
         owner_->validate_registration(role, topic);
         if (!registrations_.insert(role + ":" + topic).second)
             throw std::runtime_error("duplicate gateway route role/topic");
-        return new act_rs::IndependentProcessor(owner_, properties);
+        return new act_rs::GatewayRouteProcessor(owner_, properties);
     }
+    /// Destroy a route's `GatewayRouteProcessor` and release `GatewayHub` once all routes close.
     void delete_processor(
             rti::routing::processor::Route &,
             rti::routing::processor::Processor *processor) override
     {
         std::lock_guard<std::mutex> lock(mutex_);
         auto independent =
-                dynamic_cast<act_rs::IndependentProcessor *>(processor);
+                dynamic_cast<act_rs::GatewayRouteProcessor *>(processor);
         if (independent)
             registrations_.erase(independent->registration());
         delete processor;
@@ -878,7 +1015,7 @@ public:
 
 private:
     std::mutex mutex_;
-    std::shared_ptr<act_rs::GatewayProcessor> owner_;
+    std::shared_ptr<act_rs::GatewayHub> owner_;
     rti::routing::PropertySet common_;
     std::set<std::string> registrations_;
     uint64_t auto_seq_ = 0;

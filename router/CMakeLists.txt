@@ -1,3 +1,13 @@
+# (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+# RTI grants Licensee a license to use, modify, compile, and create derivative
+# works of the software solely for use with RTI Connext DDS. Licensee may
+# redistribute copies of the software provided that all such copies are subject
+# to this license. The software is provided "as is", with no warranty of any
+# type, including any warranty for fitness for any purpose. RTI is under no
+# obligation to maintain or support the software. RTI shall not be liable for
+# any incidental or consequential damages arising out of the use or inability
+# to use the software.
+
 # ACT WAN Gateway — Standalone RTI Routing Service C++11 Processor Plugin.
 #
 #   cmake -S router -B router/build
@@ -60,4 +70,5 @@ enable_testing()
 add_executable(test_full_type_bindings tests/test_full_type_bindings.cxx)
 target_link_libraries(test_full_type_bindings PRIVATE act_rs_model)
 add_test(NAME full_type_bindings COMMAND test_full_type_bindings
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/full_type_bindings.xml")
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/full_type_bindings.xml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../example/datamodel/gen/ActTypes.xml")

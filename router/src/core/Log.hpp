@@ -1,14 +1,22 @@
-// Log.hpp — the router's single structured log stream (Phase 0).
-//
-// One logfmt line per event to stderr, tagged source=router. Thread-safe: the emit
-// path takes a mutex, so it is safe to call from multiple threads (later, DDS/waitset
-// threads). Values that contain spaces, '=', or quotes are quoted and escaped.
-//
-// Design note (code-architecture.md): this is "one structured stream". In a later DDS
-// phase the Connext logger is bridged into this same stream via
-// rti::config::Logger::instance().output_handler(...) so middleware messages arrive
-// tagged source=connext alongside source=router. That bridge is intentionally absent
-// here — Phase 0 creates no participants, so there is nothing to bridge yet.
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
+/**
+ * @file Log.hpp
+ * @brief Thread-safe structured `logfmt` logger for the gateway processor plugin.
+ *
+ * Emits one `key=value` line per event to `stderr`, tagged `source=router`.
+ * Values containing spaces, `'='`, tabs, or quotes are quoted and escaped.
+ */
 
 #pragma once
 
@@ -23,8 +31,10 @@
 
 namespace router {
 
+/// Severity level stamped into `level=<LEVEL>`.
 enum class LogLevel { Debug, Info, Warn, Error };
 
+/// Convert `LogLevel` to its uppercase wire label (`DEBUG`, `INFO`, `WARN`, `ERROR`).
 inline const char *to_string(LogLevel l) {
     switch (l) {
     case LogLevel::Debug: return "DEBUG";
@@ -37,11 +47,13 @@ inline const char *to_string(LogLevel l) {
 
 namespace detail {
 
+/// Process-wide mutex serializing `stderr` writes across Routing Service threads.
 inline std::mutex &log_mutex() {
     static std::mutex m;
     return m;
 }
 
+/// Quote and escape `v` if it is empty or contains whitespace, `'='`, or `'"'`.
 inline std::string quote_if_needed(const std::string &v) {
     bool needs = v.empty();
     for (char c : v) {
@@ -66,6 +78,7 @@ inline std::string quote_if_needed(const std::string &v) {
     return out;
 }
 
+/// Format current UTC wall-clock time as ISO-8601 `YYYY-MM-DDTHH:MM:SS.mmmZ`.
 inline std::string timestamp() {
     using namespace std::chrono;
     auto now = system_clock::now();
@@ -87,6 +100,7 @@ inline std::string timestamp() {
 
 using LogFields = std::initializer_list<std::pair<std::string, std::string>>;
 
+/// Emit one structured `logfmt` record to `stderr` under `detail::log_mutex()`.
 inline void log(LogLevel level, const std::string &event, LogFields fields = {}) {
     std::ostringstream os;
     os << "ts=" << detail::timestamp()
@@ -100,6 +114,7 @@ inline void log(LogLevel level, const std::string &event, LogFields fields = {})
     std::cerr << os.str() << '\n';
 }
 
+/// Convenience severity wrappers (`Log::debug`, `Log::info`, `Log::warn`, `Log::error`).
 struct Log {
     static void debug(const std::string &e, LogFields f = {}) { log(LogLevel::Debug, e, f); }
     static void info(const std::string &e, LogFields f = {}) { log(LogLevel::Info, e, f); }

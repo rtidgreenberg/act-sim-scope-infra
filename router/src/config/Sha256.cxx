@@ -1,3 +1,15 @@
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
 // Sha256.cxx — FIPS 180-4 SHA-256 (see Sha256.hpp for why this is hand-rolled).
 
 #include "config/Sha256.hpp"
@@ -20,10 +32,12 @@ const std::uint32_t kK[64] = {
     0x5b9cca4fu, 0x682e6ff3u, 0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
     0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
 
+/// 32-bit right rotate (`x >>> n`) used by SHA-256 message schedule and round functions.
 inline std::uint32_t rotr(std::uint32_t x, unsigned n) {
     return (x >> n) | (x << (32 - n));
 }
 
+/// Process one 512-bit (64-byte) SHA-256 message block into chaining state `h[0..7]`.
 void compress(std::uint32_t h[8], const unsigned char block[64]) {
     std::uint32_t w[64];
     for (int i = 0; i < 16; ++i) {
@@ -53,6 +67,7 @@ void compress(std::uint32_t h[8], const unsigned char block[64]) {
 
 } // namespace
 
+// Hash arbitrary byte buffer `data[0..len)` with FIPS 180-4 padding and format as 64 hex chars.
 std::string sha256_hex(const void *data, std::size_t len) {
     std::uint32_t h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
                           0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};

@@ -1,17 +1,29 @@
-// LinkStatsCollector.cxx — Phase 9 link-metrics capture (D14/D18/D81).
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
+// LinkStatsCollector.cxx — Aggregates per-peer RTPS protocol deltas and passive
+// heartbeat RTT across registered `IWanStatsSource` instances.
 
 #include "LinkStatsCollector.hpp"
 #include "WanLinkDeltas.hpp"
-#include "Log.hpp"
 
 #include <algorithm>
 #include <limits>
-#include <sstream>
 
 namespace router {
 
 namespace {
 
+/// Current wall-clock epoch timestamp in nanoseconds for `capture_timestamp`.
 std::int64_t now_unix_ns() {
     return static_cast<std::int64_t>(
             std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -19,12 +31,15 @@ std::int64_t now_unix_ns() {
                     .count());
 }
 
-// Collector-owned sink: folds per-source contributions into a per-peer RouterLinkStats
-// (counter fields only; the collector stamps the invariants at emit time). rematch OR'd.
+/**
+ * @brief In-memory `LinkStatsSink` folding writer/reader RTPS deltas and
+ * passive RTT from multiple WAN channels into one `RouterLinkStats` per peer.
+ */
 class Accumulator : public LinkStatsSink {
 public:
     std::map<std::string, RouterLinkStats> records;
 
+    /// Lookup or zero-initialize the `RouterLinkStats` entry for `peer`.
     RouterLinkStats &record_for(const std::string &peer) {
         std::map<std::string, RouterLinkStats>::iterator it = records.find(peer);
         if (it != records.end()) {
@@ -36,6 +51,7 @@ public:
         return records.emplace(peer, r).first->second;
     }
 
+    /// Record passive `HeartbeatRtt` min/max/mean/last RTT metrics for `peer`.
     void add_rtt(const std::string &peer, const RttLinkStats &d) override {
         RouterLinkStats &r = record_for(peer);
         r.rtt_count = d.count;
@@ -50,6 +66,7 @@ public:
         r.rtt_last_ack_age_us = d.last_ack_age_us;
     }
 
+    /// Sum writer-side RTPS interval deltas across all WAN channels matched with `peer`.
     void add_writer(const std::string &peer, const WriterLinkDeltas &d,
                     bool rematch) override {
         RouterLinkStats &r = record_for(peer);
@@ -66,6 +83,7 @@ public:
         }
     }
 
+    /// Sum reader-side RTPS interval deltas (and max `uncommitted_samples` gauge) for `peer`.
     void add_reader(const std::string &peer, const ReaderLinkDeltas &d,
                     bool rematch) override {
         RouterLinkStats &r = record_for(peer);
@@ -84,6 +102,7 @@ public:
         }
     }
 
+    /// Append per-channel writer protocol detail row for `peer`.
     void add_writer_topic(const std::string &peer, const std::string &route_name,
                           const std::string &topic_name, const WriterLinkDeltas &d,
                           bool rematch) override {
@@ -105,6 +124,7 @@ public:
         record_for(peer).topic_stats.push_back(stats);
     }
 
+    /// Append per-channel reader protocol detail row for `peer`.
     void add_reader_topic(const std::string &peer, const std::string &route_name,
                           const std::string &topic_name, const ReaderLinkDeltas &d,
                           bool rematch) override {
@@ -132,64 +152,46 @@ public:
 
 } // namespace
 
-LinkStatsCollector::LinkStatsCollector(dds::domain::DomainParticipant lan_participant,
-                                       const std::string &observer_router,
-                                       const std::string &network,
-                                       const dds::pub::qos::DataWriterQos &stats_writer_qos,
-                                       int period_ms,
-                                       const std::string &stats_topic)
+// Initialize observer identity and nominal polling interval.
+LinkStatsCollector::LinkStatsCollector(
+        const std::string &observer_router,
+        const std::string &network,
+        int period_ms)
         : observer_router_(observer_router),
           network_(network),
           period_ms_(period_ms > 0 ? period_ms : kLinkStatsPeriodMs),
-          lan_publisher_(lan_participant),
-          stats_topic_(lan_participant, stats_topic),
-          stats_writer_(lan_publisher_, stats_topic_, stats_writer_qos),
-          shut_down_(false) {
-    Log::info("link_stats_collector_ready",
-              {{"stats_topic", stats_topic},
-               {"observer", observer_router_},
-               {"network", network_}});
-}
-
-LinkStatsCollector::LinkStatsCollector(
-        dds::pub::DataWriter<dds::core::xtypes::DynamicData> writer,
-        const std::string &observer_router, const std::string &network, int period_ms)
-        : observer_router_(observer_router), network_(network),
-          period_ms_(period_ms > 0 ? period_ms : kLinkStatsPeriodMs),
-          lan_publisher_(dds::core::null), stats_topic_(dds::core::null),
-          stats_writer_(dds::core::null), service_stats_writer_(writer),
           shut_down_(false) {}
 
+// Ensure registered sources are cleared on destruction.
 LinkStatsCollector::~LinkStatsCollector() {
     shutdown();
 }
 
+// Clear all registered `IWanStatsSource` pointers and mark collector shut down.
 void LinkStatsCollector::shutdown() {
     if (shut_down_.exchange(true)) {
         return;
     }
-    // Drop every registered source (route legs the dispatcher didn't unregister, and the
-    // PresenceMonitor pair which is registered for the collector's whole life) so no raw
-    // source pointer outlives its registration — symmetric with unregister_source, and
-    // robust to a future teardown/destruction reorder in router_main.
     sources_.clear();
 }
 
+// Append `source` if non-null and not already registered.
 void LinkStatsCollector::register_source(IWanStatsSource *source) {
     if (source == nullptr) {
         return;
     }
-    // Strand-only; dedupe defensively (register is idempotent).
     if (std::find(sources_.begin(), sources_.end(), source) == sources_.end()) {
         sources_.push_back(source);
     }
 }
 
+// Remove `source` from `sources_`.
 void LinkStatsCollector::unregister_source(IWanStatsSource *source) {
     sources_.erase(std::remove(sources_.begin(), sources_.end(), source),
                    sources_.end());
 }
 
+// Poll every registered `IWanStatsSource` into `Accumulator` and stamp `capture_seq` / `interval_ms`.
 std::vector<RouterLinkStats> LinkStatsCollector::collect_snapshots() {
     std::vector<RouterLinkStats> out;
     if (shut_down_.load()) {
@@ -224,39 +226,6 @@ std::vector<RouterLinkStats> LinkStatsCollector::collect_snapshots() {
         out.push_back(s);
     }
     return out;
-}
-
-void LinkStatsCollector::on_link_stats_tick() {
-    const auto snapshots = collect_snapshots();
-    for (const auto &s : snapshots) {
-        try {
-            if (service_stats_writer_ != dds::core::null) {
-                service_stats_writer_.write(rti::core::xtypes::convert(s));
-            } else if (stats_writer_ != dds::core::null) {
-                stats_writer_.write(s);
-            }
-        } catch (const dds::core::NotEnabledError &) {
-            Log::debug("link_stats_skipped_not_enabled", {});
-        } catch (const std::exception &e) {
-            Log::warn("link_stats_write_failed", {{"peer", s.peer_router},
-                                                  {"error", e.what()}});
-        }
-        Log::info("link_stats",
-                  {{"observer", observer_router_},
-                   {"peer", s.peer_router},
-                   {"network", network_},
-                   {"interval_ms", std::to_string(s.interval_ms)},
-                   {"rediscovery", s.rediscovery_in_interval ? "1" : "0"},
-                   {"pushed_samples", std::to_string(s.pushed_samples)},
-                   {"heartbeats_sent", std::to_string(s.heartbeats_sent)},
-                   {"samples_received", std::to_string(s.samples_received)},
-                   {"nacks_received", std::to_string(s.nacks_received)},
-                   {"rtt_count", std::to_string(s.rtt_count)},
-                   {"rtt_mean_us", std::to_string(s.rtt_mean_us)},
-                   {"rtt_valid", s.rtt_valid ? "1" : "0"},
-                   {"rtt_last_sample_age_ms", std::to_string(s.rtt_last_sample_age_ms)},
-                   {"rtt_last_ack_age_us", std::to_string(s.rtt_last_ack_age_us)}});
-    }
 }
 
 } // namespace router

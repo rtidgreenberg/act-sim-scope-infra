@@ -1,3 +1,15 @@
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
 #include "core/WanCodec.hpp"
 
 #include <cstring>
@@ -17,6 +29,7 @@ constexpr size_t kMaxInstanceIdBytes = 512;
 const char* const kUnkeyedSentinel = "__unkeyed__";
 const uint8_t kBinaryMagic[4] = {'A', 'C', 'T', '5'};
 
+/// Compute 32-bit FNV-1a hash of `text` to stamp/verify binary `WanFrame` payload type tags.
 uint32_t fnv1a_32(const std::string& text) {
     uint32_t h = 2166136261u;
     for (unsigned char c : text) {
@@ -26,12 +39,14 @@ uint32_t fnv1a_32(const std::string& text) {
     return h;
 }
 
+/// Throw a prefixed `std::runtime_error("WAN codec: ...")` when `condition` is false.
 void require(bool condition, const std::string& message) {
     if (!condition) {
         throw std::runtime_error("WAN codec: " + message);
     }
 }
 
+/// Parse an unsigned base-10 integer strictly within `[0, max_value]` with overflow checks.
 uint64_t parse_strict_unsigned(const std::string& raw, uint64_t max_value, const char* label) {
     require(!raw.empty(), std::string("empty ") + label);
     uint64_t acc = 0;
@@ -44,6 +59,7 @@ uint64_t parse_strict_unsigned(const std::string& raw, uint64_t max_value, const
     return acc;
 }
 
+/// Parse a signed base-10 integer strictly within `[min_value, max_value]` (safe for `INT64_MIN`).
 int64_t parse_strict_signed(const std::string& raw, int64_t min_value, int64_t max_value,
                             const char* label) {
     require(!raw.empty(), std::string("empty ") + label);
@@ -59,6 +75,7 @@ int64_t parse_strict_signed(const std::string& raw, int64_t min_value, int64_t m
     return -static_cast<int64_t>(mag);
 }
 
+/// Return true if `type` is a struct whose `payload` member is `sequence<octet>` (schema 5).
 bool is_binary_envelope_type(const dds::core::xtypes::DynamicType& type,
                              size_t* payload_bounds = nullptr) {
     if (type.kind() != Kind::STRUCTURE_TYPE) return false;
@@ -73,6 +90,12 @@ bool is_binary_envelope_type(const dds::core::xtypes::DynamicType& type,
     return true;
 }
 
+/**
+ * @brief Recursively flatten `@key` members of `stype` into ordered leaf specs
+ * (`s` = string, `i` = integer, `e` = enum, `b` = bool). When a struct member
+ * is itself marked `@key` (`inherit_key = true`), all of its fields participate
+ * in the composite DDS key per OMG XTypes rules.
+ */
 template <typename Spec>
 void collect_auto_keys(const Struct& stype, const std::string& prefix, bool inherit_key,
                        const std::string& skip_top_member, std::vector<Spec>& out) {
@@ -105,6 +128,7 @@ void collect_auto_keys(const Struct& stype, const std::string& prefix, bool inhe
     }
 }
 
+/// Build ordered `@key` leaf specs for `type` (`ContactReport.source` comes from `envelope.source_id`).
 template <typename Spec>
 std::vector<Spec> auto_key_specs(const dds::core::xtypes::DynamicType& type,
                                  const std::string& topic) {
@@ -116,6 +140,7 @@ std::vector<Spec> auto_key_specs(const dds::core::xtypes::DynamicType& type,
     return specs;
 }
 
+/// Encode a sample's `@key` fields into length-prefixed `v1|<tag>:<len>:<val>|...` (`__unkeyed__` if none).
 template <typename Spec>
 std::string encode_auto_key(const Data& sample, const std::vector<Spec>& specs) {
     if (specs.empty()) return kUnkeyedSentinel;
@@ -155,6 +180,7 @@ std::string encode_auto_key(const Data& sample, const std::vector<Spec>& specs) 
     return encoded;
 }
 
+/// Reconstruct a key-populated local `DynamicData` from a canonical `v1|...` `instance_id` string.
 template <typename Spec>
 Data decode_auto_key(const std::string& instance_id,
                      const dds::core::xtypes::DynamicType& type,
@@ -221,6 +247,7 @@ Data decode_auto_key(const std::string& instance_id,
     return local;
 }
 
+/// Verify `type`'s top-level `@key` member names match `expected` in exact order.
 void validate_keys(const dds::core::xtypes::DynamicType& type,
                    const std::vector<std::string>& expected) {
     require(type.kind() == dds::core::xtypes::TypeKind::STRUCTURE_TYPE,
@@ -235,6 +262,7 @@ void validate_keys(const dds::core::xtypes::DynamicType& type,
     require(keys == expected, "unexpected DDS keys for " + type.name());
 }
 
+/// Verify `type` is a `StringType` with `bounds() >= minimum`.
 void validate_string_capacity(const dds::core::xtypes::DynamicType& type,
                               uint32_t minimum, const std::string& field) {
     require(type.kind() == Kind::STRING_TYPE, "expected string field " + field);
@@ -242,6 +270,7 @@ void validate_string_capacity(const dds::core::xtypes::DynamicType& type,
             field + " capacity must be at least " + std::to_string(minimum));
 }
 
+/// Validate that an envelope `DynamicType` (`WanFrame` / `WanEvent` / `WanStatus`) satisfies all key and header bounds.
 void validate_envelope(const dds::core::xtypes::DynamicType& type) {
     validate_keys(type, {"source_id", "original_topic", "instance_id"});
     const auto& structure = static_cast<const Struct&>(type);
@@ -275,6 +304,7 @@ void validate_envelope(const dds::core::xtypes::DynamicType& type) {
 
 } // namespace
 
+// Return the static ACT topic catalog (`common_type = true` offsets `Status` union discriminators by +100).
 const std::vector<WanMapping>& wan_mappings(bool common_type) {
     static const std::vector<WanMapping> mappings{
         {"Mission", "control_command", "Event", "command", 1, "source", "wan_event"},
@@ -315,6 +345,7 @@ const std::vector<WanMapping>& wan_mappings(bool common_type) {
     return common_type ? common : mappings;
 }
 
+// Map a built-in topic onto `Event`, `State` (`ContactReport`), or `Telemetry`.
 WanMapping wan_transport_mapping(const std::string& topic, bool separate_contacts) {
     auto mapping = wan_mapping(topic);
     if (separate_contacts && topic == "ContactReport") {
@@ -326,12 +357,14 @@ WanMapping wan_transport_mapping(const std::string& topic, bool separate_contact
     return mapping;
 }
 
+// Resolve two-envelope split transport type name (`WanEvent` or `WanStatus`).
 std::string wan_transport_type(const std::string& family) {
     if (family == "Event" || family == "State") return "WanEvent";
     if (family == "Status" || family == "Telemetry") return "WanStatus";
     throw std::runtime_error("WAN codec: unknown transport family " + family);
 }
 
+// Find `topic` in `wan_mappings(common_type)` or throw.
 const WanMapping& wan_mapping(const std::string& topic, bool common_type) {
     for (const auto& mapping : wan_mappings(common_type)) {
         if (topic == mapping.topic) {
@@ -341,6 +374,7 @@ const WanMapping& wan_mapping(const std::string& topic, bool common_type) {
     throw std::runtime_error("WAN codec: unmapped topic " + topic);
 }
 
+// Validate a custom static binding against `types` (binary struct check or union branch/label check).
 WanMapping wan_full_type_mapping(dds::core::QosProvider types,
         const std::string& topic, const std::string& type, const std::string& family,
         const std::string& branch, const std::string& instance_field, bool common_type) {
@@ -378,9 +412,12 @@ WanMapping wan_full_type_mapping(dds::core::QosProvider types,
             instance_field, family == "Event" ? "wan_event" : "wan_periodic"};
 }
 
+// Delegate default construction to the built-in split-envelope catalog.
 WanCodec::WanCodec(dds::core::QosProvider types)
     : WanCodec(std::move(types), wan_mappings()) {}
 
+// Validate envelope structure, detect binary vs. union payload mode, and precompute
+// per-topic `@key` specs (binary mode) or verify union discriminators (union mode).
 WanCodec::WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mappings, bool common_type)
     : types_(std::move(types)), mappings_(std::move(mappings)), common_type_(common_type) {
     if (common_type_) {
@@ -394,7 +431,7 @@ WanCodec::WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mapping
     std::set<std::pair<std::string, std::string>> branches;
     for (const auto& mapping : mappings_) {
         require(!mapping.topic.empty() && !mapping.type.empty() &&
-                !mapping.branch.empty() && !mapping.instance_field.empty(),
+                (binary_payload_ || (!mapping.branch.empty() && !mapping.instance_field.empty())),
                 "incomplete binding");
         require(mapping.topic.size() <= 255, "topic name exceeds 255-byte envelope capacity");
         require(mapping.family == "Event" || mapping.family == "Status",
@@ -446,6 +483,7 @@ WanCodec::WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mapping
     }
 }
 
+// Lookup `topic`'s `WanMapping` in `mappings_` or throw.
 const WanMapping& WanCodec::mapping(const std::string& topic) const {
     for (const auto& mapping : mappings_) {
         if (mapping.topic == topic) return mapping;
@@ -453,6 +491,7 @@ const WanMapping& WanCodec::mapping(const std::string& topic) const {
     throw std::runtime_error("WAN codec: unmapped topic " + topic);
 }
 
+// Return true if `topic` has been registered in `mappings_`.
 bool WanCodec::has_mapping(const std::string& topic) const {
     for (const auto& entry : mappings_) {
         if (entry.topic == topic) return true;
@@ -460,20 +499,30 @@ bool WanCodec::has_mapping(const std::string& topic) const {
     return false;
 }
 
+// Check runtime-discovered `dynamic_types_` first, then XML `types_`.
 dds::core::xtypes::DynamicType WanCodec::resolve_type(const std::string& type_name) const {
     const auto found = dynamic_types_.find(type_name);
     if (found != dynamic_types_.end()) return found->second;
     return types_->type(type_name);
 }
 
+// Cache a runtime-discovered `DynamicType` and precompute its `AutoKeySpec` list.
 void WanCodec::register_dynamic_type(const std::string& topic,
                                      const std::string& type_name,
                                      const dds::core::xtypes::DynamicType& type) {
     require(binary_payload_, "dynamic type registration requires binary WanFrame");
     require(!topic.empty() && topic.size() <= 255, "invalid discovered topic name");
     require(!type_name.empty(), "empty discovered type name");
+    if (has_mapping(topic)) {
+        // Reject incompatible type re-registration on an already-mapped topic name
+        // (mirrors Routing Service `<auto_topic_route>` single-type-per-topic semantics).
+        require(mapping(topic).type == type_name,
+                "conflicting type '" + type_name + "' registered for topic " + topic
+                + " (expected '" + mapping(topic).type + "')");
+        dynamic_types_.emplace(type_name, type);
+        return;
+    }
     dynamic_types_.emplace(type_name, type);
-    if (has_mapping(topic)) return;
     auto specs = auto_key_specs<AutoKeySpec>(type, topic);
     Data local(type);
     (void)encode_auto_key(local, specs);
@@ -481,15 +530,19 @@ void WanCodec::register_dynamic_type(const std::string& topic,
     mappings_.push_back(WanMapping{topic, type_name, "Status", topic, 0, "", ""});
 }
 
+// Select `"WanFrame"` (unified 6-channel mode) or `"WanEvent"` / `"WanStatus"`.
 std::string WanCodec::envelope_type(const WanMapping& mapping) const {
     return common_type_ ? "WanFrame" : "Wan" + mapping.family;
 }
 
+// Ensure an incoming `frame`'s `DynamicType` matches `mapping`'s envelope type.
 void WanCodec::validate_frame_type(const Data& frame, const WanMapping& mapping) const {
     require(frame.type() == types_->type(envelope_type(mapping)),
             "wrong envelope family/type for " + std::string(mapping.topic));
 }
 
+// Populate only the 3 `@key` fields (`source_id`, `original_topic`, `instance_id`)
+// onto a fresh envelope `DynamicData` for lifecycle dispose/unregister or `pack()`.
 Data WanCodec::key_frame(const std::string& topic, const Data& local,
                         const WanMetadata& metadata) const {
     const auto& mapping = this->mapping(topic);
@@ -507,6 +560,8 @@ Data WanCodec::key_frame(const std::string& topic, const Data& local,
     return frame;
 }
 
+// Stamp outer routing/audit metadata and serialize `local` into `WanFrame.payload`
+// (`ACT5` + FNV-1a + XCDR octets in binary mode, or union branch in union mode).
 Data WanCodec::pack(const std::string& topic, const Data& local,
                    const WanMetadata& metadata) const {
     require(metadata.destination_ids.size() <= 16, "destination set exceeds 16-entry limit");
@@ -520,6 +575,7 @@ Data WanCodec::pack(const std::string& topic, const Data& local,
     frame.value<int64_t>("sent_at_ns", metadata.sent_at_ns);
     frame.value<uint64_t>("membership_revision", metadata.membership_revision);
     {
+        // Connext `DynamicData` sequences use 1-based element indices (`index + 1`).
         auto audience = frame.loan_value("audience");
         audience.get().value<bool>("control", metadata.control);
         audience.get().value<bool>("global", metadata.global);
@@ -530,6 +586,8 @@ Data WanCodec::pack(const std::string& topic, const Data& local,
         }
     }
     if (binary_payload_) {
+        // Tunnel arbitrary DynamicData as XCDR bytes inside `WanFrame.payload` so the
+        // WAN participant never needs application schemas registered in XML.
         std::vector<char> cdr;
         rti::core::xtypes::to_cdr_buffer(cdr, local);
         require(cdr.size() <= payload_max_bytes_ - 8,
@@ -550,6 +608,8 @@ Data WanCodec::pack(const std::string& topic, const Data& local,
     return frame;
 }
 
+// Decode `frame`'s key fields (`original_topic`, `instance_id`, `source_id`) back
+// into a key-populated local `DynamicData` sample (used for invalid-data lifecycle).
 WanDecoded WanCodec::unpack_key(const Data& frame) const {
     require(common_type_ ? frame.type() == types_->type("WanFrame")
                          : frame.type() == types_->type("WanEvent") ||
@@ -577,6 +637,8 @@ WanDecoded WanCodec::unpack_key(const Data& frame) const {
     return {topic, local};
 }
 
+// Decode a full `WanFrame` sample, verifying `schema_version`, `'ACT5'` + FNV-1a
+// type tag (or union discriminator), and payload-key == `envelope.instance_id`.
 WanDecoded WanCodec::unpack(const Data& frame) const {
     auto decoded = unpack_key(frame);
     const auto& mapping = this->mapping(decoded.topic);

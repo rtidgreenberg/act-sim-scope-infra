@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
+
+<!--
+(c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+RTI grants Licensee a license to use, modify, compile, and create derivative
+works of the software solely for use with RTI Connext DDS. Licensee may
+redistribute copies of the software provided that all such copies are subject
+to this license. The software is provided "as is", with no warranty of any
+type, including any warranty for fitness for any purpose. RTI is under no
+obligation to maintain or support the software. RTI shall not be liable for
+any incidental or consequential damages arising out of the use or inability
+to use the software.
+-->
+
 <!--
   ACT WAN Gateway — Application-Agnostic RTI Routing Service Configuration
 
@@ -12,11 +25,13 @@
          -cfgFile "${ACT_TYPES_XML};/workspace/router/config/gateway.xml"
     2. All DDS QoS profiles (ACT_QOS_LIB) are loaded from act_qos_profiles.xml via:
          NDDS_QOS_PROFILES=/workspace/example/qos/act_qos_profiles.xml
-    3. The C++11 processor plugin (libact_gateway_processor.so) watches the
-       local LAN participant's built-in DCPSPublication and DCPSSubscription
-       readers, auto-discovers every LAN application topic and its DynamicType
-       at runtime, creates matching LAN readers/writers, and bridges them onto
-       the 6 shared WAN channels (High/Low x Event/State/Periodic).
+    3. Native Routing Service `<auto_topic_route name="lan_auto">` (`ON_DOMAIN_MATCH`,
+       `<auto_configure_qos>true</auto_configure_qos>`) discovers every local LAN
+       application topic via TypeLookup and creates QoS-matched `DynamicData`
+       readers/writers automatically; `libact_gateway_processor.so` attaches
+       those endpoints to `wan_hub` and multiplexes them onto the 6 shared WAN
+       channels (`High`/`Low` x `Event`/`State`/`Periodic`, ZLIB-compressed via
+       `DataRepresentation` QoS in `act_qos_profiles.xml`).
     4. Local orchestrators customize WAN channel priority, audience scope
        (global / control / teams / addressed), rate limits, and subscriptions
        at runtime via the LAN-only GatewayControl RPC service.

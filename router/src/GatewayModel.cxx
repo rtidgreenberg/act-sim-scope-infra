@@ -24,6 +24,7 @@ namespace {
 
 using Properties = std::map<std::string, std::string>;
 
+/// Fetch a mandatory non-empty XML `<processor><property>` value or throw.
 const std::string &required(
         const Properties &properties,
         const std::string &key)
@@ -35,6 +36,7 @@ const std::string &required(
     return found->second;
 }
 
+/// Split a semicolon-delimited XML property list (`a;b;c`), rejecting empty or duplicate items.
 std::vector<std::string> split(const std::string &value)
 {
     std::vector<std::string> result;
@@ -54,6 +56,7 @@ std::vector<std::string> split(const std::string &value)
     return result;
 }
 
+/// Join items into a semicolon-delimited XML property string, rejecting embedded semicolons.
 std::string join(const std::vector<std::string> &values)
 {
     std::string result;
@@ -69,6 +72,7 @@ std::string join(const std::vector<std::string> &values)
     return result;
 }
 
+/// Parse an integer property strictly within `[low, high]` (e.g. DDS domain ID `0..232`).
 int integer(const std::string &value, const std::string &key, int low, int high)
 {
     size_t end = 0;
@@ -84,6 +88,10 @@ int integer(const std::string &value, const std::string &key, int low, int high)
     return number;
 }
 
+/**
+ * @brief Parse semicolon-delimited audience selectors (`control`, `global`,
+ * `addressed`, `teams`, `exact:<id>`, `none`) into a validated `WanInterest`.
+ */
 router::WanInterest interest(
         const std::string &topic,
         const std::string &recipients,
@@ -130,6 +138,7 @@ router::WanInterest interest(
     return result;
 }
 
+/// Format a resolved `WanInterest` back into canonical selector syntax (`global`, `teams`, `exact:...`).
 std::string recipients(
         const router::WanInterest &value,
         const router::ParticipantState &wan,
@@ -155,8 +164,31 @@ std::string recipients(
     return selectors.empty() ? "none" : join(selectors);
 }
 
+/// Append a single-topic `RouterRouteSpec` (`.tx` or `.rx`) for `GwStatus` and `RouterHealth` reporting.
+void append_route_spec(
+        std::vector<RouterRouteSpec> &routes,
+        const std::string &route_prefix,
+        const std::string &topic,
+        const std::string &lan_participant,
+        const std::string &wan_participant,
+        bool is_tx,
+        bool enabled)
+{
+    RouterRouteSpec route;
+    route.route_name = route_prefix + (is_tx ? ".tx" : ".rx");
+    route.desired_enabled = enabled;
+    route.forwarding_mode = "dynamic_data";
+    route.input.participant = is_tx ? lan_participant : wan_participant;
+    route.output.participant = is_tx ? wan_participant : lan_participant;
+    RouterRouteTopicSpec spec;
+    spec.name = topic;
+    route.topics.push_back(spec);
+    routes.push_back(std::move(route));
+}
+
 }  // namespace
 
+// Clamp diagnostic strings to 255 UTF-8 bytes without cutting a multi-byte character.
 std::string diagnostic_message(const std::string &message)
 {
     std::string result = message;
@@ -171,6 +203,7 @@ std::string diagnostic_message(const std::string &message)
     return result.substr(0, end) + "...";
 }
 
+// Build `<node>/<router>/<participant>` (or a SHA-256 fallback if > 255 bytes).
 std::string lan_participant_identity(
         const std::string &node,
         const std::string &router_name,
@@ -186,8 +219,11 @@ std::string lan_participant_identity(
     return "act.lan.sha256/" + router::sha256_hex(canonical);
 }
 
+// Parse XML `<processor>` properties, validate domains/participants/bindings,
+// compute `config_hash`, and pre-verify the initial `WanCodec` catalog.
 GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
 {
+    // 1. Fingerprint shared gateway properties (excluding per-route role keys).
     std::string canonical;
     for (const auto &property : properties) {
         if (property.first == "act.runtime_mode"
@@ -218,6 +254,8 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                                           "act.runtime_mode",
                                           "act.route_role",
                                           "act.route_topic" };
+    // 2. Partition global `act.*` settings from optional static `act.binding.<id>.*` groups,
+    //    rejecting any unexpanded `$(...)` or `${...}` XML variables.
     std::map<std::string, Properties> groups;
     for (const auto &property : properties) {
         if (property.second.find("$(") != std::string::npos
@@ -288,6 +326,8 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
     if (monitoring != "true" && monitoring != "false") {
         throw std::runtime_error("act.monitoring must be true or false");
     }
+    // 3. Validate node role, WAN contract (`six_channel`), and DDS domain IDs (`0..232`,
+    //    preventing RTPS port wraparound above domain 232).
     router::ParticipantState lan;
     lan.name = required(properties, "act.lan_participant");
     lan.role = config.node_role;
@@ -338,6 +378,7 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
     if (groups.empty() && !auto_discover)
         throw std::runtime_error(
                 "at least one explicit act.binding is required");
+    // 4. Validate optional explicit `act.binding.<id>.*` entries against the XML type catalog.
     std::set<std::string> topics, ports;
     for (const auto &group : groups) {
         const auto &binding = group.second;
@@ -449,16 +490,14 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                                       wan,
                                       config.node_name,
                                       source) });
-            RouterRouteSpec route;
-            route.route_name = group.first + "." + direction;
-            route.desired_enabled = enabled;
-            route.forwarding_mode = "dynamic_data";
-            route.input.participant = source ? lan.name : wan.name;
-            route.output.participant = source ? wan.name : lan.name;
-            RouterRouteTopicSpec spec;
-            spec.name = topic;
-            route.topics.push_back(spec);
-            config.routes.push_back(route);
+            append_route_spec(
+                    config.routes,
+                    group.first,
+                    topic,
+                    lan.name,
+                    wan.name,
+                    source,
+                    enabled);
         }
         if (!any)
             throw std::runtime_error(
@@ -473,6 +512,8 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                              true };
 }
 
+// Apply `next`'s synthesized CFTs across all 6 WAN channels; roll back every
+// channel to `old_filters` if any Connext `ContentFilteredTopic::filter()` call throws.
 void GatewayModel::apply_filters(
         GatewayModel next,
         const std::function<
@@ -510,6 +551,7 @@ void GatewayModel::apply_filters(
     *this = std::move(next);
 }
 
+// Map resolved WAN channel to its HPF FlowController publication priority.
 int GatewayModel::publication_priority(const std::string &topic) const
 {
     const std::string family = transport_mapping(topic).family;
@@ -523,37 +565,45 @@ int GatewayModel::publication_priority(const std::string &topic) const
     return 100;
 }
 
+// `RouterHealth` always rides on `High_Periodic` (`BEST_EFFORT`, `KEEP_LAST(1)`).
 std::string GatewayModel::health_family() const
 {
     return "High_Periodic";
 }
 
+// `RouterConfig` always rides on `High_State` (`RELIABLE`, `TRANSIENT_LOCAL`).
 std::string GatewayModel::config_family() const
 {
     return "High_State";
 }
 
+// Check whether `family` belongs to the `State` pair (`High_State` / `Low_State`).
 bool GatewayModel::is_state_family(const std::string &family) const
 {
     return family == "High_State" || family == "Low_State";
 }
 
+// Check whether `family` belongs to the `Periodic` pair (`High_Periodic` / `Low_Periodic`).
 bool GatewayModel::is_periodic_family(const std::string &family) const
 {
     return family == "High_Periodic" || family == "Low_Periodic";
 }
 
+// Check whether `family` belongs to the `Event` pair (`High_Event` / `Low_Event`).
 bool GatewayModel::is_event_family(const std::string &family) const
 {
     return family == "High_Event" || family == "Low_Event";
 }
 
+// Return the 6 physical WAN channel names in priority order.
 std::vector<std::string> GatewayModel::families() const
 {
     return { "High_Event", "High_State", "High_Periodic",
              "Low_Event",  "Low_State",  "Low_Periodic" };
 }
 
+// Combine `topic`'s base pattern (`Event` / `State` / `Periodic`) with its
+// configured priority (`high` / `normal` / `low`) to pick its WAN channel.
 router::WanMapping GatewayModel::transport_mapping(
         const std::string &topic) const
 {
@@ -585,6 +635,8 @@ router::WanMapping GatewayModel::transport_mapping(
     return mapping;
 }
 
+// Collect the initial `WanMapping` set for `WanCodec` construction (including
+// internal `RouterHealth` and `RouterConfig` when monitoring is enabled).
 std::vector<router::WanMapping> GatewayModel::codec_mappings() const
 {
     if (custom_mappings_.empty() && !auto_discover)
@@ -609,6 +661,7 @@ std::vector<router::WanMapping> GatewayModel::codec_mappings() const
     return result;
 }
 
+// Verify `family` is one of the 6 supported WAN channels and return `"WanFrame"`.
 std::string GatewayModel::transport_type(const std::string &family) const
 {
     const auto supported = families();
@@ -620,18 +673,21 @@ std::string GatewayModel::transport_type(const std::string &family) const
     return "WanFrame";
 }
 
+// Lookup static XML input port name for `topic` (defaults to `lan_in_<topic>`).
 std::string GatewayModel::input_port(const std::string &topic) const
 {
     const auto port = input_ports_.find(topic);
     return port == input_ports_.end() ? "lan_in_" + topic : port->second;
 }
 
+// Lookup static XML output port name for `topic` (defaults to `lan_out_<topic>`).
 std::string GatewayModel::output_port(const std::string &topic) const
 {
     const auto port = output_ports_.find(topic);
     return port == output_ports_.end() ? "lan_out_" + topic : port->second;
 }
 
+// Reconstruct the human-readable audience selector string for `GwStatus` / RPC replies.
 std::string GatewayModel::audience_scope(const std::string &topic, bool source)
         const
 {
@@ -658,6 +714,8 @@ std::string GatewayModel::audience_scope(const std::string &topic, bool source)
     return selectors.empty() ? "none" : join(selectors);
 }
 
+// Validate every active TX interest and dry-run CFT synthesis on all 6 WAN
+// channels so oversized or malformed filters fail before mutating `this`.
 void GatewayModel::validate_interests() const
 {
     std::vector<router::WanInterest> active;
@@ -672,6 +730,9 @@ void GatewayModel::validate_interests() const
         receive_filter(family);
 }
 
+// Replace non-protected team names on `wan.team_partition`, preserving the
+// node's own direct-peer identity (`config.node_name`) on team-scoped nodes,
+// then recompute all `teams` / `addressed` topic interests.
 void GatewayModel::update_teams(const std::vector<std::string> &teams)
 {
     auto next = *this;
@@ -746,6 +807,7 @@ void GatewayModel::update_teams(const std::vector<std::string> &teams)
     *this = std::move(next);
 }
 
+// Enable only the requested RX `topics` (all sources), clearing any per-source overrides.
 void GatewayModel::set_subscriptions(const std::vector<std::string> &topics)
 {
     auto next = *this;
@@ -767,6 +829,8 @@ void GatewayModel::set_subscriptions(const std::vector<std::string> &topics)
     *this = std::move(next);
 }
 
+// Add or remove one remote `source` node in `topic`'s per-source RX allow-list,
+// disabling the topic's RX binding automatically if its allow-list becomes empty.
 void GatewayModel::set_source_subscription(
         const std::string &topic,
         const std::string &source,
@@ -809,6 +873,7 @@ void GatewayModel::set_source_subscription(
     *this = std::move(next);
 }
 
+// Enable only the requested TX `topics` and mute all other TX bindings.
 void GatewayModel::set_publications(const std::vector<std::string> &topics)
 {
     auto next = *this;
@@ -829,6 +894,8 @@ void GatewayModel::set_publications(const std::vector<std::string> &topics)
     *this = std::move(next);
 }
 
+// Switch a topic between `high` and `low` priority (`RouterHealth` and
+// `RouterConfig` are pinned to `High_*` and reject priority overrides).
 void GatewayModel::set_topic_priority(
         const std::string &topic,
         const std::string &priority)
@@ -849,6 +916,9 @@ void GatewayModel::set_topic_priority(
     *this = std::move(next);
 }
 
+// Reassign `topic` to `wan_channel`. Auto-discovered topics may move across
+// delivery patterns (`Event` / `State` / `Periodic`); static bindings may only
+// change priority (`High_*` <-> `Low_*`) within their declared pattern.
 void GatewayModel::set_topic_channel(
         const std::string &topic,
         const std::string &wan_channel)
@@ -889,6 +959,7 @@ void GatewayModel::set_topic_channel(
     set_topic_priority(topic, priority);
 }
 
+// Re-parse and apply a new TX or RX audience selector (`global`, `teams`, `addressed`, etc.).
 void GatewayModel::set_topic_audience(
         const std::string &topic,
         const std::string &audience_scope,
@@ -913,6 +984,9 @@ void GatewayModel::set_topic_audience(
     *this = std::move(next);
 }
 
+// Register a newly discovered LAN TX or RX topic from `<auto_topic_route>`,
+// record its `RouterRouteSpec` for health/status reporting, and replay any
+// pre-staged `GW_SET_PUBLICATIONS` / `GW_SET_SUBSCRIPTIONS` policy for `topic`.
 bool GatewayModel::register_discovered_topic(
         const std::string &topic,
         const std::string &type_name,
@@ -960,6 +1034,14 @@ bool GatewayModel::register_discovered_topic(
                               next.wan,
                               next.config.node_name,
                               is_tx) });
+    append_route_spec(
+            next.config.routes,
+            topic,
+            topic,
+            lan_name,
+            next.wan.name,
+            is_tx,
+            initial_enabled);
     if (is_tx) {
         const auto pending = next.pending_publications_.find(topic);
         if (pending != next.pending_publications_.end()) {
@@ -980,6 +1062,9 @@ bool GatewayModel::register_discovered_topic(
     return true;
 }
 
+// Apply a `GW_SET_PUBLICATIONS` RPC batch: updates TX enable state, WAN channel,
+// audience scope, and `TimeBasedFilter` rate caps; stages unseen topics in
+// `pending_publications_` when `auto_discover` is active.
 std::map<std::string, uint32_t> GatewayModel::apply_publications(
         const std::vector<GatewayPublication> &pubs,
         bool replace_all)
@@ -1051,6 +1136,9 @@ std::map<std::string, uint32_t> GatewayModel::apply_publications(
     return rate_changes;
 }
 
+// Apply a `GW_SET_SUBSCRIPTIONS` RPC batch: updates RX enable state, WAN channel,
+// audience scope, and all-sources vs. per-source `source_nodes` allow-lists;
+// stages unseen topics in `pending_subscriptions_` when `auto_discover` is active.
 void GatewayModel::apply_subscriptions(
         const std::vector<GatewaySubscription> &subs,
         bool replace_all)
@@ -1146,6 +1234,7 @@ void GatewayModel::apply_subscriptions(
     *this = std::move(next);
 }
 
+// Enforce minimum 8 kbps WAN token-bucket budget before storing `bps`.
 void GatewayModel::set_bandwidth_bps(uint32_t bps)
 {
     if (bps < 8000) {
@@ -1154,6 +1243,8 @@ void GatewayModel::set_bandwidth_bps(uint32_t bps)
     async_bandwidth_bps = bps;
 }
 
+// Configure or clear (`0`) the LAN TX `TimeBasedFilter` minimum separation;
+// rejects `Event` topics because discrete commands/events must not be sample-dropped.
 void GatewayModel::set_topic_min_separation_ms(
         const std::string &topic,
         uint32_t min_separation_ms)
@@ -1173,12 +1264,15 @@ void GatewayModel::set_topic_min_separation_ms(
     tx_min_separation_ms_[topic] = min_separation_ms;
 }
 
+// Return configured LAN TX `TimeBasedFilter` separation in ms (`0` = unthrottled).
 uint32_t GatewayModel::tx_min_separation_ms(const std::string &topic) const
 {
     const auto found = tx_min_separation_ms_.find(topic);
     return found == tx_min_separation_ms_.end() ? 0 : found->second;
 }
 
+// Filter `wan.team_partition` down to operator-assigned team names (excluding
+// protected entries such as the platform's own `node_name`).
 std::vector<std::string> GatewayModel::active_teams() const
 {
     std::vector<std::string> teams;
@@ -1190,6 +1284,7 @@ std::vector<std::string> GatewayModel::active_teams() const
     return teams;
 }
 
+// Return `topic`'s explicit per-source allow-list if configured, else `all_sources = true`.
 SourceSubscription GatewayModel::subscription_state(
         const std::string &topic) const
 {
@@ -1201,6 +1296,7 @@ SourceSubscription GatewayModel::subscription_state(
     return sub;
 }
 
+// Collect all currently enabled RX topics and their source-filtering state.
 std::map<std::string, SourceSubscription> GatewayModel::active_subscriptions()
         const
 {
@@ -1217,6 +1313,7 @@ std::map<std::string, SourceSubscription> GatewayModel::active_subscriptions()
     return result;
 }
 
+// Collect all currently enabled TX topic names.
 std::vector<std::string> GatewayModel::active_publications() const
 {
     std::vector<std::string> result;
@@ -1231,6 +1328,7 @@ std::vector<std::string> GatewayModel::active_publications() const
     return result;
 }
 
+// Export the model's explicit configuration back into `<processor><property>` key/value pairs.
 std::map<std::string, std::string> GatewayModel::properties() const
 {
     Properties result {
@@ -1320,6 +1418,7 @@ std::map<std::string, std::string> GatewayModel::properties() const
     return result;
 }
 
+// Resolve `"default"` or a named QoS alias from `config.qos_profiles`.
 std::string GatewayModel::profile(const std::string &alias, bool reader) const
 {
     if (alias.empty() || alias == "default") {
@@ -1333,6 +1432,9 @@ std::string GatewayModel::profile(const std::string &alias, bool reader) const
     return found->second;
 }
 
+// Build the complete Connext SQL Content-Filtered Topic expression and parameter
+// list for `family`, appending internal `RouterConfig` / `RouterHealth` clauses
+// when mesh monitoring is enabled and enforcing the 16,384-byte property limit.
 router::WanReceiveFilter GatewayModel::receive_filter(
         const std::string &family) const
 {
@@ -1364,33 +1466,8 @@ router::WanReceiveFilter GatewayModel::receive_filter(
             config.node_name,
             interests,
             true,
-            mappings);
-    std::map<std::string, size_t> source_parameters;
-    for (const auto &entry : selected) {
-        const auto discriminator = "original_topic = '" + entry.first + "'";
-        if (entry.second.empty()
-            || filter.expression.find(discriminator) == std::string::npos)
-            continue;
-        std::string source_filter;
-        for (const auto &source : entry.second) {
-            auto index =
-                    source_parameters.emplace(source, filter.parameters.size());
-            if (index.second)
-                filter.parameters.push_back("'" + source + "'");
-            if (!source_filter.empty())
-                source_filter += " OR ";
-            source_filter +=
-                    "source_id = %" + std::to_string(index.first->second);
-        }
-        const auto guarded =
-                "(" + discriminator + " AND (" + source_filter + "))";
-        size_t position = 0;
-        while ((position = filter.expression.find(discriminator, position))
-               != std::string::npos) {
-            filter.expression.replace(position, discriminator.size(), guarded);
-            position += guarded.size();
-        }
-    }
+            mappings,
+            selected);
     if (!config.presence_participant.empty()) {
         const auto internal = family == config_family() ? "RouterConfig"
                 : family == health_family()             ? "RouterHealth"
@@ -1410,6 +1487,10 @@ router::WanReceiveFilter GatewayModel::receive_filter(
     return filter;
 }
 
+// Build outbound `WanMetadata` for `data` on `topic`. For auto-discovered/custom
+// structs, dynamically inspects `DynamicData`'s `StructType` for optional
+// addressing (`destination` / `target_node` / `platform_node`) and delivery-audit
+// (`run_id`, `audit_sequence`, `sent_at_ns`) fields.
 router::WanMetadata GatewayModel::metadata(
         const std::string &topic,
         const dds::core::xtypes::DynamicData &data) const

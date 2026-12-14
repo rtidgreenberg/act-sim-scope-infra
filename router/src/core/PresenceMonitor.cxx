@@ -1,4 +1,17 @@
-// PresenceMonitor.cxx — Phase 8 presence & health (D75), name-keyed roster (D79).
+/*
+ * (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+ * RTI grants Licensee a license to use, modify, compile, and create derivative
+ * works of the software solely for use with RTI Connext DDS. Licensee may
+ * redistribute copies of the software provided that all such copies are subject
+ * to this license. The software is provided "as is", with no warranty of any
+ * type, including any warranty for fitness for any purpose. RTI is under no
+ * obligation to maintain or support the software. RTI shall not be liable for
+ * any incidental or consequential damages arising out of the use or inability
+ * to use the software.
+ */
+
+// PresenceMonitor.cxx — Peer presence, passive RTT, and CFT snapshot sync over
+// the gateway's shared WanFrame channels (`High_Periodic` and `High_State`).
 
 #include "PresenceMonitor.hpp"
 #include "Log.hpp"
@@ -8,7 +21,6 @@
 #include <rti/sub/discoveryImpl.hpp>
 #include <cstdlib>
 #include <fstream>
-#include <iterator> // std::next (prune_dead_locked's handle sweep)
 #include <random>
 #include <set>
 #include <sstream>
@@ -17,11 +29,13 @@ namespace router {
 
 namespace {
 
+/// Convert a `steady_clock::time_point` to integer microseconds for `HeartbeatRtt`.
 std::int64_t monotonic_us(std::chrono::steady_clock::time_point time) {
     return std::chrono::duration_cast<std::chrono::microseconds>(
             time.time_since_epoch()).count();
 }
 
+/// Compare two `RouterConfig` payloads ignoring per-publication sequence and timestamp fields.
 bool same_config_contents(RouterConfig a, RouterConfig b) {
     a.snapshot_seq = b.snapshot_seq = 0;
     a.send_timestamp = b.send_timestamp = 0;
@@ -30,6 +44,7 @@ bool same_config_contents(RouterConfig a, RouterConfig b) {
     return a == b;
 }
 
+/// Generate a nonzero 64-bit random session token distinguishing process restarts.
 std::uint64_t new_health_session() {
     std::random_device entropy;
     for (int attempt = 0; attempt < 8; ++attempt) {
@@ -39,12 +54,14 @@ std::uint64_t new_health_session() {
     throw std::runtime_error("Unable to generate a nonzero RouterHealth session token");
 }
 
+/// Stringify a DDS `InstanceHandle` for map lookups and diagnostic logs.
 std::string handle_string(const dds::core::InstanceHandle &handle) {
     std::ostringstream os;
     os << handle;
     return os.str();
 }
 
+/// Return concise log label (`ALIVE`, `STALE`, `DEAD`) for `RouterPresenceState`.
 const char *presence_name(RouterPresenceState s) {
     switch (s) {
     case RouterPresenceState::PRESENCE_ALIVE: return "ALIVE";
@@ -54,11 +71,13 @@ const char *presence_name(RouterPresenceState s) {
     return "?";
 }
 
+/// Current wall-clock epoch time in nanoseconds for JSONL delivery-audit records.
 std::int64_t now_unix_ns() {
     return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
+/// Strip trailing `\r` / `\n` from a single-line file value.
 std::string trim_newline(std::string value) {
     while (!value.empty() && (value.back() == '\n' || value.back() == '\r')) {
         value.pop_back();
@@ -66,6 +85,7 @@ std::string trim_newline(std::string value) {
     return value;
 }
 
+/// Read the active test/mesh `run_id` from `ACT_RUN_ID` or `<debug_dir>/run_id`.
 std::string read_run_id(const std::string &debug_dir) {
     const char *env = std::getenv("ACT_RUN_ID");
     if (env != nullptr && *env != '\0') {
@@ -80,6 +100,7 @@ std::string read_run_id(const std::string &debug_dir) {
     return trim_newline(value);
 }
 
+/// Escape control characters, quotes, and backslashes for JSON string literals.
 std::string json_escape(const std::string &value) {
     std::string out;
     out.reserve(value.size() + 8);
@@ -98,6 +119,7 @@ std::string json_escape(const std::string &value) {
     return out;
 }
 
+/// Extract the `<node>` prefix before `'/'` from a `"<node>/<router>"` identity string.
 std::string node_from_router(const std::string &router) {
     const std::string::size_type slash = router.find('/');
     return slash == std::string::npos ? router : router.substr(0, slash);
@@ -105,60 +127,21 @@ std::string node_from_router(const std::string &router) {
 
 } // namespace
 
-PresenceMonitor::PresenceMonitor(rti::core::cond::AsyncWaitSet &aws,
-                                 dds::domain::DomainParticipant wan_participant,
-                                 dds::domain::DomainParticipant lan_participant,
-                                 const std::string &node_name,
+// Validate `act.presence.dead_timeout_sec` > reader `Deadline` and register status/config callbacks.
+PresenceMonitor::PresenceMonitor(const std::string &node_name,
                                  const std::string &router_name,
                                  const dds::sub::qos::DataReaderQos &health_reader_qos,
-                                 const dds::pub::qos::DataWriterQos &health_writer_qos,
-                                 const dds::pub::qos::DataWriterQos &mesh_writer_qos,
-                                 const dds::pub::qos::DataWriterQos &diagnostics_writer_qos,
-                                 dds::domain::DomainParticipant team_scoped_participant,
-                                 const std::string &health_topic,
-                                 const std::string &mesh_topic,
-                                 dds::core::QosProvider wan_types,
-                                 WanPresenceTransport* shared_status,
-                                 dds::pub::DataWriter<dds::core::xtypes::DynamicData> service_mesh_writer,
-                                 dds::pub::DataWriter<dds::core::xtypes::DynamicData> service_diagnostics_writer,
-                                 const WanCodec* shared_codec)
-        : aws_(aws),
-          node_name_(node_name),
+                                 WanPresenceTransport &shared_status,
+                                 const WanCodec &shared_codec)
+        : node_name_(node_name),
           router_name_(router_name),
           identity_(node_name + "/" + router_name),
           health_session_(new_health_session()),
           rtt_(health_session_),
-          team_scoped_participant_(team_scoped_participant),
           shared_status_(shared_status),
-          wan_publisher_(shared_status ? dds::core::null : dds::pub::Publisher(wan_participant)),
-          wan_subscriber_(shared_status ? dds::core::null : dds::sub::Subscriber(wan_participant)),
-          status_codec_(shared_codec ? new WanCodec(*shared_codec)
-                        : wan_types == dds::core::null ? nullptr : new WanCodec(wan_types)),
-          health_topic_(shared_status ? dds::core::null
-                  : dds::topic::Topic<dds::core::xtypes::DynamicData>(
-                          wan_participant, health_topic,
-                          rti::topic::dynamic_type<RouterHealth>::get())),
-          health_writer_(shared_status ? dds::core::null
-                  : dds::pub::DataWriter<dds::core::xtypes::DynamicData>(
-                          wan_publisher_, health_topic_, health_writer_qos)),
-          health_reader_(shared_status ? dds::core::null
-                  : dds::sub::DataReader<dds::core::xtypes::DynamicData>(
-                          wan_subscriber_, health_topic_, health_reader_qos)),
-          lan_publisher_(lan_participant),
-          mesh_topic_((service_mesh_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
-                  : dds::topic::Topic<RouterMeshStatus>(lan_participant, mesh_topic)),
-          mesh_writer_((service_mesh_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
-                  : dds::pub::DataWriter<RouterMeshStatus>(lan_publisher_, mesh_topic_, mesh_writer_qos)),
-          service_mesh_writer_(service_mesh_writer),
-          diagnostics_topic_((service_diagnostics_writer != dds::core::null || mesh_topic.empty()) ? dds::core::null
-                  : dds::topic::Topic<dds::core::xtypes::DynamicData>(
-                          lan_participant, "ActRouterDiagnostics",
-                          rti::topic::dynamic_type<RouterDiagnostics>::get())),
-          diagnostics_writer_(service_diagnostics_writer != dds::core::null
-                  ? service_diagnostics_writer
-                  : (mesh_topic.empty() ? dds::core::null
-                     : dds::pub::DataWriter<dds::core::xtypes::DynamicData>(
-                             lan_publisher_, diagnostics_topic_, diagnostics_writer_qos))),
+          status_codec_(shared_codec),
+          health_writer_(shared_status.status_writer()),
+          health_reader_(shared_status.status_reader()),
           shut_down_(false) {
     const char *debug_dir = std::getenv("NODE_DEBUG_DIR");
     if (debug_dir != nullptr && *debug_dir != '\0') {
@@ -167,110 +150,72 @@ PresenceMonitor::PresenceMonitor(rti::core::cond::AsyncWaitSet &aws,
             audit_path_ = std::string(debug_dir) + "/events.jsonl";
         }
     }
-    if (shared_status_) {
-        if (!status_codec_) throw std::runtime_error("shared Status requires the WAN type catalog");
-        const auto text = health_reader_qos.policy<rti::core::policy::Property>().get(
-                "act.presence.dead_timeout_sec");
-        dead_timeout_ = std::chrono::seconds(
-                WanPolicy::positive_integer(text, "act.presence.dead_timeout_sec"));
-        if (health_reader_qos.policy<dds::core::policy::Deadline>().period()
-                >= dds::core::Duration(dead_timeout_.count())) {
-            throw std::runtime_error("Presence timeout must exceed the health reader deadline");
-        }
-        status_callbacks_ = std::make_shared<WanStatusCallbacks>();
-        status_callbacks_->data = [this](const dds::core::xtypes::DynamicData& frame,
-                                         const dds::sub::SampleInfo& info) {
-            on_status_data(frame, info);
-        };
-        const std::weak_ptr<StatusDeadlineQueue> pending = status_deadlines_;
-        status_callbacks_->health_missing = [pending](const dds::core::xtypes::DynamicData& key) {
-            auto queue = pending.lock();
-            if (!queue) return;
-            const auto source = key.value<std::string>("source_id");
-            if (!queue->missed(source)) {
-                Log::warn("presence_deadline_queue_full", {{"source_id", source}});
-            }
-        };
-        shared_status_->bind_status(status_callbacks_);
-        config_callbacks_ = std::make_shared<WanConfigCallbacks>();
-        config_callbacks_->data = [this](const dds::core::xtypes::DynamicData& frame,
-                                         const dds::sub::SampleInfo& info) {
-            on_router_config_data(frame, info);
-        };
-        shared_status_->bind_config(config_callbacks_);
-        health_writer_ = shared_status_->status_writer();
-        health_reader_ = shared_status_->status_reader();
-        Log::info("presence_monitor_ready", {{"health_topic", health_writer_.topic().name()},
-                  {"identity", identity_}, {"dead_timeout_sec", text}});
-        return;
+    const auto text = health_reader_qos.policy<rti::core::policy::Property>().get(
+            "act.presence.dead_timeout_sec");
+    dead_timeout_ = std::chrono::seconds(
+            WanPolicy::positive_integer(text, "act.presence.dead_timeout_sec"));
+    const auto deadline_period =
+            health_reader_qos.policy<dds::core::policy::Deadline>().period();
+    if (deadline_period >= dds::core::Duration(dead_timeout_.count())) {
+        throw std::runtime_error("Presence timeout must exceed the health reader deadline");
     }
-    // Heartbeat data (valid + instance-state transitions -> ALIVE/DEAD).
-    dds::sub::cond::ReadCondition data_cond(
-            health_reader_, dds::sub::status::DataState::any(),
-            [this]() { on_health_data(); });
-    aws_.attach_condition(data_cond);
-    conditions_.push_back(data_cond);
-    // Withheld heartbeats -> STALE (reading the status inside the handler clears the
-    // change flag, so the condition untriggers — same pattern as RouteRuntime, D45).
-    dds::core::cond::StatusCondition reader_status(health_reader_);
-    reader_status.enabled_statuses(
-            dds::core::status::StatusMask::requested_deadline_missed());
-    reader_status->handler([this]() { on_health_reader_status(); });
-    aws_.attach_condition(reader_status);
-    conditions_.push_back(reader_status);
+    health_deadline_ = std::chrono::seconds(deadline_period.sec())
+            + std::chrono::nanoseconds(deadline_period.nanosec());
+
+    status_callbacks_ = std::make_shared<WanStatusCallbacks>();
+    status_callbacks_->data = [this](const dds::core::xtypes::DynamicData& frame,
+                                     const dds::sub::SampleInfo& info) {
+        on_status_data(frame, info);
+    };
+    const std::weak_ptr<StatusDeadlineQueue> pending = status_deadlines_;
+    status_callbacks_->health_missing = [pending](const dds::core::xtypes::DynamicData& key) {
+        auto queue = pending.lock();
+        if (!queue) return;
+        const auto source = key.value<std::string>("source_id");
+        if (!queue->missed(source)) {
+            Log::warn("presence_deadline_queue_full", {{"source_id", source}});
+        }
+    };
+    shared_status_.bind_status(status_callbacks_);
+
+    config_callbacks_ = std::make_shared<WanConfigCallbacks>();
+    config_callbacks_->data = [this](const dds::core::xtypes::DynamicData& frame,
+                                     const dds::sub::SampleInfo& info) {
+        on_router_config_data(frame, info);
+    };
+    shared_status_.bind_config(config_callbacks_);
     Log::info("presence_monitor_ready",
-              {{"health_topic", health_topic_.name()},
-               {"mesh_topic", mesh_topic},
-               {"identity", identity_}});
+              {{"health_topic", health_writer_.topic().name()},
+               {"identity", identity_},
+               {"dead_timeout_sec", text}});
 }
 
+// Unbind callbacks on destruction.
 PresenceMonitor::~PresenceMonitor() {
     shutdown();
 }
 
+// Clear `WanStatusCallbacks` and `WanConfigCallbacks` under their respective mutexes.
 void PresenceMonitor::shutdown() {
     if (shut_down_.exchange(true)) return;
     if (status_callbacks_) {
         std::lock_guard<std::mutex> lock(status_callbacks_->mutex);
         status_callbacks_->data = {};
+        status_callbacks_->health_missing = {};
     }
     if (config_callbacks_) {
         std::lock_guard<std::mutex> lock(config_callbacks_->mutex);
         config_callbacks_->data = {};
     }
-    for (const auto &cond : conditions_) {
-        try {
-            aws_.detach_condition(cond); // D32 blocking barrier per condition
-        } catch (const std::exception &e) {
-            Log::warn("presence_detach_condition_failed", {{"error", e.what()}});
-        }
-    }
-    conditions_.clear();
 }
 
+// Populate `peers_seen` + passive RTT acks, publish `RouterConfig` if changed,
+// and write `RouterHealth` onto `High_Periodic`.
 void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
-    // D77: the heartbeat carries this router's roster as a compact edge list, so
-    // who-sees-who is observable from any single point on the WAN (C2 node map). The
-    // controller builds the summary without knowing the roster; the edges are filled
-    // here, where the roster lives. DEAD entries are included deliberately — a DEAD
-    // edge ("lost this peer") is information a missing edge ("never saw it") is not.
+    // Embed this gateway's peer roster (`peers_seen`) into each heartbeat so
+    // transitive reachability is observable from C2 and passive RTT acks piggyback
+    // on periodic health frames.
     RouterHealth out = hb;
-    // D93: team_partition is a LIVE poll of the team-scoped participant's actual
-    // DomainParticipantQos.partition, taken fresh on every heartbeat — never cached, never
-    // read from the controller's config-mirrored state. No lock needed: DDS entities are
-    // internally thread-safe for concurrent QoS reads, and team_scoped_participant_ is set
-    // once at construction and never mutated after. null when there's no team_scoped
-    // participant (team_wan is retired under D103; platform_wan is the team_scoped one now).
-    if (team_scoped_participant_ != dds::core::null) {
-        dds::core::StringSeq names =
-                team_scoped_participant_.qos().policy<dds::core::policy::Partition>().name();
-        for (const std::string &n : names) {
-            if (out.team_partition.size() == out.team_partition.max_size()) {
-                break; // same bounded-sequence cap as participant_partition itself
-            }
-            out.team_partition.push_back(n);
-        }
-    }
     {
         std::lock_guard<std::mutex> lk(roster_mutex_);
         std::vector<std::string> eligible;
@@ -282,7 +227,7 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             if (entry.second.presence == RouterPresenceState::PRESENCE_DEAD)
                 eligible.push_back(entry.first);
         }
-        // Rotate only live coverage; retained DEAD topology must not starve live RTT.
+        // Rotate live peers first if roster exceeds the IDL bounded_sequence cap (100).
         const auto live_end = std::find_if(eligible.begin(), eligible.end(),
                 [&](const std::string &name) {
                     return roster_.at(name).presence == RouterPresenceState::PRESENCE_DEAD;
@@ -295,10 +240,6 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
         out.peers_seen.clear();
         for (const auto &name : eligible) {
             const auto &entry = *roster_.find(name);
-            // peers_seen is a codegen bounded_sequence (unbounded IDL -> cap 100);
-            // growing past the cap throws PreconditionNotMetError, which would escape
-            // the controller strand's DrainThread and terminate the process. Truncate
-            // instead (name-order-lowest kept — roster_ is name-ordered) and say so once.
             if (out.peers_seen.size() == out.peers_seen.max_size()) {
                 if (!heartbeat_peers_truncated_) {
                     heartbeat_peers_truncated_ = true;
@@ -311,36 +252,34 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             RouterPeerRef ref;
             ref.router = entry.first;
             ref.presence = entry.second.presence;
-            // D97: same "now - last Status receipt" math as
-            // build_mesh_locked()'s direct last_seen_delta_ms, off this router's own
-            // steady_clock — relative, so it stays meaningful once relayed onto
-            // another router's mesh aggregate without needing clock sync.
             ref.last_seen_delta_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - entry.second.last_status_received).count();
             out.peers_seen.push_back(ref);
         }
         if (out.peers_seen.size() < out.peers_seen.max_size()) {
-            heartbeat_peers_truncated_ = false; // roster shrank back under the cap
+            heartbeat_peers_truncated_ = false;
         }
     }
-    if (shared_status_) publish_router_config(out);
+    publish_router_config(out);
     bool success = false;
     try {
+        // Filter observations and route summaries travel reliably on `RouterConfig`
+        // (`High_State`), so omit them from periodic `RouterHealth` frames.
         out.wan_writer_filters.reset();
-        if (shared_status_) out.routes.clear();
+        out.routes.clear();
         auto local = rti::core::xtypes::convert(out);
         WanMetadata metadata;
-        if (status_codec_) {
-            metadata.source_id = node_name_;
-            metadata.source_role = out.role;
-            metadata.run_id = audit_run_id_;
-            metadata.session_id = out.session_id;
-            metadata.audit_sequence = out.heartbeat_seq;
-            metadata.sent_at_ns = out.send_timestamp;
-            metadata.membership_revision = out.state_revision;
-            metadata.global = true;
-        }
-        // Stamp RTT acknowledgments right before/after envelope conversion.
+        metadata.source_id = node_name_;
+        metadata.source_role = out.role;
+        metadata.run_id = audit_run_id_;
+        metadata.session_id = out.session_id;
+        metadata.audit_sequence = out.heartbeat_seq;
+        metadata.sent_at_ns = out.send_timestamp;
+        metadata.membership_revision = out.state_revision;
+        metadata.global = true;
+
+        // Stamp RTT acknowledgments right at serialization boundary for accurate age_us.
+        // Note: Connext `DynamicData::loan_value` uses 1-based sequence element indices.
         const auto stamp = [&](dds::core::xtypes::DynamicData &health) {
             auto peers = health.loan_value("peers_seen");
             std::lock_guard<std::mutex> lk(roster_mutex_);
@@ -358,25 +297,19 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             }
             rtt_.reserve(out.heartbeat_seq, boundary);
         };
-        if (status_codec_ && status_codec_->is_binary()) {
+        if (status_codec_.is_binary()) {
             stamp(local);
         }
-        auto sample = status_codec_
-                ? status_codec_->pack("RouterHealth", local, metadata) : local;
-        if (status_codec_ && !status_codec_->is_binary()) {
+        auto sample = status_codec_.pack("RouterHealth", local, metadata);
+        if (!status_codec_.is_binary()) {
             auto payload = sample.loan_value("payload");
             auto health = payload.get().loan_value("health");
             stamp(health.get());
-        } else if (!status_codec_) {
-            stamp(sample);
         }
-        if (shared_status_) shared_status_->write_status(sample);
-        else health_writer_.write(sample);
+        shared_status_.write_status(sample);
         success = true;
         log_router_health_audit("sent", out);
     } catch (const dds::core::NotEnabledError &) {
-        // Defensive symmetry with DdsStatusPublisher (D52): ticks only start after
-        // enable_all(), so this should not happen in practice.
         Log::debug("heartbeat_skipped_not_enabled", {});
     } catch (const std::exception &e) {
         Log::warn("heartbeat_publish_failed", {{"error", e.what()}});
@@ -390,11 +323,13 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             last_published_health_ = out;
             last_health_published_at_ = std::chrono::steady_clock::now();
             last_published_health_.wan_writer_filters = cached_filters;
-            if (shared_status_) last_published_health_.routes = cached_routes;
+            last_published_health_.routes = cached_routes;
         }
     }
 }
 
+// Publish `RouterConfig` on `High_State` only when CFT observations or compact
+// route health actually changed (or every 30 s if `High_State` is volatile).
 void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
     try {
         RouterConfig snapshot;
@@ -404,15 +339,16 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         snapshot.snapshot_seq = last_published_config_.snapshot_seq + 1;
         snapshot.send_timestamp = hb.send_timestamp;
         snapshot.state_revision = hb.state_revision;
-        for (auto& observation : shared_status_->writer_filter_observations()) {
+        for (auto& observation : shared_status_.writer_filter_observations()) {
             snapshot.wan_writer_filters.push_back(std::move(observation));
         }
         snapshot.routes = hb.routes;
         {
             std::lock_guard<std::mutex> lock(roster_mutex_);
-            const bool already_published = last_filters_published_at_ != std::chrono::steady_clock::time_point();
+            const bool already_published =
+                    last_filters_published_at_ != std::chrono::steady_clock::time_point();
             const bool needs_periodic_refresh =
-                    !shared_status_->config_is_transient_local()
+                    !shared_status_.config_is_transient_local()
                     && std::chrono::steady_clock::now() - last_filters_published_at_
                             >= std::chrono::milliseconds(kRouterConfigSnapshotPeriodMs);
             if (already_published && !needs_periodic_refresh
@@ -427,7 +363,7 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         metadata.sent_at_ns = snapshot.send_timestamp;
         metadata.membership_revision = snapshot.state_revision;
         metadata.global = true;
-        shared_status_->write_config(status_codec_->pack(
+        shared_status_.write_config(status_codec_.pack(
                 "RouterConfig", rti::core::xtypes::convert(snapshot), metadata));
         std::lock_guard<std::mutex> lock(roster_mutex_);
         last_published_config_ = snapshot;
@@ -439,6 +375,7 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
     }
 }
 
+// Attach any cached `RouterConfig` matching `(peer.router, peer.session_id)` onto `peer`.
 void PresenceMonitor::apply_router_config_locked(PeerEntry& peer) {
     const auto router = configurations_.find(peer.last_summary.router);
     if (router == configurations_.end()) return;
@@ -449,12 +386,15 @@ void PresenceMonitor::apply_router_config_locked(PeerEntry& peer) {
     peer.last_filters_received = config->second.received;
 }
 
+// Decode, authenticate, and cache a peer's `RouterConfig` snapshot (retaining at
+// most 2 sessions per peer so early config frames arriving ahead of a restarted
+// peer's first `RouterHealth` heartbeat are preserved).
 void PresenceMonitor::on_router_config_data(const dds::core::xtypes::DynamicData& frame,
                                            const dds::sub::SampleInfo& info) {
     if (!info.valid()) return;
     RouterConfig snapshot;
     try {
-        const auto local = status_codec_->unpack(frame).data;
+        const auto local = status_codec_.unpack(frame).data;
         if (!rti::core::xtypes::can_convert<RouterConfig>(local)) {
             throw std::runtime_error("RouterConfig event has the wrong payload type");
         }
@@ -519,41 +459,13 @@ void PresenceMonitor::on_router_config_data(const dds::core::xtypes::DynamicData
         if (peer != roster_.end()) apply_router_config_locked(peer->second);
         ++mesh_revision_;
     }
-    publish_mesh();
 }
 
-// D98: the full-rate mesh publish for GUI consumers (mesh dashboard) used to happen
-// unconditionally at the end of publish_heartbeat() above, coupling the LAN dashboard's
-// refresh rate to the WAN heartbeat cadence and putting a synchronous LAN DDS write on
-// the controller strand's WAN-heartbeat path. It now runs on its own MeshTick
-// (kMeshPublishPeriodMs), on top of the existing on-change publishes in
-// on_health_data/on_health_reader_status (which still fire immediately on a transition
-// rather than waiting on either tick's period).
-void PresenceMonitor::publish_diagnostics(const RouterDiagnostics &snapshot) {
-    try {
-        diagnostics_writer_.write(rti::core::xtypes::convert(snapshot));
-    } catch (const dds::core::NotEnabledError &) {
-        Log::debug("diagnostics_skipped_not_enabled", {});
-    } catch (const std::exception &e) {
-        Log::warn("diagnostics_publish_failed", {{"error", e.what()}});
-    }
-}
-
-void PresenceMonitor::publish_mesh_tick() {
-    if (shared_status_) apply_status_deadlines();
-    publish_mesh();
-}
-
+// Flush passive `HeartbeatRtt` peer measurements into `sink` and warn on anomalies.
 void PresenceMonitor::collect_wan_stats(LinkStatsSink &sink) {
-    // The bellwether pair: writer -> every peer's RouterHealth reader, reader <- every
-    // peer's RouterHealth writer. Same discovery-DB attribution + self-delta as a route
-    // WAN leg (D81), reusing the shared poll so there is one implementation.
-    if (!shared_status_) {
-        poll_writer_wan_stats(health_writer_, health_writer_prev_, sink,
-                              "presence", health_topic_.name());
-        poll_reader_wan_stats(health_reader_, health_reader_prev_, sink,
-                              "presence", health_topic_.name());
-    }
+    // WAN RTPS writer/reader counters are polled across all 6 channels by
+    // `GatewayMonitor::collect_wan_stats`; `PresenceMonitor` contributes the
+    // passive `RouterHealth` round-trip times computed by `HeartbeatRtt`.
     std::lock_guard<std::mutex> lk(roster_mutex_);
     rtt_.collect(sink, monotonic_us(std::chrono::steady_clock::now()));
     const auto rejected = rtt_.take_rejections();
@@ -562,33 +474,34 @@ void PresenceMonitor::collect_wan_stats(LinkStatsSink &sink) {
     }
 }
 
+// Unpack `sample` into `RouterHealth` and verify outer `WanFrame` metadata matches payload fields.
 RouterHealth PresenceMonitor::decode_health(
         const dds::core::xtypes::DynamicData &sample) const {
-    const auto local = status_codec_ ? status_codec_->unpack(sample).data : sample;
+    const auto local = status_codec_.unpack(sample).data;
     if (!rti::core::xtypes::can_convert<RouterHealth>(local)) {
         throw std::runtime_error("presence sample is not RouterHealth");
     }
     const auto health = rti::core::xtypes::convert<RouterHealth>(local);
-    if (status_codec_ &&
-        (sample.value<std::string>("source_id") != node_from_router(health.router) ||
-         sample.value<uint64_t>("session_id") != health.session_id ||
-         sample.value<uint64_t>("audit_sequence") != health.heartbeat_seq ||
-         sample.value<int64_t>("sent_at_ns") != health.send_timestamp)) {
+    if (sample.value<std::string>("source_id") != node_from_router(health.router) ||
+        sample.value<uint64_t>("session_id") != health.session_id ||
+        sample.value<uint64_t>("audit_sequence") != health.heartbeat_seq ||
+        sample.value<int64_t>("sent_at_ns") != health.send_timestamp) {
         throw std::runtime_error("presence envelope does not match RouterHealth identity/audit");
     }
     return health;
 }
 
-void PresenceMonitor::on_health_data() {
-    on_health_samples(nullptr, nullptr);
-}
-
+// Handle any valid incoming `High_Periodic` sample: delegate `RouterHealth` to
+// `on_health_sample`, or mark the sending peer `PRESENCE_ALIVE` on app telemetry.
 void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame,
                                      const dds::sub::SampleInfo& info) {
+    if (!info.valid()) return;
     if (frame.value<std::string>("original_topic") == "RouterHealth") {
-        on_health_samples(&frame, &info);
+        on_health_sample(frame, info);
         return;
     }
+    // Any valid `High_Periodic` sample from a peer proves reachability even
+    // between 5 s `RouterHealth` heartbeats.
     const auto source = frame.value<std::string>("source_id");
     std::string identity;
     {
@@ -616,50 +529,57 @@ void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame
             return;
         }
     }
-    bool changed = false;
-    {
-        std::lock_guard<std::mutex> lock(roster_mutex_);
-        auto found = roster_.find(identity);
-        if (found == roster_.end()) {
-            if (roster_.size() >= HeartbeatRtt::peer_cap) {
-                Log::warn("presence_roster_full", {{"router", identity}});
-                return;
-            }
-            found = roster_.emplace(identity, PeerEntry{}).first;
-            found->second.last_summary.router = identity;
-            found->second.last_summary.role = frame.value<std::string>("source_role");
-            changed = true;
+    std::lock_guard<std::mutex> lock(roster_mutex_);
+    auto found = roster_.find(identity);
+    if (found == roster_.end()) {
+        if (roster_.size() >= HeartbeatRtt::peer_cap) {
+            Log::warn("presence_roster_full", {{"router", identity}});
+            return;
         }
-        auto& peer = found->second;
-        changed = changed || peer.presence != RouterPresenceState::PRESENCE_ALIVE;
-        peer.presence = RouterPresenceState::PRESENCE_ALIVE;
-        peer.last_status_received = status_deadlines_->received(source);
-        peer.stale_since = {};
-        peer.dead_since = {};
-        if (changed) ++mesh_revision_;
+        found = roster_.emplace(identity, PeerEntry{}).first;
+        found->second.last_summary.router = identity;
+        found->second.last_summary.role = frame.value<std::string>("source_role");
+        ++mesh_revision_;
+    } else if (found->second.presence != RouterPresenceState::PRESENCE_ALIVE) {
+        ++mesh_revision_;
     }
-    if (changed) publish_mesh();
+    auto& peer = found->second;
+    peer.presence = RouterPresenceState::PRESENCE_ALIVE;
+    peer.last_status_received = status_deadlines_->received(source);
+    peer.stale_since = {};
+    peer.dead_since = {};
 }
 
+// Advance `ALIVE -> STALE` (queued deadline miss or overdue age) and `STALE -> DEAD` (`dead_timeout_`).
 void PresenceMonitor::apply_status_deadlines() {
     const auto events = status_deadlines_->take();
+    const auto now = std::chrono::steady_clock::now();
     std::lock_guard<std::mutex> lock(roster_mutex_);
     bool changed = false;
     for (auto& item : roster_) {
         auto& peer = item.second;
         const auto event = events.find(node_from_router(item.first));
-        if (event != events.end() && event->second >= peer.last_status_received &&
-            peer.presence == RouterPresenceState::PRESENCE_ALIVE) {
+        // Connext's `RequestedDeadlineMissedStatus` carries only `last_instance_handle()`,
+        // which coalesces simultaneous misses inside one poll window. Check both the
+        // queued instance-miss event AND `now - last_status_received >= health_deadline_`
+        // so every overdue peer transitions `ALIVE -> STALE`.
+        const bool missed_event =
+                event != events.end() && event->second >= peer.last_status_received;
+        const bool overdue =
+                peer.last_status_received != std::chrono::steady_clock::time_point()
+                && health_deadline_.count() > 0
+                && now - peer.last_status_received >= health_deadline_;
+        if (peer.presence == RouterPresenceState::PRESENCE_ALIVE
+            && (missed_event || overdue)) {
             peer.presence = RouterPresenceState::PRESENCE_STALE;
-            peer.stale_since = event->second;
+            peer.stale_since = missed_event ? event->second : now;
             changed = true;
             Log::info("presence_peer_stale", {{"router", item.first}});
         }
         if (peer.presence == RouterPresenceState::PRESENCE_STALE &&
-            status_timeout_expired(peer.last_status_received,
-                                   std::chrono::steady_clock::now(), dead_timeout_)) {
+            status_timeout_expired(peer.last_status_received, now, dead_timeout_)) {
             peer.presence = RouterPresenceState::PRESENCE_DEAD;
-            peer.dead_since = std::chrono::steady_clock::now();
+            peer.dead_since = now;
             rtt_.disconnect(item.first);
             changed = true;
             Log::info("presence_peer_dead", {{"router", item.first},
@@ -669,22 +589,40 @@ void PresenceMonitor::apply_status_deadlines() {
     if (changed) ++mesh_revision_;
 }
 
-void PresenceMonitor::on_health_samples(const dds::core::xtypes::DynamicData* frame,
-                                       const dds::sub::SampleInfo* info) {
-    // Two phases so no DDS call runs under roster_mutex_ — the controller strand's
-    // publish_heartbeat() takes the same mutex and must never block route control
-    // behind loan iteration. Phase 1 (no lock): drain the loan into plain events.
-    // Phase 2 (lock): apply the events to the roster and build the mesh; the mesh
-    // write happens after.
-    struct HealthEvent {
-        bool valid = false;
-        bool duplicate_identity = false; // valid sample wearing OUR name, foreign writer
-        std::string handle_key;
-        std::string writer_key;
-        std::chrono::steady_clock::time_point received;
-        RouterHealth hb; // valid only
-    };
-    std::vector<HealthEvent> events;
+// Process a peer `RouterHealth` frame: detect duplicate identities, update
+// `HeartbeatRtt` acks, refresh `roster_` summary, and overlay cached `RouterConfig`.
+void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& frame,
+                                       const dds::sub::SampleInfo& info) {
+    // Decode and query matched publications outside `roster_mutex_` so DDS discovery
+    // lookups never hold the roster lock.
+    const auto received = std::chrono::steady_clock::now();
+    const auto writer_key = handle_string(info.publication_handle());
+    RouterHealth hb;
+    try {
+        hb = decode_health(frame);
+    } catch (const std::exception &error) {
+        Log::warn("presence_invalid_sample", {{"error", error.what()}});
+        return;
+    }
+    if (hb.router == identity_) {
+        if (info.publication_handle() == health_writer_.instance_handle()) {
+            return;
+        }
+        std::lock_guard<std::mutex> lk(roster_mutex_);
+        if (!duplicate_identity_warned_) {
+            duplicate_identity_warned_ = true;
+            Log::warn("presence_duplicate_identity",
+                      {{"identity", identity_},
+                       {"reason", "another router is heartbeating under this "
+                                  "exact \"<node>/<router>\" name"}});
+        }
+        return;
+    }
+    if (hb.router.empty()) {
+        Log::warn("presence_invalid_identity", {});
+        return;
+    }
+
     std::set<std::string> alive_writers;
     for (const auto &handle : dds::sub::matched_publications(health_reader_)) {
         try {
@@ -696,183 +634,69 @@ void PresenceMonitor::on_health_samples(const dds::core::xtypes::DynamicData* fr
                       {{"writer", handle_string(handle)}, {"error", ex.what()}});
         }
     }
-    const auto append = [&](const dds::core::xtypes::DynamicData* data,
-                            const dds::sub::SampleInfo& sample_info) {
-            HealthEvent ev;
-            ev.received = std::chrono::steady_clock::now();
-            ev.writer_key = handle_string(sample_info.publication_handle());
-            ev.handle_key = handle_string(sample_info.instance_handle());
-            if (sample_info.valid()) {
-                ev.valid = true;
-                try {
-                    ev.hb = decode_health(*data);
-                } catch (const std::exception &error) {
-                    Log::warn("presence_invalid_sample", {{"error", error.what()}});
-                    return;
-                }
-                if (ev.hb.router == identity_) {
-                    // A sample wearing OUR key: normally our own heartbeat (the reader
-                    // matches the local writer — publication_handle IS that writer's
-                    // instance handle). A foreign writer on our exact name is a
-                    // duplicate-identity misconfiguration: it can never enter the
-                    // roster (same key = OUR instance), but staying silent would make
-                    // the two routers mutually invisible with no clue why.
-                    if (sample_info.publication_handle()
-                        == health_writer_.instance_handle()) {
-                        return;
-                    }
-                    ev.duplicate_identity = true;
-                }
-            } else if (sample_info.state().instance_state()
-                       != dds::sub::status::InstanceState::not_alive_no_writers()) {
-                return;
-            }
-            events.push_back(std::move(ev));
-    };
-    if (frame) {
-        append(frame, *info);
-    } else {
-        auto samples = health_reader_.take();
-        for (const auto& sample : samples) {
-            append(sample.info().valid() ? &sample.data() : nullptr, sample.info());
-        }
-    } // loan returned before the lock
-    if (events.empty()) {
+
+    std::lock_guard<std::mutex> lk(roster_mutex_);
+    if (roster_.find(hb.router) == roster_.end()
+        && roster_.size() >= HeartbeatRtt::peer_cap) {
+        Log::warn("presence_roster_full", {{"router", hb.router}});
         return;
     }
-
-    bool changed = false;
-    {
-        std::lock_guard<std::mutex> lk(roster_mutex_);
-        for (const HealthEvent &ev : events) {
-            if (ev.duplicate_identity) {
-                if (!duplicate_identity_warned_) { // warn once (edge-trigger)
-                    duplicate_identity_warned_ = true;
-                    Log::warn("presence_duplicate_identity",
-                              {{"identity", identity_},
-                               {"reason", "another router is heartbeating under this "
-                                          "exact \"<node>/<router>\" name"}});
-                }
-                continue;
+    const auto previous = rtt_.writer_for(hb.router);
+    const bool direct = alive_writers.count(writer_key)
+        && rtt_.observe(hb.router, writer_key, hb.session_id,
+                        hb.heartbeat_seq, monotonic_us(received),
+                        alive_writers.count(previous) != 0);
+    if (direct) {
+        const auto count = std::count_if(hb.peers_seen.begin(),
+                hb.peers_seen.end(), [&](const RouterPeerRef &ref) {
+                    return ref.router == identity_;
+                });
+        if (count == 1) {
+            for (const auto &ref : hb.peers_seen) {
+                if (ref.router != identity_) continue;
+                if (!ref.ack_session_id && !ref.ack_heartbeat_seq
+                    && !ref.ack_age_at_send_us) continue;
+                HeartbeatRtt::Ack ack;
+                ack.session = ref.ack_session_id;
+                ack.sequence = ref.ack_heartbeat_seq;
+                ack.age_us = ref.ack_age_at_send_us;
+                rtt_.measure(hb.router, hb.session_id, ack, monotonic_us(received));
             }
-            if (ev.valid) {
-                if (ev.hb.router.empty()) {
-                    Log::warn("presence_invalid_identity", {});
-                    continue;
-                }
-                if (roster_.find(ev.hb.router) == roster_.end()
-                    && roster_.size() >= HeartbeatRtt::peer_cap) {
-                    Log::warn("presence_roster_full", {{"router", ev.hb.router}});
-                    continue;
-                }
-                const auto previous = rtt_.writer_for(ev.hb.router);
-                const bool direct = alive_writers.count(ev.writer_key)
-                    && rtt_.observe(ev.hb.router, ev.writer_key, ev.hb.session_id,
-                                    ev.hb.heartbeat_seq, monotonic_us(ev.received),
-                                    alive_writers.count(previous) != 0);
-                if (direct) {
-                    const auto count = std::count_if(ev.hb.peers_seen.begin(),
-                            ev.hb.peers_seen.end(), [&](const RouterPeerRef &ref) {
-                                return ref.router == identity_;
-                            });
-                    if (count == 1) {
-                        for (const auto &ref : ev.hb.peers_seen) {
-                            if (ref.router != identity_) continue;
-                            if (!ref.ack_session_id && !ref.ack_heartbeat_seq
-                                && !ref.ack_age_at_send_us) continue;
-                            HeartbeatRtt::Ack ack;
-                            ack.session = ref.ack_session_id;
-                            ack.sequence = ref.ack_heartbeat_seq;
-                            ack.age_us = ref.ack_age_at_send_us;
-                            rtt_.measure(ev.hb.router, ev.hb.session_id, ack,
-                                         monotonic_us(ev.received));
-                        }
-                    } else if (count > 1) {
-                        rtt_.note_rejection();
-                    }
-                }
-                handle_to_name_[ev.handle_key] = ev.hb.router;
-                PeerEntry &e = roster_[ev.hb.router];
-                const bool was_alive =
-                        e.presence == RouterPresenceState::PRESENCE_ALIVE
-                        && e.last_status_received != std::chrono::steady_clock::time_point();
-                // Republish triggers (presence-and-health.md): peer appears, presence
-                // transition, or the peer's state_revision advances.
-                if (!was_alive || e.last_summary.state_revision != ev.hb.state_revision) {
-                    changed = true;
-                }
-                if (!was_alive) { // first appearance AND STALE/DEAD -> ALIVE recovery
-                    Log::info("presence_peer_alive", {{"router", ev.hb.router}});
-                }
-                e.presence = RouterPresenceState::PRESENCE_ALIVE;
-                e.stale_since = {};
-                e.dead_since = {};
-                const bool same_session = e.last_summary.session_id == ev.hb.session_id;
-                const auto cached_filters = e.last_summary.wan_writer_filters;
-                const auto cached_routes = e.last_summary.routes;
-                e.last_summary = ev.hb;
-                if (shared_status_) {
-                    e.last_summary.wan_writer_filters.reset();
-                    if (same_session) {
-                        e.last_summary.wan_writer_filters = cached_filters;
-                        if (e.last_summary.routes.empty()) e.last_summary.routes = cached_routes;
-                    } else {
-                        e.last_filters_received = {};
-                    }
-                    apply_router_config_locked(e);
-                } else if (ev.hb.wan_writer_filters.is_set()) {
-                    e.last_filters_received = ev.received;
-                } else if (same_session) {
-                    e.last_summary.wan_writer_filters = cached_filters;
-                } else {
-                    e.last_filters_received = {};
-                }
-                // D97: last_summary.peers_seen is kept (not stripped) so
-                // build_mesh_locked() can re-embed it into RouterMeshPeer.health —
-                // the mesh-dashboard's transitive/second-hand edges (mesh_graph.js)
-                // read exactly this field. D77 originally stripped it here to avoid
-                // "redundant" nesting, but that rationale was about WAN frugality;
-                // ActRouterMeshStatus is LAN-only and each entry stays bounded by
-                // peers_seen's existing 100-cap, so keeping it costs nothing D77 was
-                // guarding against.
-                e.last_status_received = shared_status_
-                        ? status_deadlines_->received(node_from_router(ev.hb.router))
-                        : std::chrono::steady_clock::now();
-                e.last_health_received = e.last_status_received;
-                log_router_health_audit("received", ev.hb);
-            } else {
-                // Liveliness lost or participant purged -> DEAD (the roster passes
-                // through STALE first on a real crash — deadline fires before the
-                // lease; D75).
-                auto found = handle_to_name_.find(ev.handle_key);
-                if (found == handle_to_name_.end()) {
-                    continue; // never seen a valid heartbeat for this instance
-                }
-                PeerEntry &e = roster_[found->second];
-                rtt_.disconnect(found->second);
-                if (e.presence != RouterPresenceState::PRESENCE_DEAD) {
-                    e.presence = RouterPresenceState::PRESENCE_DEAD;
-                    changed = true;
-                    Log::info("presence_peer_dead", {{"router", found->second}});
-                }
-            }
-        }
-        // D99: bump the mesh generation counter here — once per batch, still under
-        // roster_mutex_ — rather than in build_mesh_locked() (which now just reads it).
-        // build_mesh_locked() runs unconditionally on every MeshTick (D98) regardless of
-        // whether anything changed, so it can no longer be the one deciding "did the
-        // roster change" — this `changed` flag is that decision, computed once per
-        // batch (not per peer), matching RouterAdminTypes.idl's documented contract for
-        // RouterMeshStatus.state_revision ("bumps when the roster changes").
-        if (changed) {
-            ++mesh_revision_;
+        } else if (count > 1) {
+            rtt_.note_rejection();
         }
     }
-    if (changed) {
-        publish_mesh();
+    PeerEntry &e = roster_[hb.router];
+    const bool was_alive =
+            e.presence == RouterPresenceState::PRESENCE_ALIVE
+            && e.last_status_received != std::chrono::steady_clock::time_point();
+    if (!was_alive || e.last_summary.state_revision != hb.state_revision) {
+        ++mesh_revision_;
     }
+    if (!was_alive) {
+        Log::info("presence_peer_alive", {{"router", hb.router}});
+    }
+    e.presence = RouterPresenceState::PRESENCE_ALIVE;
+    e.stale_since = {};
+    e.dead_since = {};
+    const bool same_session = e.last_summary.session_id == hb.session_id;
+    const auto cached_filters = e.last_summary.wan_writer_filters;
+    const auto cached_routes = e.last_summary.routes;
+    e.last_summary = hb;
+    e.last_summary.wan_writer_filters.reset();
+    if (same_session) {
+        e.last_summary.wan_writer_filters = cached_filters;
+        if (e.last_summary.routes.empty()) e.last_summary.routes = cached_routes;
+    } else {
+        e.last_filters_received = {};
+    }
+    apply_router_config_locked(e);
+    e.last_status_received = status_deadlines_->received(node_from_router(hb.router));
+    e.last_health_received = e.last_status_received;
+    log_router_health_audit("received", hb);
 }
 
+// Append a JSONL `receive_policy` record to `<NODE_DEBUG_DIR>/events.jsonl` for delivery auditing.
 void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
                                               const std::vector<std::string>& members,
                                               const std::vector<std::string>& report_topics,
@@ -922,6 +746,7 @@ void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
     if (!output) Log::error("rs.receive_policy.audit_failed", {{"path", audit_path_}});
 }
 
+// Append a `"sent"` or `"received"` `RouterHealth` sequence record to `<NODE_DEBUG_DIR>/events.jsonl`.
 void PresenceMonitor::log_router_health_audit(const std::string &event,
                                               const RouterHealth &hb) {
     if (audit_path_.empty() || audit_run_id_.empty()) {
@@ -947,78 +772,16 @@ void PresenceMonitor::log_router_health_audit(const std::string &event,
            << "\",\"topic\":\"RouterHealth\"}\n";
 }
 
-void PresenceMonitor::on_health_reader_status() {
-    // Reading the status clears its change flag (condition untriggers).
-    dds::core::status::RequestedDeadlineMissedStatus st =
-            health_reader_.requested_deadline_missed_status();
-    if (st.total_count() == deadline_missed_total_) {
-        return;
-    }
-    deadline_missed_total_ = st.total_count();
-    const std::string handle_key = [&] {
-        std::ostringstream os;
-        os << st.last_instance_handle();
-        return os.str();
-    }();
-    bool changed = false;
-    {
-        std::lock_guard<std::mutex> lk(roster_mutex_);
-        // STALE only from ALIVE: deadline misses keep firing for a DEAD instance, and a
-        // policy flag must never mask definite death (presence-and-health.md).
-        auto mark_stale = [&](const std::string &name, PeerEntry &e) {
-            if (e.presence != RouterPresenceState::PRESENCE_ALIVE) {
-                return;
-            }
-            e.presence = RouterPresenceState::PRESENCE_STALE;
-            changed = true;
-            Log::info("presence_peer_stale", {{"router", name}});
-        };
-        // The status carries only last_instance_handle, so coalesced misses (several
-        // peers silent inside one dispatch window) would surface just one peer through
-        // the handle. Handle path first for the triggering instance (whose health age
-        // can still be marginally under the deadline), then a health-receipt sweep
-        // catches every other overdue ALIVE peer in the same pass.
-        auto found = handle_to_name_.find(handle_key);
-        if (found != handle_to_name_.end()) {
-            auto rit = roster_.find(found->second);
-            if (rit != roster_.end()) {
-                mark_stale(rit->first, rit->second);
-            }
-        }
-        const auto now = std::chrono::steady_clock::now();
-        for (auto &entry : roster_) {
-            if (now - entry.second.last_health_received
-                >= std::chrono::milliseconds(kHealthDeadlineMs)) {
-                mark_stale(entry.first, entry.second);
-            }
-        }
-        // D99: same once-per-batch bump as on_health_data() — see its comment.
-        if (changed) {
-            ++mesh_revision_;
-        }
-    }
-    if (changed) {
-        publish_mesh();
-    }
-}
-
+// Forget `DEAD` peers quiet for >= `kDeadPeerRetentionMs` so bounded sequences never fill with ghosts.
 bool PresenceMonitor::prune_dead_locked() {
     const auto now = std::chrono::steady_clock::now();
     const auto retention = std::chrono::milliseconds(kDeadPeerRetentionMs);
     bool pruned = false;
     for (auto it = roster_.begin(); it != roster_.end();) {
         if (it->second.presence != RouterPresenceState::PRESENCE_DEAD
-            || now - (shared_status_ ? it->second.dead_since
-                                     : it->second.last_status_received) < retention) {
+            || now - it->second.dead_since < retention) {
             ++it;
             continue;
-        }
-        // Drop every handle that resolved to this name. A peer can have been seen under
-        // more than one instance handle across a restart, so this is a scan by value, not
-        // a single erase — the map is roster-sized, and this runs only when a peer is
-        // actually being forgotten.
-        for (auto h = handle_to_name_.begin(); h != handle_to_name_.end();) {
-            h = (h->second == it->first) ? handle_to_name_.erase(h) : std::next(h);
         }
         Log::info("presence_peer_forgotten",
                   {{"router", it->first},
@@ -1033,14 +796,11 @@ bool PresenceMonitor::prune_dead_locked() {
     return pruned;
 }
 
+// Snapshot observer health and all known peers (aging transitive `peers_seen` deltas).
 RouterMeshStatus PresenceMonitor::build_mesh_locked() {
     RouterMeshStatus mesh;
     mesh.observer_node = node_name_;
     mesh.observer_router = router_name_;
-    // D99: read only — on_health_data()/on_health_reader_status() own the increment
-    // (once per real change, under the same roster_mutex_ this function is always
-    // called under). This function runs on every MeshTick regardless of whether the
-    // roster changed, so it can no longer be the one bumping the counter.
     mesh.state_revision = mesh_revision_;
     const auto now = std::chrono::steady_clock::now();
     mesh.observer_health = last_published_health_;
@@ -1052,8 +812,6 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
             ? -1 : std::chrono::duration_cast<std::chrono::milliseconds>(
                     now - last_filters_published_at_).count();
     for (const auto &entry : roster_) {
-        // Same bounded_sequence cap as peers_seen (unbounded IDL -> 100): overflowing
-        // it throws on the AWS worker; truncate (name-order-lowest kept) and say so once.
         if (mesh.peers.size() == mesh.peers.max_size()) {
             if (!mesh_peers_truncated_) {
                 mesh_peers_truncated_ = true;
@@ -1074,8 +832,8 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
                 entry.second.last_filters_received == std::chrono::steady_clock::time_point()
                 ? -1 : std::chrono::duration_cast<std::chrono::milliseconds>(
                         now - entry.second.last_filters_received).count();
-        // Keep explicit timeouts from a live reporter: an omitted ref is not a timeout.
-        // Preserve the heartbeat's bound and age each retained ref by its report age.
+        // Age each peer's transitive `peers_seen` edges forward by the time elapsed
+        // since we received that peer's heartbeat.
         {
             const auto reported = peer.health.peers_seen;
             const auto health_age_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -1098,59 +856,19 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
                     {"presence", presence_name(entry.second.presence)}});
     }
     if (mesh.peers.size() < mesh.peers.max_size()) {
-        mesh_peers_truncated_ = false; // roster shrank back under the cap
+        mesh_peers_truncated_ = false;
     }
     return mesh;
 }
 
+// Sweep deadlines, prune expired `DEAD` peers, and return a fresh `RouterMeshStatus`.
 RouterMeshStatus PresenceMonitor::mesh_snapshot() {
-    if (shared_status_) {
-        apply_status_deadlines();
-    }
-    std::lock_guard<std::mutex> wl(mesh_write_mutex_);
+    apply_status_deadlines();
     std::lock_guard<std::mutex> lk(roster_mutex_);
     if (prune_dead_locked()) {
         ++mesh_revision_;
     }
     return build_mesh_locked();
-}
-
-void PresenceMonitor::publish_mesh() {
-    if (service_mesh_writer_ == dds::core::null && mesh_writer_ == dds::core::null) {
-        return;
-    }
-    // The DDS write happens OFF roster_mutex_ (publish_heartbeat on the controller
-    // strand contends on it and must never block route control), but build+write are
-    // serialized under mesh_write_mutex_ so two concurrently-triggered handlers cannot
-    // put mesh revisions on the wire out of order (KEEP_LAST(1): an older snapshot
-    // written last would stick). Lock order: mesh_write_mutex_ -> roster_mutex_;
-    // publish_heartbeat takes only roster_mutex_, so no cycle.
-    std::lock_guard<std::mutex> wl(mesh_write_mutex_);
-    RouterMeshStatus mesh;
-    {
-        std::lock_guard<std::mutex> lk(roster_mutex_);
-        // H4: forget long-dead peers first, so this sample (and the next heartbeat's
-        // peers_seen, which reads the same roster) no longer carries them. Forgetting a
-        // peer is a roster change, so it bumps the revision here — build_mesh_locked()
-        // stays a pure read (D99).
-        if (prune_dead_locked()) {
-            ++mesh_revision_;
-        }
-        mesh = build_mesh_locked();
-    }
-    try {
-        if (service_mesh_writer_ != dds::core::null) {
-            service_mesh_writer_.write(rti::core::xtypes::convert(mesh));
-        } else {
-            mesh_writer_.write(mesh);
-        }
-    } catch (const dds::core::NotEnabledError &) {
-        // Roster events before enable_all() would be discovery-order surprises, but a
-        // disabled write must not crash the AWS worker (D52 defensive symmetry).
-        Log::debug("mesh_publish_skipped_not_enabled", {});
-    } catch (const std::exception &e) {
-        Log::warn("mesh_publish_failed", {{"error", e.what()}});
-    }
 }
 
 } // namespace router

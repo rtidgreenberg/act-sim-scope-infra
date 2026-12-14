@@ -36,7 +36,7 @@ static void rejected(const std::function<void()> &operation)
 
 int main(int argc, char **argv)
 {
-    if (argc != 2)
+    if (argc != 2 && argc != 3)
         return 2;
     try {
         Properties properties { { "act.version", "1" },
@@ -295,6 +295,96 @@ int main(int argc, char **argv)
         rejected([&] { codec.unpack(frame); });
         frame.value<std::string>("original_topic", "Unknown");
         rejected([&] { codec.unpack(frame); });
+
+        // Auto-discover model + binary WanFrame dynamic type registration checks.
+        if (argc == 3) {
+            Properties auto_props { { "act.version", "1" },
+                                    { "act.types_uri", argv[2] },
+                                    { "act.node", "Platform_30" },
+                                    { "act.role", "platform" },
+                                    { "act.router", "platform-30-gateway" },
+                                    { "act.receive_policy", "dynamic" },
+                                    { "act.wan_contract", "six_channel" },
+                                    { "act.monitoring", "true" },
+                                    { "act.auto_discover", "true" },
+                                    { "act.admin_participant", "lan" },
+                                    { "act.lan_participant", "lan" },
+                                    { "act.lan_domain", "30" },
+                                    { "act.wan_participant", "wan" },
+                                    { "act.wan_domain", "200" } };
+            act_rs::GatewayModel auto_model(auto_props);
+            dds::core::QosProvider bin_types(argv[2]);
+            router::WanCodec bin_codec(
+                    bin_types,
+                    auto_model.codec_mappings(),
+                    true);
+            check(bin_codec.is_binary());
+            check(auto_model.config.routes.empty());
+            bin_codec.register_dynamic_type(
+                    "DeviceCommands",
+                    "DeviceCommand",
+                    types->type("DeviceCommand"));
+            bin_codec.register_dynamic_type(
+                    "DeviceUpdates",
+                    "DeviceStatus",
+                    types->type("DeviceStatus"));
+            // Idempotent same-type registration succeeds (e.g. TX + RX attach).
+            bin_codec.register_dynamic_type(
+                    "DeviceCommands",
+                    "DeviceCommand",
+                    types->type("DeviceCommand"));
+            // Conflicting type registration on the same topic is rejected.
+            rejected([&] {
+                bin_codec.register_dynamic_type(
+                        "DeviceCommands",
+                        "DeviceStatus",
+                        types->type("DeviceStatus"));
+            });
+
+            check(auto_model.register_discovered_topic(
+                    "DeviceCommands",
+                    "DeviceCommand",
+                    "Event",
+                    "normal",
+                    true,
+                    "global",
+                    true));
+            check(auto_model.register_discovered_topic(
+                    "DeviceUpdates",
+                    "DeviceStatus",
+                    "Periodic",
+                    "normal",
+                    false,
+                    "teams",
+                    true));
+            // Auto-discovered TX and RX topics populate `config.routes` for
+            // health & dashboard status reporting (`n_routes` == 2).
+            check(auto_model.config.routes.size() == 2);
+            check(auto_model.config.routes[0].route_name == "DeviceCommands.tx");
+            check(auto_model.config.routes[1].route_name == "DeviceUpdates.rx");
+
+            // Round-trip pack/unpack of a dynamically registered type over binary WanFrame.
+            const auto bin_meta = auto_model.metadata("DeviceCommands", command);
+            const auto bin_frame =
+                    bin_codec.pack("DeviceCommands", command, bin_meta);
+            const auto bin_decoded = bin_codec.unpack(bin_frame);
+            check(bin_decoded.topic == "DeviceCommands"
+                  && bin_decoded.data == command);
+
+            auto_model.update_teams({ "TEAM_A" });
+            auto_model.set_source_subscription(
+                    "DeviceUpdates",
+                    "Platform_31",
+                    true);
+            const auto rx_filter = auto_model.receive_filter("Low_Periodic");
+            check(rx_filter.expression.find(
+                          "(original_topic = 'DeviceUpdates' AND (source_id = %2))")
+                  != std::string::npos);
+            check(rx_filter.parameters.size() == 3
+                  && rx_filter.parameters[0] == "'Platform_30'"
+                  && rx_filter.parameters[1] == "'TEAM_A'"
+                  && rx_filter.parameters[2] == "'Platform_31'");
+        }
         std::puts(
                 "full-type registry/model/codec checks passed (no DDS "
                 "entities)");
