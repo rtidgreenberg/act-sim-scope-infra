@@ -614,7 +614,7 @@
       const payload = syncDraftFromInputs();
       if (!payload) return;
       validateBtn.disabled = true;
-      setBuilderStatus("Running act_rs_config + Routing Service preflight + QosProvider XML validation…");
+      setBuilderStatus("Validating gateway XML and QosProvider profiles…");
       try {
         const resp = await fetch("/api/gateway_config/validate", {
           method: "POST",
@@ -627,7 +627,7 @@
           setBuilderStatus(`Validation failed: ${(result.errors || []).join(" | ")}`, "error");
           return;
         }
-        setBuilderStatus(`Valid! Passed act_rs_config, preflight, and QosProvider validation.`, "ok");
+        setBuilderStatus(`Valid! Passed gateway XML and QosProvider validation.`, "ok");
         launchCmdEl.textContent = `Launch command: ${result.launch_command}`;
         envPreviewEl.textContent = result.env_preview;
         xmlPreviewEl.textContent = result.xml_preview;

@@ -19,7 +19,8 @@ LOCATOR_PREFIX_RE = re.compile(r"^(?:\[[^\]]+\]@)?(?:builtin\.)?udpv[46]://", re
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
 DEFAULT_QOS_XML = REPO_ROOT / "example" / "qos" / "act_qos_profiles.xml"
-DEFAULT_RS_BUILD = REPO_ROOT / "router" / "build" / "routing_service"
+DEFAULT_GATEWAY_XML = REPO_ROOT / "router" / "config" / "gateway.xml"
+DEFAULT_RS_BUILD = REPO_ROOT / "router" / "build"
 
 RADIO_PRESETS = {
     "tactical_rf_2mbps": {
@@ -62,12 +63,36 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 SAFE_SLUG_RE = re.compile(r"[^A-Za-z0-9_.-]+")
 
 
-def _import_rs_run():
-    rs_dir = str(REPO_ROOT / "router" / "routing_service")
-    if rs_dir not in sys.path:
-        sys.path.insert(0, rs_dir)
-    import run as rs_run  # type: ignore
-    return rs_run
+def _render_static_gateway_xml(norm, plugin_so):
+    """Parameterize the static zero-schema gateway.xml defaults from a normalized draft."""
+    tree = ET.parse(DEFAULT_GATEWAY_XML)
+    root = tree.getroot()
+    lan_profile = (
+        "ACT_QOS_LIB::lan_control_router_participant"
+        if norm["node_role"] == "control"
+        else "ACT_QOS_LIB::lan_router_participant"
+    )
+    allow_topics = ",".join(
+        sorted({b["topic_name"] for b in norm.get("bindings", []) if b.get("enabled", True)})
+    ) or "*"
+    overrides = {
+        "ACT_NODE_NAME": norm["node_name"],
+        "ACT_ROLE": norm["node_role"],
+        "ACT_ROUTER_NAME": norm["router_name"],
+        "ACT_LAN_DOMAIN": str(norm["lan_domain"]),
+        "ACT_WAN_DOMAIN": str(norm["wan_domain"]),
+        "ACT_LAN_QOS_PROFILE": lan_profile,
+        "ACT_WAN_QOS_PROFILE": "ACT_QOS_LIB::rs_six_topic_participant_emane_v6",
+        "ACT_TYPES_XML": str(norm["types_uri"]),
+        "ACT_PLUGIN_LIB": str(plugin_so),
+        "ACT_LAN_ALLOW_TOPICS": allow_topics,
+    }
+    for el in root.findall("./configuration_variables/value/element"):
+        name_el = el.find("name")
+        val_el = el.find("value")
+        if name_el is not None and val_el is not None and name_el.text in overrides:
+            val_el.text = overrides[name_el.text]
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
 
 
 def _infer_preset(bw, timeout_sec, hb_sec):
@@ -556,68 +581,38 @@ def _render_run_script(slug):
         'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
         'cd "$DIR"\n'
         'set -a && source "$DIR/.env" && set +a\n'
-        'export GATEWAY_PLUGIN_SO="${GATEWAY_PLUGIN_SO:-$DIR/libact_gateway_processor.so}"\n'
-        'export NDDS_QOS_PROFILES="$DIR/act_qos_profiles.xml;$DIR/' + slug + '.types.xml"\n'
+        'export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${GATEWAY_PLUGIN_SO:-$DIR/libact_gateway_processor.so}}"\n'
+        f'export ACT_TYPES_XML="$DIR/{slug}.types.xml"\n'
+        'export NDDS_QOS_PROFILES="$DIR/act_qos_profiles.xml"\n'
         'exec "${NDDSHOME:?Set NDDSHOME}/bin/rtiroutingservice" \\\n'
-        f'  -cfgFile "$DIR/{slug}.xml" -cfgName ACTGateway -verbosity WARN\n'
+        f'  -cfgFile "$DIR/{slug}.types.xml;$DIR/{slug}.xml" -cfgName ACTGateway -verbosity WARN\n'
     )
 
 
 def validate_draft(draft, *, build_dir=DEFAULT_RS_BUILD, qos_provider_cls=None):
-    """Validate draft via act_rs_config, Routing Service XML render, preflight(), and QosProvider."""
+    """Validate draft against the static gateway.xml template and QosProvider."""
     norm, errors = _normalize_draft(draft)
     warnings = []
     if errors:
         return {"valid": False, "errors": errors, "warnings": warnings}
 
-    config_bin = Path(build_dir) / "act_rs_config"
-    plugin_so = Path(build_dir) / "libact_gateway_processor.so"
-    if not config_bin.is_file():
+    if not DEFAULT_GATEWAY_XML.is_file():
         return {
             "valid": False,
-            "errors": [f"act_rs_config binary not found at {config_bin}; build router/build first"],
+            "errors": [f"Static gateway XML not found at {DEFAULT_GATEWAY_XML}"],
             "warnings": warnings,
         }
 
-    rs_run = _import_rs_run()
-    props = _build_properties(norm)
+    plugin_so = Path(build_dir) / "libact_gateway_processor.so"
     slug = SAFE_SLUG_RE.sub("-", f"{norm['node_name']}-{norm['router_name']}".lower()).strip("-") or "gateway"
 
-    with tempfile.TemporaryDirectory(prefix="gw-config-validate-") as tmp:
-        tmp_dir = Path(tmp)
-        prop_file = tmp_dir / "properties.yaml"
-        prop_file.write_text(yaml.safe_dump(props, sort_keys=True), encoding="utf-8")
+    try:
+        xml_text = _render_static_gateway_xml(norm, plugin_so)
+        ET.fromstring(xml_text)
+    except Exception as exc:
+        return {"valid": False, "errors": [f"gateway XML render failed: {exc}"], "warnings": warnings}
 
-        proc = subprocess.run(
-            [str(config_bin), "--properties", str(prop_file)],
-            cwd=REPO_ROOT,
-            text=True,
-            capture_output=True,
-            timeout=20,
-        )
-        if proc.returncode != 0:
-            msg = (proc.stderr or proc.stdout or "act_rs_config rejected draft").strip()
-            return {"valid": False, "errors": [msg], "warnings": warnings}
-
-        model = yaml.safe_load(proc.stdout)
-        model["qos_libraries"] = [str(DEFAULT_QOS_XML)]
-        lan_profile = ("ACT_QOS_LIB::lan_control_participant"
-                       if norm["node_role"] == "control"
-                       else "ACT_QOS_LIB::lan_platform_participant")
-        for participant in model["participants"]:
-            if participant["name"] == props["act.lan_participant"]:
-                participant["profile"] = lan_profile
-                participant["partitions"] = []
-            else:
-                participant["profile"] = "ACT_QOS_LIB::rs_six_topic_participant_emane_v6"
-                participant["partitions"] = ["SHARED"]
-        for port in model.get("inputs", []) + model.get("outputs", []):
-            if not port.get("profile"):
-                port["profile"] = "ACT_QOS_LIB::lan_event"
-        for family in model.get("wan", []):
-            if not family.get("profile"):
-                family["profile"] = family.get("writer_profile", "ACT_QOS_LIB::rs_six_topic_high_event")
-
+    if qos_provider_cls is not None:
         env_vars = {
             "WAN_TIMEOUT_SEC": str(norm["wan_timeout_sec"]),
             "WAN_HB_PERIOD_SEC": str(norm["wan_hb_period_sec"]),
@@ -626,32 +621,19 @@ def validate_draft(draft, *, build_dir=DEFAULT_RS_BUILD, qos_provider_cls=None):
         for idx in range(1, 12):
             peer = norm["wan_peers"][idx - 1] if idx - 1 < len(norm["wan_peers"]) else norm["wan_peers"][0]
             env_vars["WAN_PEER_V6" if idx == 1 else f"WAN_PEER_V6_{idx}"] = peer
-
         with _RENDER_ENV_LOCK:
             old_env = {k: os.environ.get(k) for k in env_vars}
             try:
                 os.environ.update(env_vars)
-                xml_text = rs_run.render(model, "", str(plugin_so), not norm["monitoring"])
+                qos_provider_cls(str(DEFAULT_QOS_XML))
+            except Exception as exc:
+                return {"valid": False, "errors": [f"QosProvider XML validation failed: {exc}"], "warnings": warnings}
             finally:
                 for k, v in old_env.items():
                     if v is None:
                         os.environ.pop(k, None)
                     else:
                         os.environ[k] = v
-
-        xml_file = tmp_dir / f"{slug}.xml"
-        xml_file.write_text(xml_text, encoding="utf-8")
-
-        try:
-            rs_run.preflight(xml_file)
-        except Exception as exc:
-            return {"valid": False, "errors": [f"preflight failed: {exc}"], "warnings": warnings}
-
-        if qos_provider_cls is not None:
-            try:
-                qos_provider_cls(str(xml_file))
-            except Exception as exc:
-                return {"valid": False, "errors": [f"QosProvider XML validation failed: {exc}"], "warnings": warnings}
 
     env_text = _render_env(norm)
     run_script = _render_run_script(slug)
@@ -677,7 +659,7 @@ def export_bundle_tar_gz(draft, *, build_dir=DEFAULT_RS_BUILD, qos_provider_cls=
     types_path = Path(draft.get("types_uri") or DEFAULT_TYPES_XML)
     plugin_so = Path(build_dir) / "libact_gateway_processor.so"
     portable_xml = result["xml_preview"].replace(str(types_path), f"{slug}.types.xml")
-    portable_xml = portable_xml.replace(str(plugin_so), "$(GATEWAY_PLUGIN_SO)")
+    portable_xml = portable_xml.replace(str(plugin_so), "libact_gateway_processor.so")
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
         def add_bytes(rel_path, data, mode=0o644):

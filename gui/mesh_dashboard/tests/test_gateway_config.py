@@ -56,7 +56,7 @@ class GatewayConfigValidationTests(unittest.TestCase):
         ):
             self.assertIn(expected, names)
         self.assertIn(f"{slug}.types.xml", bundled_xml)
-        self.assertIn("$(GATEWAY_PLUGIN_SO)", bundled_xml)
+        self.assertIn("$(ACT_PLUGIN_LIB)", bundled_xml)
         self.assertNotIn("/example/datamodel/gen/ActTypes.xml", bundled_xml)
         self.assertIn("WAN_PEER_V6=fd42:88::1", bundled_env)
         self.assertNotIn("builtin.udpv6://", bundled_env)

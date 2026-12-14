@@ -47,7 +47,7 @@ class PlatformOwnerTest(unittest.TestCase):
         (self.debug / "logs").mkdir(parents=True)
         (self.root / "docker/connext-7.7").mkdir(parents=True)
         (self.root / "docker/connext-7.7/node-entrypoint.sh").symlink_to(ENTRYPOINT)
-        for path in ["router/build/router_main", "debug/scripts/router_journal_subscriber.py",
+        for path in ["custom_router/build/router_main", "debug/scripts/router_journal_subscriber.py",
                      "example/scripts/platform_gw_control.py", "example/sims/platform_sim.py"]:
             f = self.root / path
             f.parent.mkdir(parents=True, exist_ok=True)

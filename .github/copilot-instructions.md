@@ -58,7 +58,7 @@ all spike representation overrides, verifies the production defaults, 18 WAN
 pairs, ALIVE peers, exact originals and contact dispose/revival, with observed
 zlib wire traffic, zero native errors and zero capture drops. Regenerate prepared
 bundles before adoption; no persistent binary, live mesh or deployment is changed.
-See [the native XML guide](../router/routing_service/README.md).
+See [the native XML guide](../router/README.md).
 
 **2026-11-24 source-only Periodic QoS naming:** the base/shared/RS profiles and
 configuration alias now use `wan_periodic`, `wan_union_periodic` and
@@ -70,7 +70,7 @@ for missing Playwright. Sixteen resolved WAN profile comparisons verify that
 writer QoS is unchanged and only the requested Periodic reader property differs.
 Rebuild development helpers and regenerate older bundles before using renamed
 profiles. Persistent binaries, generated live configs and retained evidence are
-untouched. See [the native XML guide](../router/routing_service/README.md).
+untouched. See [the native XML guide](../router/README.md).
 
 **2026-11-24 source-only compression follow-up:** the current six-topic IPv6
 baseline exposed a three-record RouterConfig/cache bound and a health callback
@@ -131,7 +131,7 @@ BEST_EFFORT Status churn/disposal case still fails with 41 ghosts, identically
 reproduced against the old binary; do not call every extra spike green.
 See the [completion acceptance record](../docs/router-processor-completion-plan.md#completion-acceptance-record-2026-11-17),
 [checkpoint 3.54](../docs/two-topic-wan-migration-plan.md#354-independent-native-processor-completed-and-deployed-2026-11-17)
-and [native XML guide](../router/routing_service/README.md).
+and [native XML guide](../router/README.md).
 Compact local evidence is under `debug/test_reports/processor_release_20261117/`.
 Disposable test state/rollback checkout were removed; rollback archive retained.
 Use the owned `run_mesh.sh down --emane --workdir` lifecycle before rebuilding
@@ -417,13 +417,13 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
   subtests passed; 23 browser/live-dashboard checks skipped** (18 lack Playwright,
   5 require `MISSION_DASHBOARD_URL`). Do not call this complete browser/fleet coverage.
 - Earlier controller checkpoint: fresh router/pilot build and **8/8 C++ tests passed**.
-  [Adapter checks](../router/qualification/run_adapter_checks.sh): **11/11 Python
+  [Adapter checks](../custom_router/qualification/run_adapter_checks.sh): **11/11 Python
   DDS tests passed** (81.70 s), four production adapter pilots, four three-node
   controller tests and three legacy regressions.
   Production codec -> DDS -> codec -> original LAN equality, endpoint sharing,
   alias deduplication, reference removal/re-enable, failure cleanup, stale
   generations, active-traffic detach, feedback suppression and physical statistics
-  registration are covered. [Union qualification](../router/qualification/run_checks.sh):
+  registration are covered. [Union qualification](../custom_router/qualification/run_checks.sh):
   **28/28 passed**, no skips (60.68 s), matching all sixteen receive-interest
   parameters and all outgoing membership slots plus mixed audience/filter updates.
   Controller tests cover all fourteen application cases and exactly Event/Status
@@ -584,7 +584,7 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
 
 ### Isolated native LAN auto-QoS qualification (2026-11-16)
 
-- [Qualification and repeat instructions](../router/routing_service/README.md#native-lan-auto-qos-qualification)
+- [Qualification and repeat instructions](../router/README.md#native-lan-auto-qos-qualification)
   record a fresh Connext 7.7.0 processor build and 52 characterization scenarios,
   plus a verbose diagnostic probe, in owned private network/IPC containers.
   Native discovery shows input reliability/durability inference and output
@@ -1004,11 +1004,11 @@ directory markers. Stop the associated mesh, test, or capture process before cle
   Install pytest only inside the disposable container if the image does not already provide it.
 - Before and after either test mode, check for `pytest`, `router_main`, and mesh processes and
   for `/dev/shm/RTI*` and `/dev/shm/dds*`. Use host networking for DDS e2e tests, reserve
-  domains through `router/test_e2e/conftest.py`, and never run e2e tests against a live mesh.
+  domains through `custom_router/test_e2e/conftest.py`, and never run e2e tests against a live mesh.
 - Rebuild `router/build` after C++ changes; stale binaries can report behavior from older
   source. The [2026-11-08 baseline](../docs/two-topic-refactor-baseline.md) records
   `bash router/run_tests.sh` with 5/5 passing and
-  `python3 -m pytest -q -p no:cacheprovider router/test_e2e` with 237 passing,
+  `python3 -m pytest -q -p no:cacheprovider custom_router/test_e2e` with 237 passing,
   155 passing subtests, and 23 browser/live-dashboard skips. Record actual current
   results and skips rather than treating historical counts as a current gate.
 
@@ -1120,20 +1120,22 @@ the matching mounted path. The Connext Docker image is optional, not assumed; us
 confirming the image exists or Docker daemon access is available, then bind the current checkout
 as `/workspace`, rebuild inside that environment, and run the tests there.
 
-- **C++ unit tests** (`router/test/`): in-process controller/state-machine tests with fakes
-  for all DDS seams. Run via `router/run_tests.sh`. **Do not use
-  `ctest --test-dir router/build`** — `--test-dir` needs CMake >= 3.20 and this VM has
+- **C++ unit tests**:
+  - Standalone Routing Service gateway (`router/tests/`): run via `router/run_tests.sh`.
+  - Legacy custom router (`custom_router/test/`): in-process controller/state-machine tests with fakes
+    for all DDS seams. Run via `custom_router/run_tests.sh`. **Do not use
+    `ctest --test-dir ...`** — `--test-dir` needs CMake >= 3.20 and this VM has
   3.16.3, where the flag is ignored, ctest scans the cwd, finds nothing, prints "No tests
   were found!!!" and **exits 0**; `run_tests.sh` cds into the build tree and fails a
   zero-test run instead of passing it. Fast,
   no DDS entities created.
 
-- **Python e2e suite** (`router/test_e2e/`): launches real `router_main` subprocess pairs
+- **Python e2e suite** (`custom_router/test_e2e/`): launches real `router_main` subprocess pairs
   (control-role + platform-role) and drives DDS traffic through them from Python using
-  `router/test_e2e/util/dds_probe.py`. Uses `conftest.py` fixtures (`router_pair`,
+  `custom_router/test_e2e/util/dds_probe.py`. Uses `conftest.py` fixtures (`router_pair`,
   `unique_domains`, `admin_types_xml`, etc.) and per-test YAML configs under
-  `router/config/e2e_*.yaml` with domain-placeholder isolation. Run via
-  `pytest router/test_e2e/ -v` from the repo root. Covers: route forwarding (every route),
+  `custom_router/config/e2e_*.yaml` with domain-placeholder isolation. Run via
+  `pytest custom_router/test_e2e/ -v` from the repo root. Covers: route forwarding (every route),
   admin command/ack/status loop, QoS alias resolution, auto-QoS, content-filter drop,
   same-node ignore, presence/health/mesh, team partitions, link stats, discovery startup.
   Key utility: `dds_probe.Probe` (UDPv4-only participant), `AdminChannel` (status reader +

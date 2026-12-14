@@ -174,7 +174,7 @@ render_config() {
     sed -e "s/Platform_30/Platform_${id}/g" \
         -e "s/platform-30-control-platform/platform-${id}-control-platform/g" \
         -e "0,/domain: 30/s//domain: ${id}/" \
-        "$REPO_ROOT/router/config/control-platform.yaml" > "$output"
+        "$REPO_ROOT/custom_router/config/control-platform.yaml" > "$output"
     if [[ "$EMANE_ENABLED" == 1 ]]; then
         sed -i 's/qos: wan_participant\b/qos: wan_participant_emane/' "$output"
     fi
@@ -183,7 +183,7 @@ render_config() {
 
 render_control_config() {
     local output=$1
-    cp "$REPO_ROOT/router/config/control-platform.yaml" "$output"
+    cp "$REPO_ROOT/custom_router/config/control-platform.yaml" "$output"
     if [[ "$EMANE_ENABLED" == 1 ]]; then
         sed -i 's/qos: wan_participant\b/qos: wan_participant_emane/' "$output"
     fi
@@ -483,7 +483,7 @@ release_audit_start() {
 
 prepare_routing_service_configs() {
     [[ "$ROUTER_BACKEND" == routing_service ]] || return 0
-    [[ -s "$REPO_ROOT/router/build/routing_service/libact_gateway_processor.so" ]] || {
+    [[ -s "$REPO_ROOT/router/build/libact_gateway_processor.so" ]] || {
         echo "Build the Routing Service processor plugin before launching this backend" >&2
         exit 1
     }
@@ -491,7 +491,7 @@ prepare_routing_service_configs() {
     for xml in \
         "$REPO_ROOT/example/datamodel/gen/ActTypes.xml" \
         "$REPO_ROOT/example/qos/act_qos_profiles.xml" \
-        "$REPO_ROOT/router/routing_service/config/gateway.xml"; do
+        "$REPO_ROOT/router/config/gateway.xml"; do
         [[ -s "$xml" ]] || {
             echo "Missing static gateway XML: $xml" >&2
             exit 1
@@ -507,8 +507,10 @@ up() {
         exit 1
     fi
     : "${CONNEXT_SHARED_DIR:?Set CONNEXT_SHARED_DIR to the license directory}"
-    [[ -x "$REPO_ROOT/router/build/router_main" ]] || {
-        echo "Build router/build/router_main before launching the container baseline" >&2; exit 1; }
+    if [[ "$ROUTER_BACKEND" == custom ]]; then
+        [[ -x "$REPO_ROOT/custom_router/build/router_main" ]] || {
+            echo "Build custom_router/build/router_main before launching the custom router backend" >&2; exit 1; }
+    fi
     ensure_no_active_baseline
     rm -rf "$WORKDIR"
     mkdir -p "$WORKDIR" "$REPO_ROOT/debug/control_20_debug" "$REPO_ROOT/debug/test_controller_debug"

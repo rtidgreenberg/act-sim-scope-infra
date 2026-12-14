@@ -1,0 +1,78 @@
+# e2e_team_partition.yaml — Phase 10 team-partition e2e fixture (D83; plan's "Team
+# disabled by default" / "Team assignment" / "Direct peer tap" evidence rows).
+#
+# The SAME file is rendered twice with different domain substitutions and started as
+# TWO router_main processes, both --role platform, distinguished by --node-name
+# (Platform_30 / Platform_31 — see test_e2e/test_team_partition.py). Each gets its own
+# platform_lan (so the two processes' own app-side test traffic never cross), but BOTH
+# render platform_wan onto the SAME domain (production reality: one physical WAN). Explicit
+# "default" QoS (RELIABLE+TRANSIENT_LOCAL) on both route legs so partition membership is
+# the only matching variable under test (the same D67 lesson e2e_partition.yaml uses).
+#
+# platform_wan.participant_partition is omitted: it defaults to the protected
+# {"${node.name}"} entry alone (D83 — "team disabled by default" falls out of the shared
+# config itself, no per-file authoring needed).
+#
+# Domain placeholders substituted per test run — see test_team_partition.py's local
+# render helper (two renders of this one file, sharing __DOMAIN_WAN__).
+
+node:
+  name: Platform_30
+  role: platform
+
+router:
+  name: team-partition
+  admin_participant: platform_lan
+
+types:
+  xml: custom_router/config/example_types.xml
+
+qos_libraries:
+  - example/qos/act_qos_profiles.xml
+
+qos_profiles:
+  router_lan_participant: ACT_QOS_LIB::lan_router_participant
+  wan_participant: ACT_QOS_LIB::wan_router_participant
+
+participants:
+  platform_lan:
+    role: platform
+    domain: __DOMAIN_PLATFORM_LAN__
+    qos: router_lan_participant
+  platform_wan:
+    role: platform
+    domain: __DOMAIN_WAN__
+    qos: wan_participant
+    team_scoped: true  # D83: protected-identity partition (renamed from `wan:`)
+    on_wan: true   # link-stats WAN-leg coverage (is_wan decomposition)
+
+routes:
+  - name: platform_team_to_wan
+    enabled: true
+    forwarding_mode: dynamic_data
+    source: platform
+    destination: platform
+    source_side:
+      input:
+        participant: platform_lan
+        reader_qos: default
+      output:
+        participant: platform_wan
+        writer_qos: default
+    topics:
+      - name: PlatformData
+
+  - name: wan_team_to_platform
+    enabled: true
+    forwarding_mode: dynamic_data
+    source: platform
+    destination: platform
+    source_side:
+      input:
+        participant: platform_wan
+        reader_qos: default
+      output:
+        participant: platform_lan
+        writer_qos: default
+    topics:
+      - name: PlatformData

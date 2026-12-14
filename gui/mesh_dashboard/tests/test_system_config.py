@@ -172,7 +172,7 @@ class NativeSystemConfigurationTests(unittest.TestCase):
             self.skipTest("Installed Connext binding required; no DDS entities created")
         import yaml
 
-        config = yaml.safe_load((ROOT / "router/config/control-platform.yaml").read_text())
+        config = yaml.safe_load((ROOT / "custom_router/config/control-platform.yaml").read_text())
         config["router"]["wan_contract"] = "two_topic_union"
         config["qos_profiles"]["wan_periodic"] = "ACT_QOS_LIB::wan_union_periodic"
         with tempfile.TemporaryDirectory(prefix="native-system-config-") as directory:
@@ -184,7 +184,7 @@ class NativeSystemConfigurationTests(unittest.TestCase):
         self.assertEqual(values["ALIVE to STALE"], "10 s")
         self.assertEqual(values["Last Status to DEAD"], "5 min (300 s)")
         self.assertEqual(values["DDS endpoint liveliness lease"], "Infinite (no expiry)")
-        legacy = load_system_config(ROOT / "router/config/control-platform.yaml",
+        legacy = load_system_config(ROOT / "custom_router/config/control-platform.yaml",
                                     dds.QosProvider, dds.Duration.infinite)
         presence = next(s for s in legacy["sections"] if s["id"] == "presence")
         values = {r[0]: r[1] for r in presence["rows"]}

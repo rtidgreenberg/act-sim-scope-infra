@@ -1,0 +1,75 @@
+// LinkStatsSink.hpp — WAN endpoint deltas and typed per-match snapshots for LinkStatsCollector.
+//
+// Registration model (D81 item 2): the protocol-status getters are typed-only, so polling
+// happens where the payload type is known. A WAN endpoint pair (a route topic runtime's
+// WAN leg, or PresenceMonitor's RouterHealth pair — the mandatory idle-mesh bellwether)
+// implements IWanStatsSource and registers with the collector at build, unregisters at
+// close. Both registration and polling run on the controller strand, so no locks are
+// needed on the source set or the per-source delta baselines.
+//
+// The source resolves the peer NAME itself via the middleware discovery DB
+// (matched_*_participant_data, D81 item 1 — no roster join) and folds interval deltas into
+// the collector-owned sink; the collector stamps the network label (the local WAN
+// participant, degenerate N=1 today — D18) and the per-peer rollup across sources.
+
+#pragma once
+
+#include <cstdint>
+#include <limits>
+#include <string>
+
+namespace router {
+
+struct WriterLinkDeltas;
+struct ReaderLinkDeltas;
+
+// The collector-owned accumulator a source folds its per-peer contributions into. `rematch`
+// marks that a (re)match happened for this peer this interval (new/reappeared matched
+// handle, or a negative delta = counter reset) — the collector stamps the whole peer
+// interval `rediscovery_in_interval` so analysis can down-weight the TRANSIENT_LOCAL replay
+// burst (D81 item 5). A peer contributed to by several sources (multiple topics, or the
+// health pair + a route) is summed by name.
+struct RttLinkStats {
+    std::uint32_t count = 0;
+    std::uint32_t min_us = std::numeric_limits<std::uint32_t>::max();
+    std::uint32_t max_us = 0;
+    std::uint64_t sum_us = 0;
+    bool valid = false;
+    std::uint32_t last_sample_age_ms = 0;
+    std::uint32_t last_rtt_us = 0;
+    std::uint64_t last_ack_age_us = 0;
+};
+
+class LinkStatsSink {
+public:
+    virtual ~LinkStatsSink() {}
+    virtual void add_writer(const std::string &peer, const WriterLinkDeltas &d,
+                            bool rematch) = 0;
+    virtual void add_reader(const std::string &peer, const ReaderLinkDeltas &d,
+                            bool rematch) = 0;
+    virtual void add_rtt(const std::string &, const RttLinkStats &) {}
+    virtual void add_writer_topic(const std::string &, const std::string &, const std::string &,
+                                  const WriterLinkDeltas &, bool) {}
+    virtual void add_reader_topic(const std::string &, const std::string &, const std::string &,
+                                  const ReaderLinkDeltas &, bool) {}
+};
+
+// A WAN endpoint pair the collector polls each tick. Implemented by RouteTopicRuntime<T>
+// (its WAN leg) and by PresenceMonitor's RouterHealth pair.
+struct IWanStatsSource {
+    virtual ~IWanStatsSource() {}
+    // Poll this source's WAN-side matched-endpoint statuses, resolve each peer via the
+    // discovery DB, and fold interval deltas into the sink. Called on the controller
+    // strand only.
+    virtual void collect_wan_stats(LinkStatsSink &sink) = 0;
+};
+
+// The collector's registration face, held by the AsyncWaitSetDispatcher (route legs) and
+// by router_main (PresenceMonitor's pair). Register/unregister on the controller strand.
+struct IWanStatsRegistry {
+    virtual ~IWanStatsRegistry() {}
+    virtual void register_source(IWanStatsSource *source) = 0;
+    virtual void unregister_source(IWanStatsSource *source) = 0;
+};
+
+} // namespace router

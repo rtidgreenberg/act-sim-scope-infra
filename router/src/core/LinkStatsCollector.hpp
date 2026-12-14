@@ -1,9 +1,8 @@
 // LAN aggregation of WAN protocol counters and passive RouterHealth RTT.
 #pragma once
 
-#include "Interfaces.hpp"
+#include "GatewayTypes.hpp"
 #include "LinkStatsSink.hpp"
-#include "ActTypes.hpp"
 
 #include <dds/dds.hpp>
 #include <atomic>

@@ -1,0 +1,76 @@
+# e2e_presence.yaml — router_main-runnable fixture for the Phase 8 presence e2e tests
+# (custom_router/test_e2e/test_presence_roster.py, D75/D76).
+#
+# Same two-role shape as e2e_platform_status.yaml, plus router.presence_participant as a
+# per-role map: each process's RouterHealth heartbeat pair rides its own role's WAN
+# participant (both on the shared __DOMAIN_WAN__), and each process publishes its
+# ActRouterMeshStatus aggregate on its admin (LAN) participant. One ordinary route keeps
+# the config realistic (n_routes = 1 in the heartbeat rollup); the presence tests never
+# drive traffic through it.
+#
+# Loaded twice by the test harness against the SAME file: once with --role platform, once
+# with --role control (which also overrides --node-name/--name, so the two processes get
+# distinct "<node>/<router>" identities — RouterHealth is keyed by that name, D79).
+# Domain placeholders substituted per test run — see conftest.py.
+
+node:
+  name: Platform_30
+  role: platform   # overridden per-process by --role
+
+router:
+  name: e2e-presence
+  admin_participant: platform_lan   # control-role process overrides via CLI
+  presence_participant:
+    platform: platform_wan
+    control: control_wan
+
+types:
+  xml: example/datamodel/gen/ActTypes.xml
+
+qos_libraries:
+  - example/qos/act_qos_profiles.xml
+
+qos_profiles:
+  router_lan_participant: ACT_QOS_LIB::lan_router_participant
+  wan_participant: ACT_QOS_LIB::wan_router_participant
+  router_health: ACT_QOS_LIB::router_health
+
+participants:
+  control_lan:
+    role: control
+    domain: __DOMAIN_CONTROL_LAN__
+    qos: router_lan_participant
+  control_wan:
+    role: control
+    domain: __DOMAIN_WAN__
+    qos: wan_participant
+    on_wan: true   # link-stats WAN-leg coverage (is_wan decomposition)
+  platform_lan:
+    role: platform
+    domain: __DOMAIN_PLATFORM_LAN__
+    qos: router_lan_participant
+  platform_wan:
+    role: platform
+    domain: __DOMAIN_WAN__
+    qos: wan_participant
+    on_wan: true   # link-stats WAN-leg coverage (is_wan decomposition)
+
+routes:
+  - name: presence_route
+    enabled: true
+    forwarding_mode: dynamic_data
+    source: platform
+    destination: control
+    topics:
+      - name: PlatformStatus
+    source_side:
+      input:
+        participant: platform_lan
+      output:
+        participant: platform_wan
+        writer_qos: default
+    destination_side:
+      input:
+        participant: control_wan
+      output:
+        participant: control_lan

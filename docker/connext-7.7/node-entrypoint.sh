@@ -7,7 +7,7 @@ set -euo pipefail
 : "${NODE_DEBUG_DIR:?NODE_DEBUG_DIR is required}"
 
 WORKSPACE="${ACT_WORKSPACE:-/workspace}"
-ROUTER_BINARY="${WORKSPACE}/router/build/router_main"
+ROUTER_BINARY="${WORKSPACE}/custom_router/build/router_main"
 CONFIG_PATH="${NODE_CONFIG_PATH:-/run/node-config.yaml}"
 ROUTER_BACKEND="${ROUTER_BACKEND:-custom}"
 WAN_STARTUP_DELAY_SEC="${WAN_STARTUP_DELAY_SEC-0}"
@@ -18,7 +18,7 @@ fi
 case "$ROUTER_BACKEND" in
     custom) ;;
     routing_service)
-        CONFIG_PATH="${GATEWAY_XML_PATH:-${WORKSPACE}/router/routing_service/config/gateway.xml}"
+        CONFIG_PATH="${GATEWAY_XML_PATH:-${WORKSPACE}/router/config/gateway.xml}"
         export ACT_NODE_NAME="${ACT_NODE_NAME:-$NODE_NAME}"
         export ACT_ROLE="${ACT_ROLE:-$NODE_ROLE}"
         export ACT_ROUTER_NAME="${ACT_ROUTER_NAME:-${PLATFORM_ROUTER_NAME:-${NODE_ROLE}-${NODE_ID}-control-platform}}"
@@ -35,7 +35,7 @@ case "$ROUTER_BACKEND" in
             export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_v6}"
         fi
         export ACT_TYPES_XML="${ACT_TYPES_XML:-${WORKSPACE}/example/datamodel/gen/ActTypes.xml}"
-        export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${WORKSPACE}/router/build/routing_service/libact_gateway_processor.so}"
+        export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${WORKSPACE}/router/build/libact_gateway_processor.so}"
         export ACT_LAN_ALLOW_TOPICS="${ACT_LAN_ALLOW_TOPICS:-*}"
         export ACT_LAN_DENY_TOPICS="${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
         ;;

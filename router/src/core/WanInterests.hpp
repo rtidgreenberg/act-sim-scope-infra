@@ -1,7 +1,6 @@
 #pragma once
 
-#include "WanAdapterFactory.hpp"
-#include "RouterState.hpp"
+#include "GatewayTypes.hpp"
 
 namespace router {
 

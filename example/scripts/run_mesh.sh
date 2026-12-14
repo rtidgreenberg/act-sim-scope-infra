@@ -109,8 +109,8 @@ do_up() {
     fi
     : > "$WORKDIR/pids.txt"
 
-    if [[ ! -x "$REPO_ROOT/router/build/router_main" ]]; then
-        echo "Error: $REPO_ROOT/router/build/router_main not found -- build it first" >&2
+    if [[ ! -x "$REPO_ROOT/custom_router/build/router_main" ]]; then
+        echo "Error: $REPO_ROOT/custom_router/build/router_main not found -- build it first" >&2
         exit 1
     fi
 
@@ -158,7 +158,7 @@ do_up() {
     # router_main/python3 process (found the hard way: pids.txt pointed at stale wrapper
     # shells while the actual router_main processes ran one PID higher, untracked). Plain
     # absolute-path nohup calls at this level exec directly, so $! is the real PID.
-    nohup "$REPO_ROOT/router/build/router_main" --config "$REPO_ROOT/router/config/control-platform.yaml" \
+    nohup "$REPO_ROOT/custom_router/build/router_main" --config "$REPO_ROOT/custom_router/config/control-platform.yaml" \
         --role control --node-name Control_20 --name control-platform-run \
         --admin-participant control_lan > "$LOG_ROOT/control.log" 2>&1 &
     echo "control $!" >> "$WORKDIR/pids.txt"
@@ -169,7 +169,7 @@ do_up() {
         sed -e "s/Platform_30/Platform_${ID}/g" \
             -e "s/platform-30-control-platform/platform-${ID}-control-platform/g" \
             -e "0,/domain: 30/s//domain: ${ID}/" \
-            "$REPO_ROOT/router/config/control-platform.yaml" > "$WORKDIR/control-platform-${ID}.yaml"
+            "$REPO_ROOT/custom_router/config/control-platform.yaml" > "$WORKDIR/control-platform-${ID}.yaml"
         # Verify the substitutions actually fired -- sed exits 0 on a no-op match just as
         # happily as a real one, so a reformatted control-platform.yaml (whitespace change,
         # a second "domain: 30"-shaped string added earlier in the file) could otherwise
@@ -183,7 +183,7 @@ do_up() {
             echo "  control-platform.yaml may have changed shape; check the sed patterns in $0" >&2
             exit 1
         fi
-        nohup "$REPO_ROOT/router/build/router_main" --config "$WORKDIR/control-platform-${ID}.yaml" \
+        nohup "$REPO_ROOT/custom_router/build/router_main" --config "$WORKDIR/control-platform-${ID}.yaml" \
             --role platform --node-name "Platform_${ID}" --name "platform-${ID}-control-platform" \
             --admin-participant platform_lan > "$LOG_ROOT/platform${ID}.log" 2>&1 &
         echo "platform${ID}_router $!" >> "$WORKDIR/pids.txt"
@@ -228,7 +228,7 @@ do_up() {
         echo "[run_mesh up] launching dashboard (c2_gw_control.py) on port $DASHBOARD_PORT..."
         nohup python3 "$REPO_ROOT/gui/mesh_dashboard/server/c2_gw_control.py" \
             --domain 20 --port "$DASHBOARD_PORT" \
-            --router-config "$REPO_ROOT/router/config/control-platform.yaml" \
+            --router-config "$REPO_ROOT/custom_router/config/control-platform.yaml" \
             > "$LOG_ROOT/c2_gw_control.log" 2>&1 &
         echo "c2_gw_control $!" >> "$WORKDIR/pids.txt"
         echo "[run_mesh up] dashboard: http://localhost:${DASHBOARD_PORT}/"

@@ -98,10 +98,8 @@
 
 #include "HeartbeatRtt.hpp"
 #include "StatusDeadlineQueue.hpp"
-#include "WanAdapterFactory.hpp"
-
-#include "Interfaces.hpp"
-#include "WanStatsPoll.hpp" // Phase 9: the RouterHealth pair is a WAN-stats source (D81)
+#include "GatewayTypes.hpp"
+#include "WanStatsPoll.hpp"
 
 #include "ActTypes.hpp"
 
