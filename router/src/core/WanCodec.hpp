@@ -25,10 +25,11 @@
  *       Serializes any discovered `StructType` to CDR bytes via
  *       `rti::core::xtypes::to_cdr_buffer` / `from_cdr_buffer` prefixed with
  *       `'ACT5'` + 32-bit FNV-1a type-name tag (`<= 65,528` CDR bytes inside
- *       `sequence<octet, 65536> payload`). Synthesizes a reversible canonical
- *       `instance_id` (`<= 512` bytes) from `@key` fields of types: string,
- *       8/16/32/64-bit signed/unsigned integer, enum, boolean, or nested
- *       structs thereof (`__unkeyed__` when the local struct has no `@key`).
+ *       `sequence<octet, 65536> payload`). Uses the LAN sample's DDS
+ *       `InstanceHandle` key hash (`wan_handle_key(info.instance_handle())`)
+ *       directly as `WanFrame.instance_id` (or router identity for built-in
+ *       `RouterHealth` / `RouterConfig`), supporting any DDS `@key` type or
+ *       unkeyed struct with zero custom key serialization.
  *       Wire-level ZLIB compression is applied by Connext's
  *       `DataRepresentation` QoS (`act_qos_profiles.xml`), not in `WanCodec`.
  *   - Prepared union envelope (`schema_version = 3` or `4`, static binding tests):
@@ -85,6 +86,7 @@ WanMapping wan_full_type_mapping(dds::core::QosProvider types,
  */
 struct WanMetadata {
     std::string source_id;                 ///< Sending node identity (`<node_name>`).
+    std::string instance_id;               ///< DDS instance key hash from LAN `SampleInfo::instance_handle()` (or router identity for built-in presence).
     std::string source_role;               ///< Sending node role (`control` or `platform`).
     std::string run_id;                    ///< Optional test/delivery-audit run identifier.
     uint64_t session_id = 0;               ///< Sender session token (`RouterHealth` / `RouterConfig`).
@@ -100,6 +102,8 @@ struct WanMetadata {
 struct WanDecoded {
     std::string topic;                        ///< Original LAN topic name (`original_topic`).
     dds::core::xtypes::DynamicData data;      ///< Reconstructed local LAN `DynamicData` sample or key.
+    std::string source_id;                    ///< Sending node identity (`WanFrame.source_id`).
+    std::string instance_id;                  ///< Outer `WanFrame.instance_id` (LAN DDS `InstanceHandle` key hash).
 };
 
 /**
@@ -150,28 +154,26 @@ public:
             const dds::core::xtypes::DynamicData& local_key,
             const WanMetadata& metadata) const;
 
-    /// Unpack a valid `WanFrame` and verify its schema version, FNV-1a type tag, and key consistency.
+    /// Build a key-only binary `WanFrame` directly from `metadata.source_id` and `metadata.instance_id`.
+    dds::core::xtypes::DynamicData key_frame(
+            const std::string& topic,
+            const WanMetadata& metadata) const;
+
+    /// Unpack a valid `WanFrame` and verify its schema version and FNV-1a type tag.
     WanDecoded unpack(const dds::core::xtypes::DynamicData& frame) const;
 
-    /// Reconstruct a key-populated local `DynamicData` sample from `frame`'s key fields alone.
+    /// Extract outer key metadata (and union-mode key `DynamicData`) from a key-only `WanFrame`.
     WanDecoded unpack_key(const dds::core::xtypes::DynamicData& frame) const;
 
     /// True when `WanFrame.payload` uses schema-5 binary CDR (`ACT5` + FNV-1a header).
     bool is_binary() const { return binary_payload_; }
 
 private:
-    /// Precomputed path and type tag for one primitive `@key` leaf field.
-    struct AutoKeySpec {
-        std::string path;
-        char tag;
-        dds::core::xtypes::TypeKind kind;
-    };
     dds::core::QosProvider types_;
     std::vector<WanMapping> mappings_;
     bool common_type_;
     bool binary_payload_ = false;
     size_t payload_max_bytes_ = 0;
-    std::unordered_map<std::string, std::vector<AutoKeySpec>> key_specs_;
     std::unordered_map<std::string, dds::core::xtypes::DynamicType> dynamic_types_;
 
     /// Resolve `type_name` from `dynamic_types_` first, then fall back to the XML `QosProvider`.

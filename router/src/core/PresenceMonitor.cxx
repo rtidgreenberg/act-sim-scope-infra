@@ -14,7 +14,8 @@
 // the gateway's shared WanFrame channels (`High_Periodic` and `High_State`).
 
 #include "PresenceMonitor.hpp"
-#include "Log.hpp"
+
+#include <rti/config/Logger.hpp>
 #include "WanPolicy.hpp"
 
 #include <dds/sub/ddssub.hpp>
@@ -173,7 +174,8 @@ PresenceMonitor::PresenceMonitor(const std::string &node_name,
         if (!queue) return;
         const auto source = key.value<std::string>("source_id");
         if (!queue->missed(source)) {
-            Log::warn("presence_deadline_queue_full", {{"source_id", source}});
+            rti::config::Logger::instance().warning(
+                    ("presence_deadline_queue_full source_id=" + source).c_str());
         }
     };
     shared_status_.bind_status(status_callbacks_);
@@ -184,10 +186,9 @@ PresenceMonitor::PresenceMonitor(const std::string &node_name,
         on_router_config_data(frame, info);
     };
     shared_status_.bind_config(config_callbacks_);
-    Log::info("presence_monitor_ready",
-              {{"health_topic", health_writer_.topic().name()},
-               {"identity", identity_},
-               {"dead_timeout_sec", text}});
+    rti::config::Logger::instance().informational(
+            ("presence_monitor_ready health_topic=" + health_writer_.topic().name()
+             + " identity=" + identity_ + " dead_timeout_sec=" + text).c_str());
 }
 
 // Unbind callbacks on destruction.
@@ -243,9 +244,9 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             if (out.peers_seen.size() == out.peers_seen.max_size()) {
                 if (!heartbeat_peers_truncated_) {
                     heartbeat_peers_truncated_ = true;
-                    Log::warn("heartbeat_peers_seen_truncated",
-                              {{"roster", std::to_string(roster_.size())},
-                               {"cap", std::to_string(out.peers_seen.max_size())}});
+                    rti::config::Logger::instance().warning(
+                            ("heartbeat_peers_seen_truncated roster=" + std::to_string(roster_.size())
+                             + " cap=" + std::to_string(out.peers_seen.max_size())).c_str());
                 }
                 break;
             }
@@ -270,6 +271,7 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
         auto local = rti::core::xtypes::convert(out);
         WanMetadata metadata;
         metadata.source_id = node_name_;
+        metadata.instance_id = identity_;
         metadata.source_role = out.role;
         metadata.run_id = audit_run_id_;
         metadata.session_id = out.session_id;
@@ -310,9 +312,10 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
         success = true;
         log_router_health_audit("sent", out);
     } catch (const dds::core::NotEnabledError &) {
-        Log::debug("heartbeat_skipped_not_enabled", {});
+        rti::config::Logger::instance().debug("heartbeat_skipped_not_enabled");
     } catch (const std::exception &e) {
-        Log::warn("heartbeat_publish_failed", {{"error", e.what()}});
+        rti::config::Logger::instance().warning(
+                ("heartbeat_publish_failed error=" + std::string(e.what())).c_str());
     }
     {
         std::lock_guard<std::mutex> lk(roster_mutex_);
@@ -356,6 +359,7 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         }
         WanMetadata metadata;
         metadata.source_id = node_name_;
+        metadata.instance_id = identity_;
         metadata.source_role = hb.role;
         metadata.run_id = audit_run_id_;
         metadata.session_id = snapshot.session_id;
@@ -371,7 +375,8 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
         last_published_health_.wan_writer_filters.set(snapshot.wan_writer_filters);
         last_published_health_.routes = snapshot.routes;
     } catch (const std::exception& error) {
-        Log::warn("router_config_publish_failed", {{"error", error.what()}});
+        rti::config::Logger::instance().warning(
+                ("router_config_publish_failed error=" + std::string(error.what())).c_str());
     }
 }
 
@@ -408,7 +413,8 @@ void PresenceMonitor::on_router_config_data(const dds::core::xtypes::DynamicData
             throw std::runtime_error("RouterConfig envelope does not match identity/audit");
         }
     } catch (const std::exception& error) {
-        Log::warn("router_config_invalid_sample", {{"error", error.what()}});
+        rti::config::Logger::instance().warning(
+                ("router_config_invalid_sample error=" + std::string(error.what())).c_str());
         return;
     }
     {
@@ -430,17 +436,20 @@ void PresenceMonitor::on_router_config_data(const dds::core::xtypes::DynamicData
                 }
             }
             if (oldest == configurations_.end()) {
-                Log::warn("router_config_cache_full", {{"router", snapshot.router}});
+                rti::config::Logger::instance().warning(
+                        ("router_config_cache_full router=" + snapshot.router).c_str());
                 return;
             }
-            Log::warn("router_config_cache_evicted",
-                      {{"router", oldest->first}, {"reason", "unseen peer at capacity"}});
+            rti::config::Logger::instance().warning(
+                    ("router_config_cache_evicted router=" + oldest->first
+                     + " reason=unseen_peer_at_capacity").c_str());
             configurations_.erase(oldest);
         }
         auto& sessions = configurations_[snapshot.router];
         auto found = sessions.find(snapshot.session_id);
         if (found != sessions.end() && snapshot.snapshot_seq <= found->second.snapshot.snapshot_seq) {
-            Log::debug("router_config_old_snapshot", {{"router", snapshot.router}});
+            rti::config::Logger::instance().debug(
+                    ("router_config_old_snapshot router=" + snapshot.router).c_str());
             return;
         }
         // Event and Status have independent ordering: retain an early new-session config.
@@ -470,7 +479,8 @@ void PresenceMonitor::collect_wan_stats(LinkStatsSink &sink) {
     rtt_.collect(sink, monotonic_us(std::chrono::steady_clock::now()));
     const auto rejected = rtt_.take_rejections();
     if (rejected) {
-        Log::warn("heartbeat_rtt_rejected", {{"count", std::to_string(rejected)}});
+        rti::config::Logger::instance().warning(
+                ("heartbeat_rtt_rejected count=" + std::to_string(rejected)).c_str());
     }
 }
 
@@ -520,12 +530,14 @@ void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame
             const auto name = participant->participant_name().name();
             if (name.is_set()) identity = name.get();
             if (identity.empty() || node_from_router(identity) != source) {
-                Log::warn("presence_status_source_mismatch", {{"source_id", source}});
+                rti::config::Logger::instance().warning(
+                        ("presence_status_source_mismatch source_id=" + source).c_str());
                 return;
             }
         } catch (const std::exception& error) {
-            Log::warn("presence_status_source_unresolved", {{"source_id", source},
-                      {"error", error.what()}});
+            rti::config::Logger::instance().warning(
+                    ("presence_status_source_unresolved source_id=" + source
+                     + " error=" + error.what()).c_str());
             return;
         }
     }
@@ -533,7 +545,8 @@ void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame
     auto found = roster_.find(identity);
     if (found == roster_.end()) {
         if (roster_.size() >= HeartbeatRtt::peer_cap) {
-            Log::warn("presence_roster_full", {{"router", identity}});
+            rti::config::Logger::instance().warning(
+                    ("presence_roster_full router=" + identity).c_str());
             return;
         }
         found = roster_.emplace(identity, PeerEntry{}).first;
@@ -574,7 +587,8 @@ void PresenceMonitor::apply_status_deadlines() {
             peer.presence = RouterPresenceState::PRESENCE_STALE;
             peer.stale_since = missed_event ? event->second : now;
             changed = true;
-            Log::info("presence_peer_stale", {{"router", item.first}});
+            rti::config::Logger::instance().informational(
+                    ("presence_peer_stale router=" + item.first).c_str());
         }
         if (peer.presence == RouterPresenceState::PRESENCE_STALE &&
             status_timeout_expired(peer.last_status_received, now, dead_timeout_)) {
@@ -582,8 +596,9 @@ void PresenceMonitor::apply_status_deadlines() {
             peer.dead_since = now;
             rtt_.disconnect(item.first);
             changed = true;
-            Log::info("presence_peer_dead", {{"router", item.first},
-                      {"reason", "system timeout since last received Status"}});
+            rti::config::Logger::instance().informational(
+                    ("presence_peer_dead router=" + item.first
+                     + " reason=system_timeout_since_last_received_Status").c_str());
         }
     }
     if (changed) ++mesh_revision_;
@@ -601,7 +616,8 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
     try {
         hb = decode_health(frame);
     } catch (const std::exception &error) {
-        Log::warn("presence_invalid_sample", {{"error", error.what()}});
+        rti::config::Logger::instance().warning(
+                ("presence_invalid_sample error=" + std::string(error.what())).c_str());
         return;
     }
     if (hb.router == identity_) {
@@ -611,15 +627,14 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
         std::lock_guard<std::mutex> lk(roster_mutex_);
         if (!duplicate_identity_warned_) {
             duplicate_identity_warned_ = true;
-            Log::warn("presence_duplicate_identity",
-                      {{"identity", identity_},
-                       {"reason", "another router is heartbeating under this "
-                                  "exact \"<node>/<router>\" name"}});
+            rti::config::Logger::instance().warning(
+                    ("presence_duplicate_identity identity=" + identity_
+                     + " reason=another router is heartbeating under this exact <node>/<router> name").c_str());
         }
         return;
     }
     if (hb.router.empty()) {
-        Log::warn("presence_invalid_identity", {});
+        rti::config::Logger::instance().warning("presence_invalid_identity");
         return;
     }
 
@@ -630,15 +645,17 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
                 alive_writers.insert(handle_string(handle));
             }
         } catch (const dds::core::InvalidArgumentError &ex) {
-            Log::warn("presence_publication_unmatched",
-                      {{"writer", handle_string(handle)}, {"error", ex.what()}});
+            rti::config::Logger::instance().warning(
+                    ("presence_publication_unmatched writer=" + handle_string(handle)
+                     + " error=" + ex.what()).c_str());
         }
     }
 
     std::lock_guard<std::mutex> lk(roster_mutex_);
     if (roster_.find(hb.router) == roster_.end()
         && roster_.size() >= HeartbeatRtt::peer_cap) {
-        Log::warn("presence_roster_full", {{"router", hb.router}});
+        rti::config::Logger::instance().warning(
+                ("presence_roster_full router=" + hb.router).c_str());
         return;
     }
     const auto previous = rtt_.writer_for(hb.router);
@@ -674,7 +691,8 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
         ++mesh_revision_;
     }
     if (!was_alive) {
-        Log::info("presence_peer_alive", {{"router", hb.router}});
+        rti::config::Logger::instance().informational(
+                ("presence_peer_alive router=" + hb.router).c_str());
     }
     e.presence = RouterPresenceState::PRESENCE_ALIVE;
     e.stale_since = {};
@@ -743,7 +761,10 @@ void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
     }
     output << "}\n";
     output.flush();
-    if (!output) Log::error("rs.receive_policy.audit_failed", {{"path", audit_path_}});
+    if (!output) {
+        rti::config::Logger::instance().error(
+                ("rs.receive_policy.audit_failed path=" + audit_path_).c_str());
+    }
 }
 
 // Append a `"sent"` or `"received"` `RouterHealth` sequence record to `<NODE_DEBUG_DIR>/events.jsonl`.
@@ -783,11 +804,11 @@ bool PresenceMonitor::prune_dead_locked() {
             ++it;
             continue;
         }
-        Log::info("presence_peer_forgotten",
-                  {{"router", it->first},
-                   {"dead_for_ms", std::to_string(
-                        std::chrono::duration_cast<std::chrono::milliseconds>(
-                                now - it->second.last_status_received).count())}});
+        rti::config::Logger::instance().informational(
+                ("presence_peer_forgotten router=" + it->first + " dead_for_ms="
+                 + std::to_string(
+                         std::chrono::duration_cast<std::chrono::milliseconds>(
+                                 now - it->second.last_status_received).count())).c_str());
         rtt_.forget(it->first);
         configurations_.erase(it->first);
         it = roster_.erase(it);
@@ -815,9 +836,9 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
         if (mesh.peers.size() == mesh.peers.max_size()) {
             if (!mesh_peers_truncated_) {
                 mesh_peers_truncated_ = true;
-                Log::warn("mesh_peers_truncated",
-                          {{"roster", std::to_string(roster_.size())},
-                           {"cap", std::to_string(mesh.peers.max_size())}});
+                rti::config::Logger::instance().warning(
+                        ("mesh_peers_truncated roster=" + std::to_string(roster_.size())
+                         + " cap=" + std::to_string(mesh.peers.max_size())).c_str());
             }
             break;
         }
@@ -851,9 +872,9 @@ RouterMeshStatus PresenceMonitor::build_mesh_locked() {
             }
         }
         mesh.peers.push_back(peer);
-        Log::debug("presence_mesh_peer",
-                   {{"router", entry.first},
-                    {"presence", presence_name(entry.second.presence)}});
+        rti::config::Logger::instance().debug(
+                ("presence_mesh_peer router=" + entry.first
+                 + " presence=" + presence_name(entry.second.presence)).c_str());
     }
     if (mesh.peers.size() < mesh.peers.max_size()) {
         mesh_peers_truncated_ = false;

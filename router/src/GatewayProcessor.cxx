@@ -53,13 +53,14 @@
 
 #include "GatewayModel.hpp"
 #include "GatewayMonitor.hpp"
-#include "core/Log.hpp"
 #include "core/WanStatsPoll.hpp"
 
+#include <rti/config/Logger.hpp>
 #include <rti/routing/processor/ProcessorPlugin.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <limits>
@@ -116,14 +117,12 @@ void validate_lan_participant(
     if (found == model.config.participants.end()
         || participant.domain_id() != found->domain || !name.is_set()
         || name.get() != identity) {
-        router::Log::error(
-                "rs.gateway.endpoint_rejected",
-                { { "error", "LAN participant/domain mismatch" },
-                  { "port", port },
-                  { "expected_identity", identity },
-                  { "actual_identity", name.is_set() ? name.get() : "" },
-                  { "actual_domain",
-                    std::to_string(participant.domain_id()) } });
+        rti::config::Logger::instance().error(
+                ("rs.gateway.endpoint_rejected port=" + port
+                 + " expected_identity=" + identity
+                 + " actual_identity=" + (name.is_set() ? name.get() : "")
+                 + " actual_domain=" + std::to_string(participant.domain_id()))
+                        .c_str());
         throw std::runtime_error("LAN participant/domain mismatch: " + port);
     }
 }
@@ -144,13 +143,15 @@ bool enabled(const std::vector<Binding> &bindings)
  * @return True if the instance existed on `writer` and was disposed/unregistered;
  * false if the instance had never been materialized locally.
  */
-bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
+bool lifecycle_handle(
+        Writer writer,
+        const dds::core::InstanceHandle &handle,
+        const std::string &type_name,
+        const dds::sub::SampleInfo &info)
 {
-    const auto handle = writer.lookup_instance(key);
     if (handle == dds::core::null) {
-        router::Log::warn(
-                "rs.lifecycle.unmaterialized",
-                { { "type", key.type().name() } });
+        rti::config::Logger::instance().warning(
+                ("rs.lifecycle.unmaterialized type=" + type_name).c_str());
         return false;
     }
     using State = dds::sub::status::InstanceState;
@@ -162,6 +163,12 @@ bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
         throw std::runtime_error("unsupported invalid-data lifecycle state");
     }
     return true;
+}
+
+bool lifecycle(Writer writer, const Data &key, const dds::sub::SampleInfo &info)
+{
+    return lifecycle_handle(
+            writer, writer.lookup_instance(key), key.type().name(), info);
 }
 
 /**
@@ -245,18 +252,20 @@ public:
         }
         if (monitor_)
             monitor_->policy_changed();
-        router::Log::info(
-                "rs.gateway.lan_active",
-                { { "direction", role }, { "topic", topic } });
+        rti::config::Logger::instance().informational(
+                ("rs.gateway.lan_active direction=" + role + " topic=" + topic)
+                        .c_str());
     }
 
     /// Remove a deactivated LAN TX reader or RX writer from `ports`.
     void detach(const std::string &role, const std::string &topic)
     {
-        if (role == "tx")
+        if (role == "tx") {
             ports.inputs.erase(topic);
-        else
+        } else {
             ports.outputs.erase(topic);
+            rx_handles_.erase(topic);
+        }
         if (monitor_)
             monitor_->policy_changed();
     }
@@ -281,12 +290,20 @@ public:
         if (!model_.config.presence_participant.empty()) {
             monitor_.reset(new GatewayMonitor(route, model_, codec_, &ports));
         }
-        router::Log::info(
-                "rs.gateway.started",
-                { { "node", model_.config.node_name },
-                  { "mode", monitor_ ? "mesh" : "data_plane_only" },
-                  { "auto_discover",
-                    model_.auto_discover ? "auto_topic_route" : "static" } });
+        // Line-buffer stdout so Connext Logger output flushes immediately to
+        // redirected log files, and enable user-category informational logs
+        // at Routing Service's default `-verbosity 1`.
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+        rti::config::Logger::instance().verbosity_by_category(
+                rti::config::LogCategory::user,
+                rti::config::Verbosity::STATUS_LOCAL);
+        rti::config::Logger::instance().informational(
+                ("event=rs.gateway.started node=" + model_.config.node_name
+                 + " mode=" + std::string(monitor_ ? "mesh" : "data_plane_only")
+                 + " auto_discover="
+                 + std::string(
+                         model_.auto_discover ? "auto_topic_route" : "static"))
+                        .c_str());
     }
 
     /**
@@ -327,12 +344,11 @@ public:
         }
         ports.inputs.emplace(topic, reader);
         needs_filter_refresh_ = true;
-        router::Log::info(
-                "rs.gateway.auto_discover.tx",
-                { { "node", model_.config.node_name },
-                  { "topic", topic },
-                  { "type", type_name },
-                  { "channel", model_.transport_mapping(topic).family } });
+        rti::config::Logger::instance().informational(
+                ("rs.gateway.auto_discover.tx node=" + model_.config.node_name
+                 + " topic=" + topic + " type=" + type_name
+                 + " channel=" + std::string(model_.transport_mapping(topic).family))
+                        .c_str());
         return topic;
     }
 
@@ -372,12 +388,11 @@ public:
         lan_types_.emplace(topic, dyn_type);
         ports.outputs.emplace(topic, writer);
         needs_filter_refresh_ = true;
-        router::Log::info(
-                "rs.gateway.auto_discover.rx",
-                { { "node", model_.config.node_name },
-                  { "topic", topic },
-                  { "type", type_name },
-                  { "channel", model_.transport_mapping(topic).family } });
+        rti::config::Logger::instance().informational(
+                ("rs.gateway.auto_discover.rx node=" + model_.config.node_name
+                 + " topic=" + topic + " type=" + type_name
+                 + " channel=" + std::string(model_.transport_mapping(topic).family))
+                        .c_str());
         return topic;
     }
 
@@ -388,6 +403,7 @@ public:
         ports.inputs.clear();
         ports.outputs.clear();
         lan_types_.clear();
+        rx_handles_.clear();
     }
 
 private:
@@ -411,9 +427,10 @@ private:
                 if (sample.info().valid())
                     forward(sample.data(), sample.info(), true);
             } catch (const std::exception &error) {
-                router::Log::error(
-                        "rs.sample.error",
-                        { { "topic", topic }, { "error", error.what() } });
+                rti::config::Logger::instance().error(
+                        ("rs.sample.error topic=" + topic
+                         + " error=" + error.what())
+                                .c_str());
             }
         }
         for (const auto &instance : instances) {
@@ -430,12 +447,15 @@ private:
                                 : types_->type(
                                         reader.topic_description()
                                                 .type_name()));
-                reader.key_value(key, info.instance_handle());
+                if (!codec_.is_binary() || !topic.empty()) {
+                    reader.key_value(key, info.instance_handle());
+                }
                 forward(key, info, false);
             } catch (const std::exception &error) {
-                router::Log::error(
-                        "rs.lifecycle.error",
-                        { { "topic", topic }, { "error", error.what() } });
+                rti::config::Logger::instance().error(
+                        ("rs.lifecycle.error topic=" + topic
+                         + " error=" + error.what())
+                                .c_str());
             }
         }
     }
@@ -548,11 +568,13 @@ private:
             const auto now = std::chrono::steady_clock::now();
             auto &reported = replaceable_loss_reported_[family];
             if (now - reported >= std::chrono::seconds(1)) {
-                router::Log::warn(
-                        best_effort ? "rs.gateway.best_effort_loss"
-                                    : "rs.gateway.latest_state_loss",
-                        { { "family", family },
-                          { "lost", std::to_string(lost) } });
+                rti::config::Logger::instance().warning(
+                        (std::string(
+                                 best_effort ? "rs.gateway.best_effort_loss"
+                                             : "rs.gateway.latest_state_loss")
+                         + " family=" + family
+                         + " lost=" + std::to_string(lost))
+                                .c_str());
                 reported = now;
             }
             return;
@@ -561,9 +583,10 @@ private:
                 + std::to_string(rejected) + " lost=" + std::to_string(lost)
                 + " last_loss_reason="
                 + std::to_string(lost_status->last_reason().to_ulong());
-        router::Log::error(
-                "rs.gateway.history_error",
-                { { "family", family }, { "error", message } });
+        rti::config::Logger::instance().error(
+                ("rs.gateway.history_error family=" + family
+                 + " error=" + message)
+                        .c_str());
         if (monitor_)
             for (const auto &destination : model_.destinations) {
                 if (family
@@ -590,18 +613,19 @@ private:
                 if (monitor_)
                     monitor_->policy_changed();
             } catch (const std::exception &error) {
-                router::Log::error(
-                        "rs.gateway.auto_discover.apply_error",
-                        { { "error", error.what() } });
+                rti::config::Logger::instance().error(
+                        ("rs.gateway.auto_discover.apply_error error="
+                         + std::string(error.what()))
+                                .c_str());
             }
         }
         if (monitor_) {
             try {
                 monitor_->tick();
             } catch (const std::exception &error) {
-                router::Log::error(
-                        "rs.monitor.error",
-                        { { "error", error.what() } });
+                rti::config::Logger::instance().error(
+                        ("rs.monitor.error error=" + std::string(error.what()))
+                                .c_str());
             }
         }
         std::vector<std::string> source_topics;
@@ -619,9 +643,13 @@ private:
                 metadata.source_id = model_.config.node_name;
                 if (valid)
                     metadata = model_.metadata(topic, data);
+                metadata.instance_id =
+                        router::wan_handle_key(info.instance_handle());
                 const auto frame = valid
                         ? codec_.pack(topic, data, metadata)
-                        : codec_.key_frame(topic, data, metadata);
+                        : (codec_.is_binary()
+                                   ? codec_.key_frame(topic, metadata)
+                                   : codec_.key_frame(topic, data, metadata));
                 auto writer =
                         route.output<Data>(
                                      "wan_out_"
@@ -659,10 +687,30 @@ private:
                     || !enabled(found->second))
                     return;
                 auto writer = ports.outputs.at(decoded.topic);
+                const std::string rx_key =
+                        decoded.source_id + "|" + decoded.instance_id;
                 record_write(decoded.topic, false, valid, [&] {
                     if (valid) {
                         writer.write(decoded.data);
+                        if (codec_.is_binary()) {
+                            const auto h = writer.lookup_instance(decoded.data);
+                            if (h != dds::core::null)
+                                rx_handles_[decoded.topic][rx_key] = h;
+                        }
                         return true;
+                    }
+                    if (codec_.is_binary()) {
+                        auto &topic_handles = rx_handles_[decoded.topic];
+                        const auto hit = topic_handles.find(rx_key);
+                        const auto h = hit != topic_handles.end()
+                                ? hit->second
+                                : dds::core::InstanceHandle(dds::core::null);
+                        const bool ok = lifecycle_handle(
+                                writer, h, decoded.data.type().name(), info);
+                        if (ok && hit != topic_handles.end()) {
+                            topic_handles.erase(hit);
+                        }
+                        return ok;
                     }
                     return lifecycle(writer, decoded.data, info);
                 });
@@ -700,10 +748,10 @@ private:
                                         sample.info());
                             }
                         } catch (const std::exception &error) {
-                            router::Log::error(
-                                    "rs.sample.error",
-                                    { { "input", "wan_in_" + family },
-                                      { "error", error.what() } });
+                            rti::config::Logger::instance().error(
+                                    ("rs.sample.error input=wan_in_" + family
+                                     + " error=" + error.what())
+                                            .c_str());
                         }
                     }
                 }
@@ -770,6 +818,8 @@ private:
     router::WanCodec codec_;
     std::unique_ptr<GatewayMonitor> monitor_;
     std::map<std::string, dds::core::xtypes::DynamicType> lan_types_;
+    std::map<std::string, std::map<std::string, dds::core::InstanceHandle>>
+            rx_handles_;
     bool needs_filter_refresh_ = false;
     std::map<std::string, std::pair<int, int>> admission_;
     std::map<std::string, std::chrono::steady_clock::time_point>
@@ -867,9 +917,10 @@ public:
             tx_topic_ = owner_->attach_auto_tx(input);
             tx_active_ = !tx_topic_.empty();
         } catch (const std::exception &error) {
-            router::Log::warn(
-                    "rs.gateway.auto_discover.tx_error",
-                    { { "error", error.what() } });
+            rti::config::Logger::instance().warning(
+                    ("rs.gateway.auto_discover.tx_error error="
+                     + std::string(error.what()))
+                            .c_str());
         }
     }
     /// Detach a LAN TX `DataReader` when its local publishers disappear.
@@ -895,9 +946,10 @@ public:
             rx_topic_ = owner_->attach_auto_rx(output);
             rx_active_ = !rx_topic_.empty();
         } catch (const std::exception &error) {
-            router::Log::warn(
-                    "rs.gateway.auto_discover.rx_error",
-                    { { "error", error.what() } });
+            rti::config::Logger::instance().warning(
+                    ("rs.gateway.auto_discover.rx_error error="
+                     + std::string(error.what()))
+                            .c_str());
         }
     }
     /// Detach a LAN RX `DataWriter` when its local subscribers disappear.

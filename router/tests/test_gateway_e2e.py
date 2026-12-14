@@ -210,6 +210,157 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                 self.assertTrue(bool(bw_reply["accepted"]), bw_reply["message"])
                 self.assertEqual(int(bw_reply["async_bandwidth_bps"]), 256000)
 
+                # Verify a burst of 6 back-to-back reliable lan_event samples sharing
+                # the same @key (like a 6-platform Mission dispatch from Control_20)
+                # is NOT overwritten by lan_auto's reader/writer History QoS.
+                cmd_type = dds.StructType("BurstControlCommand")
+                cmd_type.add_member(
+                    dds.Member("source", dds.StringType(64), is_key=True)
+                )
+                cmd_type.add_member(dds.Member("command_id", dds.StringType(64)))
+                ctrl_cmd_topic = dds.DynamicData.Topic(
+                    ctrl_dp, "BurstControlCommand", cmd_type
+                )
+                plat_cmd_topic = dds.DynamicData.Topic(
+                    plat_dp, "BurstControlCommand", cmd_type
+                )
+                ctrl_cmd_writer = dds.DynamicData.DataWriter(
+                    dds.Publisher(ctrl_dp),
+                    ctrl_cmd_topic,
+                    qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_event"),
+                )
+                plat_cmd_reader = dds.DynamicData.DataReader(
+                    dds.Subscriber(plat_dp),
+                    plat_cmd_topic,
+                    qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_event"),
+                )
+                # Warm up auto_topic_route discovery for BurstControlCommand.
+                warmup = dds.DynamicData(cmd_type)
+                warmup["source"] = "Control_20"
+                warmup["command_id"] = "warmup"
+                warmed = False
+                deadline = time.monotonic() + 15.0
+                while time.monotonic() < deadline and not warmed:
+                    ctrl_cmd_writer.write(warmup)
+                    for item in plat_cmd_reader.take():
+                        if item.info.valid and item.data["command_id"] == "warmup":
+                            warmed = True
+                            break
+                    time.sleep(0.1)
+                self.assertTrue(warmed, "BurstControlCommand warmup not forwarded")
+
+                # Drain any leftover warmup samples, then write 6 same-key commands back-to-back.
+                time.sleep(0.15)
+                plat_cmd_reader.take()
+                expected_ids = [f"batch-cmd-{i}" for i in range(1, 7)]
+                for cid in expected_ids:
+                    burst_sample = dds.DynamicData(cmd_type)
+                    burst_sample["source"] = "Control_20"
+                    burst_sample["command_id"] = cid
+                    ctrl_cmd_writer.write(burst_sample)
+
+                received_ids = []
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline and len(received_ids) < len(expected_ids):
+                    for item in plat_cmd_reader.take():
+                        if item.info.valid:
+                            cid = item.data["command_id"]
+                            if cid.startswith("batch-cmd-") and cid not in received_ids:
+                                received_ids.append(cid)
+                    time.sleep(0.05)
+                self.assertEqual(
+                    received_ids,
+                    expected_ids,
+                    f"Same-key lan_event burst lost samples: got {received_ids}",
+                )
+
+                # Verify dispose_instance lifecycle forwards across WAN using the
+                # LAN DDS InstanceHandle key hash (WanFrame.instance_id) + RX handle cache.
+                dispose_key = dds.DynamicData(cmd_type)
+                dispose_key["source"] = "Control_20"
+                handle = ctrl_cmd_writer.lookup_instance(dispose_key)
+                self.assertNotEqual(handle, dds.InstanceHandle.nil)
+                ctrl_cmd_writer.dispose_instance(handle)
+                disposed_seen = False
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline and not disposed_seen:
+                    for item in plat_cmd_reader.take():
+                        if (
+                            item.info.state.instance_state
+                            == dds.InstanceState.NOT_ALIVE_DISPOSED
+                        ):
+                            disposed_seen = True
+                            break
+                    time.sleep(0.05)
+                self.assertTrue(
+                    disposed_seen,
+                    "dispose_instance lifecycle did not forward across binary WanFrame",
+                )
+
+                # Verify TRANSIENT_LOCAL late-joiner replay on lan_auto <output> is capped
+                # to writer_depth=1 (only latest state) even though history is KEEP_ALL.
+                state_type = dds.StructType("LateJoinState")
+                state_type.add_member(
+                    dds.Member("key_id", dds.StringType(64), is_key=True)
+                )
+                state_type.add_member(dds.Member("version", dds.Int32Type()))
+                ctrl_state_topic = dds.DynamicData.Topic(
+                    ctrl_dp, "LateJoinState", state_type
+                )
+                plat_state_topic = dds.DynamicData.Topic(
+                    plat_dp, "LateJoinState", state_type
+                )
+                ctrl_state_writer = dds.DynamicData.DataWriter(
+                    dds.Publisher(ctrl_dp),
+                    ctrl_state_topic,
+                    qos_provider.datawriter_qos_from_profile("ACT_QOS_LIB::lan_state"),
+                )
+                plat_state_reader1 = dds.DynamicData.DataReader(
+                    dds.Subscriber(plat_dp),
+                    plat_state_topic,
+                    qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state"),
+                )
+                # Write versions 1, 2, 3 and wait for each to arrive on Platform_30
+                # so lan_auto's RX writer holds all 3 in its KEEP_ALL history.
+                for ver in (1, 2, 3):
+                    st_sample = dds.DynamicData(state_type)
+                    st_sample["key_id"] = "k1"
+                    st_sample["version"] = ver
+                    seen_ver = False
+                    deadline = time.monotonic() + 15.0
+                    while time.monotonic() < deadline and not seen_ver:
+                        ctrl_state_writer.write(st_sample)
+                        for item in plat_state_reader1.take():
+                            if item.info.valid and int(item.data["version"]) == ver:
+                                seen_ver = True
+                                break
+                        time.sleep(0.1)
+                    self.assertTrue(seen_ver, f"LateJoinState v{ver} not forwarded")
+
+                # Attach a late-joining TRANSIENT_LOCAL + KEEP_ALL reader on Platform_30;
+                # with durability.writer_depth=1 it must receive ONLY v3, not v1/v2.
+                late_qos = qos_provider.datareader_qos_from_profile("ACT_QOS_LIB::lan_state")
+                late_qos.history.kind = dds.HistoryKind.KEEP_ALL
+                plat_state_late = dds.DynamicData.DataReader(
+                    dds.Subscriber(plat_dp), plat_state_topic, late_qos
+                )
+                replayed = []
+                deadline = time.monotonic() + 5.0
+                while time.monotonic() < deadline and not replayed:
+                    for item in plat_state_late.take():
+                        if item.info.valid:
+                            replayed.append(int(item.data["version"]))
+                    time.sleep(0.1)
+                time.sleep(0.3)
+                for item in plat_state_late.take():
+                    if item.info.valid:
+                        replayed.append(int(item.data["version"]))
+                self.assertEqual(
+                    replayed,
+                    [3],
+                    f"Expected writer_depth=1 to replay only latest [3], got {replayed}",
+                )
+
                 # Verify GwStatus reports auto-discovered routes (`routes` + `n_routes > 0`),
                 # both peers `PRESENCE_ALIVE`, and sender-side CFT observations.
                 latest_status = None

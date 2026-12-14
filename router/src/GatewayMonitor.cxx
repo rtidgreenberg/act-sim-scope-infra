@@ -22,7 +22,8 @@
 // ---------------------------------------------------------------------------
 
 #include "GatewayMonitor.hpp"
-#include "core/Log.hpp"
+
+#include <rti/config/Logger.hpp>
 #include "core/WanWriterObservations.hpp"
 
 #include <rti/pub/FlowController.hpp>
@@ -678,10 +679,10 @@ void GatewayMonitor::control_request(
         reply.accepted = true;
     } catch (const std::exception &error) {
         reply.message = diagnostic_message(error.what());
-        router::Log::warn(
-                "rs.control.rejected",
-                { { "request_id", request.request_id },
-                  { "error", error.what() } });
+        rti::config::Logger::instance().warning(
+                ("rs.control.rejected request_id=" + request.request_id
+                 + " error=" + error.what())
+                        .c_str());
     }
     reply.state_revision = revision_;
     populate_reply_state();

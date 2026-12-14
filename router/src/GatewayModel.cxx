@@ -12,7 +12,7 @@
 
 #include "GatewayModel.hpp"
 #include "config/Sha256.hpp"
-#include "core/Log.hpp"
+#include <rti/config/Logger.hpp>
 
 #include <algorithm>
 #include <set>
@@ -542,9 +542,8 @@ void GatewayModel::apply_filters(
             }
         }
         receive_filter_error = diagnostic_message(message);
-        router::Log::error(
-                "rs.receive_policy.update_failed",
-                { { "error", message } });
+        rti::config::Logger::instance().error(
+                ("rs.receive_policy.update_failed: " + message).c_str());
         throw std::runtime_error(message);
     }
     next.receive_filter_error.clear();

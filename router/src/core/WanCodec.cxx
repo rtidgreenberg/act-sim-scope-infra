@@ -26,7 +26,6 @@ using Struct = dds::core::xtypes::StructType;
 using Kind = dds::core::xtypes::TypeKind;
 
 constexpr size_t kMaxInstanceIdBytes = 512;
-const char* const kUnkeyedSentinel = "__unkeyed__";
 const uint8_t kBinaryMagic[4] = {'A', 'C', 'T', '5'};
 
 /// Compute 32-bit FNV-1a hash of `text` to stamp/verify binary `WanFrame` payload type tags.
@@ -46,35 +45,6 @@ void require(bool condition, const std::string& message) {
     }
 }
 
-/// Parse an unsigned base-10 integer strictly within `[0, max_value]` with overflow checks.
-uint64_t parse_strict_unsigned(const std::string& raw, uint64_t max_value, const char* label) {
-    require(!raw.empty(), std::string("empty ") + label);
-    uint64_t acc = 0;
-    for (char c : raw) {
-        require(c >= '0' && c <= '9', std::string("invalid ") + label);
-        const uint64_t digit = static_cast<uint64_t>(c - '0');
-        require(acc <= (max_value - digit) / 10, std::string("overflow in ") + label);
-        acc = acc * 10 + digit;
-    }
-    return acc;
-}
-
-/// Parse a signed base-10 integer strictly within `[min_value, max_value]` (safe for `INT64_MIN`).
-int64_t parse_strict_signed(const std::string& raw, int64_t min_value, int64_t max_value,
-                            const char* label) {
-    require(!raw.empty(), std::string("empty ") + label);
-    const bool neg = raw[0] == '-';
-    const size_t start = neg ? 1 : 0;
-    require(start < raw.size(), std::string("invalid ") + label);
-    const uint64_t limit = neg
-            ? static_cast<uint64_t>(-(min_value + 1)) + 1ULL
-            : static_cast<uint64_t>(max_value);
-    const uint64_t mag = parse_strict_unsigned(raw.substr(start), limit, label);
-    if (!neg) return static_cast<int64_t>(mag);
-    if (mag == static_cast<uint64_t>(-(min_value + 1)) + 1ULL) return min_value;
-    return -static_cast<int64_t>(mag);
-}
-
 /// Return true if `type` is a struct whose `payload` member is `sequence<octet>` (schema 5).
 bool is_binary_envelope_type(const dds::core::xtypes::DynamicType& type,
                              size_t* payload_bounds = nullptr) {
@@ -88,163 +58,6 @@ bool is_binary_envelope_type(const dds::core::xtypes::DynamicType& type,
     if (seq.content_type().kind() != Kind::OCTET_TYPE) return false;
     if (payload_bounds) *payload_bounds = seq.bounds();
     return true;
-}
-
-/**
- * @brief Recursively flatten `@key` members of `stype` into ordered leaf specs
- * (`s` = string, `i` = integer, `e` = enum, `b` = bool). When a struct member
- * is itself marked `@key` (`inherit_key = true`), all of its fields participate
- * in the composite DDS key per OMG XTypes rules.
- */
-template <typename Spec>
-void collect_auto_keys(const Struct& stype, const std::string& prefix, bool inherit_key,
-                       const std::string& skip_top_member, std::vector<Spec>& out) {
-    for (const auto& member : stype.members()) {
-        if (prefix.empty() && !skip_top_member.empty() && member.name() == skip_top_member) {
-            continue;
-        }
-        const bool is_key = inherit_key || member.is_key();
-        if (!is_key) continue;
-        const std::string mname(member.name());
-        const std::string path = prefix.empty() ? mname : (prefix + "." + mname);
-        const auto& mtype = member.type();
-        const auto kind = mtype.kind();
-        if (kind == Kind::STRUCTURE_TYPE) {
-            collect_auto_keys(static_cast<const Struct&>(mtype), path, true, "", out);
-        } else if (kind == Kind::STRING_TYPE) {
-            out.push_back({path, 's', kind});
-        } else if (kind == Kind::INT_8_TYPE || kind == Kind::UINT_8_TYPE ||
-                   kind == Kind::INT_16_TYPE || kind == Kind::UINT_16_TYPE ||
-                   kind == Kind::INT_32_TYPE || kind == Kind::UINT_32_TYPE ||
-                   kind == Kind::INT_64_TYPE || kind == Kind::UINT_64_TYPE) {
-            out.push_back({path, 'i', kind});
-        } else if (kind == Kind::ENUMERATION_TYPE) {
-            out.push_back({path, 'e', kind});
-        } else if (kind == Kind::BOOLEAN_TYPE) {
-            out.push_back({path, 'b', kind});
-        } else {
-            throw std::runtime_error("WAN codec: unsupported @key member kind at " + path);
-        }
-    }
-}
-
-/// Build ordered `@key` leaf specs for `type` (`ContactReport.source` comes from `envelope.source_id`).
-template <typename Spec>
-std::vector<Spec> auto_key_specs(const dds::core::xtypes::DynamicType& type,
-                                 const std::string& topic) {
-    require(type.kind() == Kind::STRUCTURE_TYPE, "expected structure for " + type.name());
-    std::vector<Spec> specs;
-    // ContactReport.source is authoritatively restored from envelope.source_id on decode.
-    const std::string skip = topic == "ContactReport" ? "source" : "";
-    collect_auto_keys(static_cast<const Struct&>(type), "", false, skip, specs);
-    return specs;
-}
-
-/// Encode a sample's `@key` fields into length-prefixed `v1|<tag>:<len>:<val>|...` (`__unkeyed__` if none).
-template <typename Spec>
-std::string encode_auto_key(const Data& sample, const std::vector<Spec>& specs) {
-    if (specs.empty()) return kUnkeyedSentinel;
-    std::string encoded = "v1";
-    for (const auto& spec : specs) {
-        std::string raw;
-        if (spec.tag == 's') {
-            raw = sample.value<std::string>(spec.path);
-        } else if (spec.tag == 'b') {
-            raw = sample.value<bool>(spec.path) ? "1" : "0";
-        } else if (spec.kind == Kind::INT_8_TYPE) {
-            raw = std::to_string(static_cast<int>(sample.value<int8_t>(spec.path)));
-        } else if (spec.kind == Kind::UINT_8_TYPE) {
-            raw = std::to_string(static_cast<unsigned>(sample.value<uint8_t>(spec.path)));
-        } else if (spec.kind == Kind::INT_16_TYPE) {
-            raw = std::to_string(sample.value<int16_t>(spec.path));
-        } else if (spec.kind == Kind::UINT_16_TYPE) {
-            raw = std::to_string(sample.value<uint16_t>(spec.path));
-        } else if (spec.kind == Kind::INT_32_TYPE || spec.kind == Kind::ENUMERATION_TYPE) {
-            raw = std::to_string(sample.value<int32_t>(spec.path));
-        } else if (spec.kind == Kind::UINT_32_TYPE) {
-            raw = std::to_string(sample.value<uint32_t>(spec.path));
-        } else if (spec.kind == Kind::INT_64_TYPE) {
-            raw = std::to_string(sample.value<int64_t>(spec.path));
-        } else if (spec.kind == Kind::UINT_64_TYPE) {
-            raw = std::to_string(sample.value<uint64_t>(spec.path));
-        }
-        encoded += "|";
-        encoded += spec.tag;
-        encoded += ":";
-        encoded += std::to_string(raw.size());
-        encoded += ":";
-        encoded += raw;
-    }
-    require(encoded.size() <= kMaxInstanceIdBytes,
-            "encoded instance_id exceeds 512-byte envelope bound");
-    return encoded;
-}
-
-/// Reconstruct a key-populated local `DynamicData` from a canonical `v1|...` `instance_id` string.
-template <typename Spec>
-Data decode_auto_key(const std::string& instance_id,
-                     const dds::core::xtypes::DynamicType& type,
-                     const std::vector<Spec>& specs) {
-    Data local(type);
-    if (specs.empty()) {
-        require(instance_id == kUnkeyedSentinel, "unexpected instance_id for unkeyed type");
-        return local;
-    }
-    require(instance_id.rfind("v1|", 0) == 0, "invalid canonical instance_id prefix");
-    size_t pos = 3;
-    for (size_t i = 0; i < specs.size(); ++i) {
-        if (i > 0) {
-            require(pos < instance_id.size() && instance_id[pos] == '|',
-                    "missing key separator in instance_id");
-            ++pos;
-        }
-        const size_t c1 = instance_id.find(':', pos);
-        require(c1 != std::string::npos && c1 == pos + 1, "malformed key tag in instance_id");
-        const char tag = instance_id[pos];
-        require(tag == specs[i].tag, "key tag mismatch at " + specs[i].path);
-        const size_t c2 = instance_id.find(':', c1 + 1);
-        require(c2 != std::string::npos, "malformed key length in instance_id");
-        const size_t start = c2 + 1;
-        require(start <= instance_id.size(), "truncated key value in instance_id");
-        const size_t remaining = instance_id.size() - start;
-        const size_t byte_len = static_cast<size_t>(
-                parse_strict_unsigned(instance_id.substr(c1 + 1, c2 - (c1 + 1)),
-                                      remaining, "instance_id length"));
-        const std::string raw = instance_id.substr(start, byte_len);
-        pos = start + byte_len;
-        if (specs[i].tag == 's') {
-            local.value<std::string>(specs[i].path, raw);
-        } else if (specs[i].tag == 'b') {
-            require(raw == "0" || raw == "1", "invalid boolean key value");
-            local.value<bool>(specs[i].path, raw == "1");
-        } else if (specs[i].kind == Kind::INT_8_TYPE) {
-            local.value<int8_t>(specs[i].path, static_cast<int8_t>(parse_strict_signed(
-                    raw, std::numeric_limits<int8_t>::min(), std::numeric_limits<int8_t>::max(), "int8 key")));
-        } else if (specs[i].kind == Kind::UINT_8_TYPE) {
-            local.value<uint8_t>(specs[i].path, static_cast<uint8_t>(parse_strict_unsigned(
-                    raw, std::numeric_limits<uint8_t>::max(), "uint8 key")));
-        } else if (specs[i].kind == Kind::INT_16_TYPE) {
-            local.value<int16_t>(specs[i].path, static_cast<int16_t>(parse_strict_signed(
-                    raw, std::numeric_limits<int16_t>::min(), std::numeric_limits<int16_t>::max(), "int16 key")));
-        } else if (specs[i].kind == Kind::UINT_16_TYPE) {
-            local.value<uint16_t>(specs[i].path, static_cast<uint16_t>(parse_strict_unsigned(
-                    raw, std::numeric_limits<uint16_t>::max(), "uint16 key")));
-        } else if (specs[i].kind == Kind::INT_32_TYPE || specs[i].kind == Kind::ENUMERATION_TYPE) {
-            local.value<int32_t>(specs[i].path, static_cast<int32_t>(parse_strict_signed(
-                    raw, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max(), "int32 key")));
-        } else if (specs[i].kind == Kind::UINT_32_TYPE) {
-            local.value<uint32_t>(specs[i].path, static_cast<uint32_t>(parse_strict_unsigned(
-                    raw, std::numeric_limits<uint32_t>::max(), "uint32 key")));
-        } else if (specs[i].kind == Kind::INT_64_TYPE) {
-            local.value<int64_t>(specs[i].path, parse_strict_signed(
-                    raw, std::numeric_limits<int64_t>::min(), std::numeric_limits<int64_t>::max(), "int64 key"));
-        } else if (specs[i].kind == Kind::UINT_64_TYPE) {
-            local.value<uint64_t>(specs[i].path, parse_strict_unsigned(
-                    raw, std::numeric_limits<uint64_t>::max(), "uint64 key"));
-        }
-    }
-    require(pos == instance_id.size(), "trailing bytes in instance_id");
-    return local;
 }
 
 /// Verify `type`'s top-level `@key` member names match `expected` in exact order.
@@ -457,11 +270,7 @@ WanCodec::WanCodec(dds::core::QosProvider types, std::vector<WanMapping> mapping
         Data frame(types_->type(envelope_type(mapping)));
         validate_envelope(frame.type());
         if (binary_payload_) {
-            // Precompute and cache AutoKeyCodec key specs once per topic.
-            auto specs = auto_key_specs<AutoKeySpec>(type, mapping.topic);
-            Data local(type);
-            (void)encode_auto_key(local, specs);
-            key_specs_.emplace(mapping.topic, std::move(specs));
+            require(type.kind() == Kind::STRUCTURE_TYPE, "expected structure for " + mapping.topic);
         } else {
             validate_keys(type, std::string(mapping.topic) == "ContactReport"
                     ? std::vector<std::string>{"source", "contact_id"}
@@ -522,11 +331,8 @@ void WanCodec::register_dynamic_type(const std::string& topic,
         dynamic_types_.emplace(type_name, type);
         return;
     }
+    require(type.kind() == Kind::STRUCTURE_TYPE, "expected structure for " + topic);
     dynamic_types_.emplace(type_name, type);
-    auto specs = auto_key_specs<AutoKeySpec>(type, topic);
-    Data local(type);
-    (void)encode_auto_key(local, specs);
-    key_specs_.emplace(topic, std::move(specs));
     mappings_.push_back(WanMapping{topic, type_name, "Status", topic, 0, "", ""});
 }
 
@@ -542,21 +348,36 @@ void WanCodec::validate_frame_type(const Data& frame, const WanMapping& mapping)
 }
 
 // Populate only the 3 `@key` fields (`source_id`, `original_topic`, `instance_id`)
+// onto a fresh binary `WanFrame` directly from `metadata`.
+Data WanCodec::key_frame(const std::string& topic, const WanMetadata& metadata) const {
+    require(binary_payload_, "key_frame(topic, metadata) requires binary WanFrame");
+    const auto& mapping = this->mapping(topic);
+    require(!metadata.source_id.empty(), "empty source identity");
+    require(!metadata.instance_id.empty(), "empty instance_id");
+    require(metadata.instance_id.size() <= kMaxInstanceIdBytes,
+            "instance_id exceeds 512-byte envelope bound");
+    Data frame(types_->type(envelope_type(mapping)));
+    frame.value<std::string>("source_id", metadata.source_id);
+    frame.value<std::string>("original_topic", topic);
+    frame.value<std::string>("instance_id", metadata.instance_id);
+    return frame;
+}
+
+// Populate only the 3 `@key` fields (`source_id`, `original_topic`, `instance_id`)
 // onto a fresh envelope `DynamicData` for lifecycle dispose/unregister or `pack()`.
 Data WanCodec::key_frame(const std::string& topic, const Data& local,
                         const WanMetadata& metadata) const {
     const auto& mapping = this->mapping(topic);
     require(local.type() == resolve_type(mapping.type), "wrong input type for " + topic);
+    if (binary_payload_) {
+        return key_frame(topic, metadata);
+    }
     require(!metadata.source_id.empty(), "empty source identity");
     Data frame(types_->type(envelope_type(mapping)));
     frame.value<std::string>("source_id", metadata.source_id);
     frame.value<std::string>("original_topic", topic);
-    if (binary_payload_) {
-        frame.value<std::string>("instance_id", encode_auto_key(local, key_specs_.at(topic)));
-    } else {
-        frame.value<std::string>("instance_id",
-                                local.value<std::string>(mapping.instance_field));
-    }
+    frame.value<std::string>("instance_id",
+                            local.value<std::string>(mapping.instance_field));
     return frame;
 }
 
@@ -608,8 +429,8 @@ Data WanCodec::pack(const std::string& topic, const Data& local,
     return frame;
 }
 
-// Decode `frame`'s key fields (`original_topic`, `instance_id`, `source_id`) back
-// into a key-populated local `DynamicData` sample (used for invalid-data lifecycle).
+// Extract outer key fields (`original_topic`, `source_id`, `instance_id`) and,
+// in union mode, populate the local key `DynamicData` sample.
 WanDecoded WanCodec::unpack_key(const Data& frame) const {
     require(common_type_ ? frame.type() == types_->type("WanFrame")
                          : frame.type() == types_->type("WanEvent") ||
@@ -618,27 +439,24 @@ WanDecoded WanCodec::unpack_key(const Data& frame) const {
     const auto topic = frame.value<std::string>("original_topic");
     const auto& mapping = this->mapping(topic);
     validate_frame_type(frame, mapping);
-    require(!frame.value<std::string>("source_id").empty(), "empty source identity");
+    const auto source_id = frame.value<std::string>("source_id");
+    const auto instance_id = frame.value<std::string>("instance_id");
+    require(!source_id.empty(), "empty source identity");
+    require(!instance_id.empty(), "empty instance_id");
     const auto local_type = resolve_type(mapping.type);
-    Data local = binary_payload_
-        ? decode_auto_key(frame.value<std::string>("instance_id"), local_type,
-                          key_specs_.at(topic))
-        : [&] {
-              Data d(local_type);
-              d.value<std::string>(mapping.instance_field,
-                                   frame.value<std::string>("instance_id"));
-              return d;
-          }();
-    if (topic == "ContactReport") {
-        const auto source = frame.value<std::string>("source_id");
-        require(source.size() <= 100, "ContactReport source identity exceeds LAN source bound");
-        local.value<std::string>("source", source);
+    Data local(local_type);
+    if (!binary_payload_) {
+        local.value<std::string>(mapping.instance_field, instance_id);
+        if (topic == "ContactReport") {
+            require(source_id.size() <= 100, "ContactReport source identity exceeds LAN source bound");
+            local.value<std::string>("source", source_id);
+        }
     }
-    return {topic, local};
+    return {topic, local, source_id, instance_id};
 }
 
-// Decode a full `WanFrame` sample, verifying `schema_version`, `'ACT5'` + FNV-1a
-// type tag (or union discriminator), and payload-key == `envelope.instance_id`.
+// Decode a full `WanFrame` sample, verifying `schema_version` and `'ACT5'` + FNV-1a
+// type tag (or union discriminator).
 WanDecoded WanCodec::unpack(const Data& frame) const {
     auto decoded = unpack_key(frame);
     const auto& mapping = this->mapping(decoded.topic);
@@ -660,9 +478,6 @@ WanDecoded WanCodec::unpack(const Data& frame) const {
         std::memcpy(cdr.data(), octets.data() + 8, cdr.size());
         Data local(decoded.data.type());
         rti::core::xtypes::from_cdr_buffer(local, cdr);
-        require(encode_auto_key(local, key_specs_.at(decoded.topic))
-                == frame.value<std::string>("instance_id"),
-                "payload key disagrees with envelope instance_id");
         decoded.data = local;
     } else {
         const auto payload = frame.value<Data>("payload");
@@ -676,7 +491,7 @@ WanDecoded WanCodec::unpack(const Data& frame) const {
         decoded.data = local;
     }
     if (decoded.topic == "ContactReport") {
-        decoded.data.value<std::string>("source", frame.value<std::string>("source_id"));
+        decoded.data.value<std::string>("source", decoded.source_id);
     }
     return decoded;
 }

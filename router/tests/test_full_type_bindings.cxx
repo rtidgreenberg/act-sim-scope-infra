@@ -363,13 +363,27 @@ int main(int argc, char **argv)
             check(auto_model.config.routes[0].route_name == "DeviceCommands.tx");
             check(auto_model.config.routes[1].route_name == "DeviceUpdates.rx");
 
-            // Round-trip pack/unpack of a dynamically registered type over binary WanFrame.
-            const auto bin_meta = auto_model.metadata("DeviceCommands", command);
+            // Round-trip pack/unpack of a dynamically registered type over binary WanFrame
+            // using the LAN DDS InstanceHandle key hash directly as WanFrame.instance_id.
+            auto bin_meta = auto_model.metadata("DeviceCommands", command);
+            rejected([&] {
+                (void)bin_codec.pack("DeviceCommands", command, bin_meta);
+            });
+            bin_meta.instance_id = "0102030405060708090a0b0c0d0e0f10";
             const auto bin_frame =
                     bin_codec.pack("DeviceCommands", command, bin_meta);
+            check(bin_frame.value<std::string>("instance_id")
+                  == bin_meta.instance_id);
             const auto bin_decoded = bin_codec.unpack(bin_frame);
             check(bin_decoded.topic == "DeviceCommands"
+                  && bin_decoded.source_id == bin_meta.source_id
+                  && bin_decoded.instance_id == bin_meta.instance_id
                   && bin_decoded.data == command);
+            const auto bin_key = bin_codec.unpack_key(
+                    bin_codec.key_frame("DeviceCommands", bin_meta));
+            check(bin_key.topic == "DeviceCommands"
+                  && bin_key.source_id == bin_meta.source_id
+                  && bin_key.instance_id == bin_meta.instance_id);
 
             auto_model.update_teams({ "TEAM_A" });
             auto_model.set_source_subscription(

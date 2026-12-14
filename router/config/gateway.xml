@@ -331,12 +331,30 @@ to use the software.
             <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
             <creation_mode>ON_DOMAIN_MATCH</creation_mode>
             <auto_configure_qos>true</auto_configure_qos>
+            <datareader_qos>
+              <!-- History QoS is not propagated in SEDP; KEEP_ALL prevents bursts of
+                   same-key commands (e.g., multi-platform Mission dispatches) from
+                   overwriting earlier samples between 50 ms hub pump ticks. -->
+              <history>
+                <kind>KEEP_ALL_HISTORY_QOS</kind>
+              </history>
+            </datareader_qos>
           </input>
           <output participant="lan">
             <allow_topic_name_filter>$(ACT_LAN_ALLOW_TOPICS)</allow_topic_name_filter>
             <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
             <creation_mode>ON_DOMAIN_MATCH</creation_mode>
             <auto_configure_qos>true</auto_configure_qos>
+            <datawriter_qos>
+              <!-- KEEP_ALL preserves in-flight Event bursts; writer_depth=1 caps
+                   TRANSIENT_LOCAL late-joiner replay to the single latest state per key. -->
+              <history>
+                <kind>KEEP_ALL_HISTORY_QOS</kind>
+              </history>
+              <durability>
+                <writer_depth>1</writer_depth>
+              </durability>
+            </datawriter_qos>
           </output>
         </auto_topic_route>
       </session>
