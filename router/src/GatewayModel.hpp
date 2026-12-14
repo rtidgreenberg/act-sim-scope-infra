@@ -280,8 +280,31 @@ public:
     uint32_t async_bandwidth_bps = 4000000;  ///< WAN token-bucket target rate (default 4 Mbps).
     bool auto_discover = false;              ///< True when `<auto_topic_route>` discovery is enabled.
 
+    /// Startup channel/rate override parsed from `act.topic_channels`.
+    struct TopicChannelSpec {
+        std::string explicit_family;  ///< `"Event"`, `"State"`, `"Periodic"`, or `""` for Auto.
+        std::string priority;         ///< `"high"`, `"low"`, or `""` for default.
+        uint32_t min_separation_ms = 0;
+    };
+
+    /// Startup Connext logger configuration parsed from `act.log.*` properties.
+    struct LoggingConfig {
+        std::string service_verbosity;  ///< Optional Routing Service verbosity (`SILENT`..`STATUS_ALL`).
+        std::string dds_verbosity;  ///< Optional global baseline (`SILENT`..`STATUS_ALL`).
+        std::vector<std::pair<std::string, std::string>> categories;  ///< `(category, verbosity)` overrides.
+        std::string print_format;   ///< Optional `DEFAULT`, `TIMESTAMPED`, `VERBOSE`, etc.
+        std::string file;           ///< Optional output file path (or prefix when `max_bytes > 0`).
+        std::string file_suffix = ".log";
+        uint32_t max_bytes = 0;     ///< `> 0` enables `output_file_set` rotation.
+        uint32_t max_files = 5;
+    };
+
+    /// Startup logging settings parsed from `act.log.*` properties.
+    LoggingConfig logging;
+
 private:
     bool explicit_ = false;
+    std::map<std::string, TopicChannelSpec> configured_channels_;
     std::map<std::string, SourceSubscription> source_filters_;
     std::map<std::string, uint32_t> tx_min_separation_ms_;
     std::map<std::string, GatewayPublication> pending_publications_;

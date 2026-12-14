@@ -97,6 +97,42 @@ to use the software.
         <name>ACT_LAN_DENY_TOPICS</name>
         <value>GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*</value>
       </element>
+      <element>
+        <name>ACT_TOPIC_CHANNELS</name>
+        <value></value>
+      </element>
+      <element>
+        <name>ACT_LOG_SERVICE_VERBOSITY</name>
+        <value></value>
+      </element>
+      <element>
+        <name>ACT_LOG_DDS_VERBOSITY</name>
+        <value></value>
+      </element>
+      <element>
+        <name>ACT_LOG_CATEGORIES</name>
+        <value>user=STATUS_LOCAL</value>
+      </element>
+      <element>
+        <name>ACT_LOG_PRINT_FORMAT</name>
+        <value></value>
+      </element>
+      <element>
+        <name>ACT_LOG_FILE</name>
+        <value></value>
+      </element>
+      <element>
+        <name>ACT_LOG_FILE_SUFFIX</name>
+        <value>.log</value>
+      </element>
+      <element>
+        <name>ACT_LOG_MAX_BYTES</name>
+        <value>0</value>
+      </element>
+      <element>
+        <name>ACT_LOG_MAX_FILES</name>
+        <value>5</value>
+      </element>
     </value>
   </configuration_variables>
 
@@ -175,6 +211,15 @@ to use the software.
                 <element><name>act.wan_participant</name><value>wan</value></element>
                 <element><name>act.lan_domain</name><value>$(ACT_LAN_DOMAIN)</value></element>
                 <element><name>act.wan_domain</name><value>$(ACT_WAN_DOMAIN)</value></element>
+                <element><name>act.topic_channels</name><value>$(ACT_TOPIC_CHANNELS)</value></element>
+                <element><name>act.log.service_verbosity</name><value>$(ACT_LOG_SERVICE_VERBOSITY)</value></element>
+                <element><name>act.log.dds_verbosity</name><value>$(ACT_LOG_DDS_VERBOSITY)</value></element>
+                <element><name>act.log.categories</name><value>$(ACT_LOG_CATEGORIES)</value></element>
+                <element><name>act.log.print_format</name><value>$(ACT_LOG_PRINT_FORMAT)</value></element>
+                <element><name>act.log.file</name><value>$(ACT_LOG_FILE)</value></element>
+                <element><name>act.log.file_suffix</name><value>$(ACT_LOG_FILE_SUFFIX)</value></element>
+                <element><name>act.log.max_bytes</name><value>$(ACT_LOG_MAX_BYTES)</value></element>
+                <element><name>act.log.max_files</name><value>$(ACT_LOG_MAX_FILES)</value></element>
               </value>
             </property>
           </processor>

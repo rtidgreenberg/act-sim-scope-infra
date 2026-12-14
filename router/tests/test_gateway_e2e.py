@@ -83,6 +83,9 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     "ACT_ROLE": role,
                     "ACT_ROUTER_NAME": router_name,
                     "ACT_LAN_DOMAIN": str(lan_domain),
+                    "ACT_TOPIC_CHANNELS": "CustomSensorTelemetry=High_Auto",
+                    "ACT_LOG_FILE": str(tmp / f"{router_name}.connext.log"),
+                    "ACT_LOG_PRINT_FORMAT": "TIMESTAMPED",
                 }
                 proc = subprocess.Popen(
                     [
@@ -425,6 +428,16 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     both_stale,
                     "Control_20 did not transition both SIGKILLed peers to PRESENCE_STALE",
                 )
+
+                # Verify ACT_LOG_FILE received Connext Logger output and
+                # ACT_TOPIC_CHANNELS=CustomSensorTelemetry=High_Auto mapped to High_Periodic.
+                ctrl_topics = ctrl_rpc.get_topics()
+                self.assertIsNotNone(ctrl_topics)
+                rx_map = {
+                    s["topic_name"]: s["wan_channel"]
+                    for s in ctrl_topics["subscriptions"]
+                }
+                self.assertEqual(rx_map.get("CustomSensorTelemetry"), "High_Periodic")
             finally:
                 for client in (ctrl_rpc, plat_rpc):
                     if client is not None:
@@ -439,6 +452,11 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                 ):
                     stop_gateway(proc)
                     handle.close()
+            # After graceful SIGINT shutdown of ctrl-gw, its Connext log file must
+            # contain our startup milestone and High_Periodic auto-discovery line.
+            ctrl_connext_log = (tmp / "ctrl-gw.connext.log").read_text(encoding="utf-8")
+            self.assertIn("event=rs.gateway.started", ctrl_connext_log)
+            self.assertIn("channel=High_Periodic", ctrl_connext_log)
 
 
 if __name__ == "__main__":

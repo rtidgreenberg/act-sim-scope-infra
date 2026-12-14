@@ -72,6 +72,28 @@ std::string join(const std::vector<std::string> &values)
     return result;
 }
 
+/// Split comma-delimited lists (e.g. `act.topic_channels`, `act.log.categories`), skipping empty items.
+std::vector<std::string> split_csv(const std::string &text)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const auto comma = text.find(',', start);
+        const auto end = comma == std::string::npos ? text.size() : comma;
+        std::string item = text.substr(start, end - start);
+        while (!item.empty() && (item.front() == ' ' || item.front() == '\t'))
+            item.erase(item.begin());
+        while (!item.empty() && (item.back() == ' ' || item.back() == '\t'))
+            item.pop_back();
+        if (!item.empty())
+            out.push_back(std::move(item));
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
 /// Parse an integer property strictly within `[low, high]` (e.g. DDS domain ID `0..232`).
 int integer(const std::string &value, const std::string &key, int low, int high)
 {
@@ -253,7 +275,16 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                                           "act.auto_discover",
                                           "act.runtime_mode",
                                           "act.route_role",
-                                          "act.route_topic" };
+                                          "act.route_topic",
+                                          "act.topic_channels",
+                                          "act.log.service_verbosity",
+                                          "act.log.dds_verbosity",
+                                          "act.log.categories",
+                                          "act.log.print_format",
+                                          "act.log.file",
+                                          "act.log.file_suffix",
+                                          "act.log.max_bytes",
+                                          "act.log.max_files" };
     // 2. Partition global `act.*` settings from optional static `act.binding.<id>.*` groups,
     //    rejecting any unexpanded `$(...)` or `${...}` XML variables.
     std::map<std::string, Properties> groups;
@@ -507,6 +538,105 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
     update_teams(
             teams == properties.end() ? std::vector<std::string> { }
                                       : split(teams->second));
+
+    // Parse optional startup topic->channel overrides (`Topic=Channel[:min_sep_ms],...`).
+    const auto channels_it = properties.find("act.topic_channels");
+    if (channels_it != properties.end() && !channels_it->second.empty()) {
+        for (const auto &entry : split_csv(channels_it->second)) {
+            const auto eq = entry.find('=');
+            if (eq == std::string::npos || eq == 0 || eq + 1 >= entry.size()) {
+                throw std::runtime_error(
+                        "invalid act.topic_channels entry (expected Topic=Channel[:ms]): "
+                        + entry);
+            }
+            const std::string topic = entry.substr(0, eq);
+            const std::string rhs = entry.substr(eq + 1);
+            const auto colon = rhs.find(':');
+            const std::string chan =
+                    colon == std::string::npos ? rhs : rhs.substr(0, colon);
+            TopicChannelSpec spec;
+            if (chan == "High_Event") {
+                spec.explicit_family = "Event";
+                spec.priority = "high";
+            } else if (chan == "Low_Event") {
+                spec.explicit_family = "Event";
+                spec.priority = "low";
+            } else if (chan == "High_State") {
+                spec.explicit_family = "State";
+                spec.priority = "high";
+            } else if (chan == "Low_State") {
+                spec.explicit_family = "State";
+                spec.priority = "low";
+            } else if (chan == "High_Periodic") {
+                spec.explicit_family = "Periodic";
+                spec.priority = "high";
+            } else if (chan == "Low_Periodic") {
+                spec.explicit_family = "Periodic";
+                spec.priority = "low";
+            } else if (chan == "High_Auto") {
+                spec.priority = "high";
+            } else if (chan == "Low_Auto") {
+                spec.priority = "low";
+            } else if (chan == "Auto") {
+                // Keep LAN QoS family and default priority.
+            } else {
+                throw std::runtime_error(
+                        "unsupported channel '" + chan
+                        + "' in act.topic_channels for topic " + topic);
+            }
+            if (colon != std::string::npos) {
+                const int ms = integer(
+                        rhs.substr(colon + 1),
+                        "act.topic_channels min_separation_ms",
+                        0,
+                        86400000);
+                if (ms > 0 && spec.explicit_family == "Event") {
+                    throw std::runtime_error(
+                            "min_separation_ms is not supported on Event topic: "
+                            + topic);
+                }
+                spec.min_separation_ms = static_cast<uint32_t>(ms);
+            }
+            configured_channels_[topic] = std::move(spec);
+        }
+    }
+
+    // Parse optional startup Connext logger configuration (`act.log.*`).
+    const auto log_opt = [&](const char *key) -> std::string {
+        const auto found = properties.find(key);
+        return found == properties.end() ? std::string() : found->second;
+    };
+    logging.service_verbosity = log_opt("act.log.service_verbosity");
+    logging.dds_verbosity = log_opt("act.log.dds_verbosity");
+    logging.print_format = log_opt("act.log.print_format");
+    logging.file = log_opt("act.log.file");
+    const std::string suffix = log_opt("act.log.file_suffix");
+    if (!suffix.empty())
+        logging.file_suffix = suffix;
+    const std::string max_bytes_str = log_opt("act.log.max_bytes");
+    if (!max_bytes_str.empty()) {
+        logging.max_bytes = static_cast<uint32_t>(
+                integer(max_bytes_str, "act.log.max_bytes", 0, 1073741824));
+    }
+    const std::string max_files_str = log_opt("act.log.max_files");
+    if (!max_files_str.empty()) {
+        logging.max_files = static_cast<uint32_t>(
+                integer(max_files_str, "act.log.max_files", 1, 1000));
+    }
+    const std::string cats = log_opt("act.log.categories");
+    if (!cats.empty()) {
+        for (const auto &entry : split_csv(cats)) {
+            const auto eq = entry.find('=');
+            if (eq == std::string::npos || eq == 0 || eq + 1 >= entry.size()) {
+                throw std::runtime_error(
+                        "invalid act.log.categories entry (expected category=VERBOSITY): "
+                        + entry);
+            }
+            logging.categories.emplace_back(
+                    entry.substr(0, eq), entry.substr(eq + 1));
+        }
+    }
+
     router::WanCodec codec { dds::core::QosProvider(config.types_xml_path),
                              codec_mappings(),
                              true };
@@ -1000,20 +1130,39 @@ bool GatewayModel::register_discovered_topic(
         return false;
     }
     auto next = *this;
+    std::string effective_family = base_family;
+    std::string effective_priority = priority;
+    const auto cfg = next.configured_channels_.find(topic);
+    if (cfg != next.configured_channels_.end()) {
+        if (!cfg->second.explicit_family.empty())
+            effective_family = cfg->second.explicit_family;
+        if (!cfg->second.priority.empty())
+            effective_priority = cfg->second.priority;
+        if (cfg->second.min_separation_ms > 0
+            && !next.tx_min_separation_ms_.count(topic)) {
+            if (effective_family == "Event") {
+                throw std::runtime_error(
+                        "min_separation_ms is not supported on Event topic: "
+                        + topic);
+            }
+            next.tx_min_separation_ms_[topic] = cfg->second.min_separation_ms;
+        }
+    }
     if (!next.custom_mappings_.count(topic)) {
         next.custom_mappings_[topic] = router::WanMapping {
             topic,
             type_name,
-            (base_family == "Event" || base_family == "State") ? "Event"
-                                                               : "Status",
+            (effective_family == "Event" || effective_family == "State")
+                    ? "Event"
+                    : "Status",
             topic,
             0,
             "",
             ""
         };
-        next.custom_families_[topic] = base_family;
+        next.custom_families_[topic] = effective_family;
         if (!next.topic_priorities.count(topic)) {
-            next.topic_priorities[topic] = priority;
+            next.topic_priorities[topic] = effective_priority;
         }
     }
     const std::string lan_name = next.config.admin_participant;

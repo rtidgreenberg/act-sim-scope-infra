@@ -398,6 +398,44 @@ int main(int argc, char **argv)
                   && rx_filter.parameters[0] == "'Platform_30'"
                   && rx_filter.parameters[1] == "'TEAM_A'"
                   && rx_filter.parameters[2] == "'Platform_31'");
+
+            // Startup act.topic_channels (explicit + High_Auto/Low_Auto + :ms) & act.log.*
+            auto ch_props = auto_props;
+            ch_props["act.topic_channels"] =
+                    "DeviceCommands=Low_Periodic:500,DeviceUpdates=High_Auto:1000";
+            ch_props["act.log.dds_verbosity"] = "WARNING";
+            ch_props["act.log.categories"] = "user=STATUS_LOCAL,discovery=WARNING";
+            ch_props["act.log.print_format"] = "TIMESTAMPED";
+            ch_props["act.log.file"] = "/tmp/gw_test";
+            ch_props["act.log.max_bytes"] = "1048576";
+            ch_props["act.log.max_files"] = "3";
+            act_rs::GatewayModel ch_model(ch_props);
+            // Explicit Low_Periodic overrides LAN Event QoS; High_Auto promotes Periodic -> High_Periodic.
+            check(ch_model.register_discovered_topic(
+                    "DeviceCommands", "DeviceCommand", "Event", "normal", true, "global", true));
+            check(ch_model.register_discovered_topic(
+                    "DeviceUpdates", "DeviceStatus", "Periodic", "normal", true, "global", true));
+            check(std::string(ch_model.transport_mapping("DeviceCommands").family) == "Low_Periodic");
+            check(ch_model.tx_min_separation_ms("DeviceCommands") == 500u);
+            check(std::string(ch_model.transport_mapping("DeviceUpdates").family) == "High_Periodic");
+            check(ch_model.tx_min_separation_ms("DeviceUpdates") == 1000u);
+            check(ch_model.logging.dds_verbosity == "WARNING"
+                  && ch_model.logging.print_format == "TIMESTAMPED"
+                  && ch_model.logging.file == "/tmp/gw_test"
+                  && ch_model.logging.max_bytes == 1048576u
+                  && ch_model.logging.max_files == 3u
+                  && ch_model.logging.categories.size() == 2);
+            // Invalid channel or min_separation_ms on Event must be rejected.
+            rejected([&] {
+                auto bad = auto_props;
+                bad["act.topic_channels"] = "DeviceCommands=Bogus_Channel";
+                act_rs::GatewayModel m(bad);
+            });
+            rejected([&] {
+                auto bad = auto_props;
+                bad["act.topic_channels"] = "DeviceCommands=High_Event:250";
+                act_rs::GatewayModel m(bad);
+            });
         }
         std::puts(
                 "full-type registry/model/codec checks passed (no DDS "

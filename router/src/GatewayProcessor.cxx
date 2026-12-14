@@ -56,6 +56,7 @@
 #include "core/WanStatsPoll.hpp"
 
 #include <rti/config/Logger.hpp>
+#include <rti/routing/Logger.hpp>
 #include <rti/routing/processor/ProcessorPlugin.hpp>
 
 #include <algorithm>
@@ -128,6 +129,105 @@ void validate_lan_participant(
 }
 
 /// Return true if at least one `Binding` for a topic is currently enabled.
+rti::config::Verbosity parse_log_verbosity(const std::string &v)
+{
+    if (v == "SILENT")
+        return rti::config::Verbosity::SILENT;
+    if (v == "EXCEPTION" || v == "ERROR")
+        return rti::config::Verbosity::EXCEPTION;
+    if (v == "WARNING" || v == "WARN")
+        return rti::config::Verbosity::WARNING;
+    if (v == "STATUS_LOCAL" || v == "LOCAL" || v == "INFO")
+        return rti::config::Verbosity::STATUS_LOCAL;
+    if (v == "STATUS_REMOTE" || v == "REMOTE")
+        return rti::config::Verbosity::STATUS_REMOTE;
+    if (v == "STATUS_ALL" || v == "ALL" || v == "DEBUG")
+        return rti::config::Verbosity::STATUS_ALL;
+    throw std::runtime_error("unsupported Connext log verbosity: " + v);
+}
+
+rti::config::LogCategory parse_log_category(const std::string &c)
+{
+    if (c == "platform")
+        return rti::config::LogCategory::platform;
+    if (c == "communication")
+        return rti::config::LogCategory::communication;
+    if (c == "database")
+        return rti::config::LogCategory::database;
+    if (c == "entities")
+        return rti::config::LogCategory::entities;
+    if (c == "api")
+        return rti::config::LogCategory::api;
+    if (c == "discovery")
+        return rti::config::LogCategory::discovery;
+    if (c == "security")
+        return rti::config::LogCategory::security;
+    if (c == "user")
+        return rti::config::LogCategory::user;
+    if (c == "all_categories" || c == "all")
+        return rti::config::LogCategory::all_categories;
+    throw std::runtime_error("unsupported Connext log category: " + c);
+}
+
+rti::config::PrintFormat parse_log_print_format(const std::string &f)
+{
+    if (f == "DEFAULT")
+        return rti::config::PrintFormat::DEFAULT;
+    if (f == "TIMESTAMPED")
+        return rti::config::PrintFormat::TIMESTAMPED;
+    if (f == "VERBOSE")
+        return rti::config::PrintFormat::VERBOSE;
+    if (f == "VERBOSE_TIMESTAMPED")
+        return rti::config::PrintFormat::VERBOSE_TIMESTAMPED;
+    if (f == "DEBUG")
+        return rti::config::PrintFormat::DEBUG;
+    if (f == "MINIMAL")
+        return rti::config::PrintFormat::MINIMAL;
+    if (f == "MAXIMAL")
+        return rti::config::PrintFormat::MAXIMAL;
+    throw std::runtime_error("unsupported Connext log print_format: " + f);
+}
+
+void apply_logging_config(const GatewayModel::LoggingConfig &cfg)
+{
+    auto &logger = rti::config::Logger::instance();
+    if (!cfg.file.empty()) {
+        if (cfg.max_bytes > 0) {
+            logger.output_file_set(
+                    cfg.file.c_str(),
+                    cfg.file_suffix.c_str(),
+                    static_cast<int32_t>(cfg.max_bytes),
+                    static_cast<int32_t>(cfg.max_files));
+        } else {
+            logger.output_file(cfg.file.c_str());
+        }
+    } else {
+        // Line-buffer stdout so redirected log files flush immediately.
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+    }
+    if (!cfg.print_format.empty()) {
+        logger.print_format(parse_log_print_format(cfg.print_format));
+    }
+    if (!cfg.service_verbosity.empty()) {
+        rti::routing::Logger::instance().service_verbosity(
+                parse_log_verbosity(cfg.service_verbosity));
+    }
+    if (!cfg.dds_verbosity.empty()) {
+        logger.verbosity(parse_log_verbosity(cfg.dds_verbosity));
+    }
+    if (cfg.categories.empty()) {
+        logger.verbosity_by_category(
+                rti::config::LogCategory::user,
+                rti::config::Verbosity::STATUS_LOCAL);
+    } else {
+        for (const auto &kv : cfg.categories) {
+            logger.verbosity_by_category(
+                    parse_log_category(kv.first),
+                    parse_log_verbosity(kv.second));
+        }
+    }
+}
+
 bool enabled(const std::vector<Binding> &bindings)
 {
     return std::any_of(
@@ -290,13 +390,7 @@ public:
         if (!model_.config.presence_participant.empty()) {
             monitor_.reset(new GatewayMonitor(route, model_, codec_, &ports));
         }
-        // Line-buffer stdout so Connext Logger output flushes immediately to
-        // redirected log files, and enable user-category informational logs
-        // at Routing Service's default `-verbosity 1`.
-        std::setvbuf(stdout, nullptr, _IOLBF, 0);
-        rti::config::Logger::instance().verbosity_by_category(
-                rti::config::LogCategory::user,
-                rti::config::Verbosity::STATUS_LOCAL);
+        apply_logging_config(model_.logging);
         rti::config::Logger::instance().informational(
                 ("event=rs.gateway.started node=" + model_.config.node_name
                  + " mode=" + std::string(monitor_ ? "mesh" : "data_plane_only")

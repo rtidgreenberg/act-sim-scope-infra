@@ -283,7 +283,40 @@ startup_delay_sec() {
     printf '%d.%09d' "$((slot / count))" "$(((slot % count) * 1000000000 / count))"
 }
 
+system_config_environment_yaml() {
+    cat <<EOF
+      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
+      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
+      ACT_TOPIC_CHANNELS: "${ACT_TOPIC_CHANNELS:-}"
+      RS_FLOW_BYTES_PER_PERIOD: "${RS_FLOW_BYTES_PER_PERIOD:-5000}"
+      RS_FLOW_PERIOD_SEC: "${RS_FLOW_PERIOD_SEC:-0}"
+      RS_FLOW_PERIOD_NANOSEC: "${RS_FLOW_PERIOD_NANOSEC:-10000000}"
+      ACT_LOG_SERVICE_VERBOSITY: "${ACT_LOG_SERVICE_VERBOSITY:-}"
+      ACT_LOG_DDS_VERBOSITY: "${ACT_LOG_DDS_VERBOSITY:-}"
+      ACT_LOG_CATEGORIES: "${ACT_LOG_CATEGORIES:-user=STATUS_LOCAL}"
+      ACT_LOG_PRINT_FORMAT: "${ACT_LOG_PRINT_FORMAT:-}"
+      ACT_LOG_FILE: "${ACT_LOG_FILE:-}"
+      ACT_LOG_FILE_SUFFIX: "${ACT_LOG_FILE_SUFFIX:-.log}"
+      ACT_LOG_MAX_BYTES: "${ACT_LOG_MAX_BYTES:-0}"
+      ACT_LOG_MAX_FILES: "${ACT_LOG_MAX_FILES:-5}"
+EOF
+}
+
+load_system_config_defaults() {
+    local cfg="${ACT_SYSTEM_CONFIG:-$V2_ROOT/config/system_config.yaml}"
+    [[ -f "$cfg" ]] || return 0
+    local line key val
+    while IFS= read -r line; do
+        key="${line%%=*}"
+        val="${line#*=}"
+        if [[ -z "${!key+x}" ]]; then
+            eval "export ${key}=${val}"
+        fi
+    done < <(python3 "$SCRIPT_DIR/system_config_loader.py" --config "$cfg" --format sh)
+}
+
 write_compose() {
+    load_system_config_defaults
     local compose_file="$WORKDIR/compose.yaml" id policy_environment
     policy_environment="$(python3 "$REPO_ROOT/example/qos/wan_policy.py")"
     source /dev/stdin <<< "$policy_environment"
@@ -320,8 +353,7 @@ $(container_user_yaml)
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
-      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
-      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
+$(system_config_environment_yaml)
       WAN_STARTUP_DELAY_SEC: "0"
       SIM_DESTINATION: Platform_30
       SIM_VERBOSITY: "${VERBOSITY}"
@@ -370,8 +402,7 @@ $(platform_router_name_yaml "$id")
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
-      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
-      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
+$(system_config_environment_yaml)
       WAN_STARTUP_DELAY_SEC: "$(startup_delay_sec "$slot")"
       ACT_SIM_WORKLOAD_PROFILE: "${ACT_SIM_WORKLOAD_PROFILE:-nominal}"
       ACT_SIM_CONTACT_PAYLOAD_BYTES: "${ACT_SIM_CONTACT_PAYLOAD_BYTES:-}"
