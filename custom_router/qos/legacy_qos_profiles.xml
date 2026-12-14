@@ -1,0 +1,543 @@
+<?xml version="1.0"?>
+
+<!--
+  Legacy / Alternate DDS QoS Profiles (ACT_QOS_LIB extension)
+
+  Contains profiles used only by the archived custom C++ router (custom_router/),
+  legacy 2-topic / 3-topic WAN contracts, and debug journal utilities.
+  Load alongside example/qos/act_qos_profiles.xml when running custom_router
+  or legacy tests:
+    NDDS_QOS_PROFILES="example/qos/act_qos_profiles.xml;custom_router/qos/legacy_qos_profiles.xml"
+-->
+
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.3.0/rti_dds_qos_profiles.xsd">
+
+  <configuration_variables>
+    <!-- IPv4 unicast WAN discovery peer slots (up to 11 peers) for legacy IPv4 WAN profiles. -->
+    <element>
+      <name>WAN_PEER</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER2</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER3</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER4</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER5</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER6</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER7</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER8</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER9</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER10</name>
+      <value>127.0.0.1</value>
+    </element>
+    <element>
+      <name>WAN_PEER11</name>
+      <value>127.0.0.1</value>
+    </element>
+  </configuration_variables>
+
+  <qos_library name="ACT_QOS_LIB">
+    <!-- UDPv4-only LAN participant for journal/audit observers (avoids SHMEM segments). -->
+    <qos_profile name="router_journal_participant"
+                 base_name="ACT_QOS_LIB::lan_participant_base">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="lan_status_1s" base_name="ACT_QOS_LIB::lan_status">
+      <datareader_qos>
+        <!-- Downsample periodic LAN input before routing. -->
+        <time_based_filter>
+          <minimum_separation>
+            <sec>1</sec>
+            <nanosec>0</nanosec>
+          </minimum_separation>
+        </time_based_filter>
+      </datareader_qos>
+    </qos_profile>
+
+    <!-- Legacy IPv4 WAN participant policies and custom-router flow control. -->
+    <qos_profile name="wan_router_participant_base" base_name="ACT_QOS_LIB::participant_discovery_base">
+      <domain_participant_qos>
+        <base_name>
+          <element>BuiltinQosSnippetLib::Optimization.Discovery.Participant.Compact</element>
+        </base_name>
+
+        <transport_builtin>
+          <mask>UDPv4</mask>
+          <udpv4>
+            <multicast_ttl>$(WAN_TTL)</multicast_ttl>
+          </udpv4>
+        </transport_builtin>
+
+        <discovery_config>
+          <builtin_discovery_plugins>SPDP2 | SEDP</builtin_discovery_plugins>
+          <request_types_filter>*</request_types_filter>
+          <initial_participant_announcements>3</initial_participant_announcements>
+          <participant_liveliness_assert_period>
+            <sec>30</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_assert_period>
+          <participant_liveliness_lease_duration>
+            <sec>$(WAN_TIMEOUT_SEC)</sec>
+            <nanosec>0</nanosec>
+          </participant_liveliness_lease_duration>
+          <publication_writer>
+            <low_watermark>0</low_watermark>
+            <high_watermark>1</high_watermark>
+            <heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </heartbeat_period>
+            <fast_heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </fast_heartbeat_period>
+            <late_joiner_heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </late_joiner_heartbeat_period>
+            <max_heartbeat_retries>$(WAN_HB_RETRIES)</max_heartbeat_retries>
+            <heartbeats_per_max_samples>0</heartbeats_per_max_samples>
+            <min_nack_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </min_nack_response_delay>
+            <max_nack_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </max_nack_response_delay>
+          </publication_writer>
+          <subscription_writer>
+            <low_watermark>0</low_watermark>
+            <high_watermark>1</high_watermark>
+            <heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </heartbeat_period>
+            <fast_heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </fast_heartbeat_period>
+            <late_joiner_heartbeat_period>
+              <sec>$(WAN_HB_PERIOD_SEC)</sec>
+              <nanosec>0</nanosec>
+            </late_joiner_heartbeat_period>
+            <max_heartbeat_retries>1000</max_heartbeat_retries>
+            <heartbeats_per_max_samples>0</heartbeats_per_max_samples>
+            <min_nack_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </min_nack_response_delay>
+            <max_nack_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </max_nack_response_delay>
+          </subscription_writer>
+          <publication_reader>
+            <min_heartbeat_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </min_heartbeat_response_delay>
+            <max_heartbeat_response_delay>
+              <sec>1</sec>
+              <nanosec>0</nanosec>
+            </max_heartbeat_response_delay>
+          </publication_reader>
+          <subscription_reader>
+            <min_heartbeat_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </min_heartbeat_response_delay>
+            <max_heartbeat_response_delay>
+              <sec>1</sec>
+              <nanosec>0</nanosec>
+            </max_heartbeat_response_delay>
+          </subscription_reader>
+          <participant_configuration_reader>
+            <min_heartbeat_response_delay>
+              <sec>0</sec>
+              <nanosec>0</nanosec>
+            </min_heartbeat_response_delay>
+            <max_heartbeat_response_delay>
+              <sec>1</sec>
+              <nanosec>0</nanosec>
+            </max_heartbeat_response_delay>
+          </participant_configuration_reader>
+        </discovery_config>
+
+        <resource_limits>
+          <type_code_max_serialized_length>0</type_code_max_serialized_length>
+          <type_object_max_serialized_length>LENGTH_AUTO</type_object_max_serialized_length>
+        </resource_limits>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_router_participant" base_name="ACT_QOS_LIB::wan_router_participant_base">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+          <udpv6>
+            <multicast_ttl>$(WAN_TTL)</multicast_ttl>
+            <recv_socket_buffer_size>2097152</recv_socket_buffer_size>
+          </udpv6>
+        </transport_builtin>
+        <discovery>
+          <initial_peers>
+            <element>$(WAN_PEER)</element>
+            <element>$(WAN_PEER2)</element>
+            <element>$(WAN_PEER3)</element>
+            <element>$(WAN_PEER4)</element>
+            <element>$(WAN_PEER5)</element>
+            <element>$(WAN_PEER6)</element>
+            <element>$(WAN_PEER7)</element>
+            <element>$(WAN_PEER8)</element>
+            <element>$(WAN_PEER9)</element>
+            <element>$(WAN_PEER10)</element>
+            <element>$(WAN_PEER11)</element>
+          </initial_peers>
+          <multicast_receive_addresses>
+            <element>$(WAN_RECEIVE_MULTICAST)</element>
+          </multicast_receive_addresses>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Opt-in contract profile; legacy WAN participants retain their limits. -->
+    <qos_profile name="wan_two_topic_participant"
+                 base_name="ACT_QOS_LIB::wan_router_participant">
+      <domain_participant_qos>
+        <resource_limits>
+          <contentfilter_property_max_length>16384</contentfilter_property_max_length>
+        </resource_limits>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_router_participant_emane"
+                 base_name="ACT_QOS_LIB::wan_router_participant">
+      <domain_participant_qos>
+        <transport_builtin>
+          <udpv4>
+            <allow_interfaces_list>
+              <element>emane0</element>
+            </allow_interfaces_list>
+          </udpv4>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_two_topic_participant_emane"
+                 base_name="ACT_QOS_LIB::wan_router_participant_emane">
+      <domain_participant_qos>
+        <resource_limits>
+          <contentfilter_property_max_length>16384</contentfilter_property_max_length>
+        </resource_limits>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Custom-router three-topic controller: nominal 2 Mbps, not RF airtime.
+         Native Routing Service uses rs_priority_participant instead. -->
+    <qos_profile name="wan_three_topic_participant"
+                 base_name="ACT_QOS_LIB::wan_two_topic_participant">
+      <domain_participant_qos>
+        <property>
+          <value>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.scheduling_policy</name>
+              <value>DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.max_tokens</name>
+              <value>1</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.tokens_added_per_period</name>
+              <value>1</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.tokens_leaked_per_period</name>
+              <value>0</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.bytes_per_token</name>
+              <value>2500</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.period.sec</name>
+              <value>0</value>
+            </element>
+            <element>
+              <name>dds.flow_controller.token_bucket.wan_priority.token_bucket.period.nanosec</name>
+              <value>10000000</value>
+            </element>
+          </value>
+        </property>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_three_topic_participant_emane"
+                 base_name="ACT_QOS_LIB::wan_three_topic_participant">
+      <domain_participant_qos>
+        <transport_builtin>
+          <udpv4>
+            <allow_interfaces_list><element>emane0</element></allow_interfaces_list>
+          </udpv4>
+        </transport_builtin>
+      </domain_participant_qos>
+    </qos_profile>
+
+    <!-- Legacy WAN periodic & three-topic endpoint profiles. -->
+    <qos_profile name="wan_periodic" base_name="BuiltinQosLib::Generic.Common">
+      <datawriter_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>50</depth>
+        </history>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_union_periodic" base_name="ACT_QOS_LIB::wan_periodic">
+      <datawriter_qos>
+        <durability><kind>VOLATILE_DURABILITY_QOS</kind></durability>
+        <deadline><period><sec>10</sec><nanosec>0</nanosec></period></deadline>
+      </datawriter_qos>
+      <datareader_qos>
+        <durability><kind>VOLATILE_DURABILITY_QOS</kind></durability>
+        <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+        <deadline><period><sec>10</sec><nanosec>0</nanosec></period></deadline>
+        <property>
+          <value>
+            <element>
+              <name>act.presence.dead_timeout_sec</name>
+              <value>$(WAN_TIMEOUT_SEC)</value>
+            </element>
+          </value>
+        </property>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_three_topic_event" base_name="ACT_QOS_LIB::wan_event">
+      <datawriter_qos>
+        <publish_mode>
+          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
+          <flow_controller_name>dds.flow_controller.token_bucket.wan_priority</flow_controller_name>
+          <priority>-1</priority>
+        </publish_mode>
+        <multi_channel>
+          <filter_name>DDSPRIFLTR</filter_name>
+          <channels>
+            <element><filter_expression>@priority &gt;= 100</filter_expression><priority>-1</priority><multicast_settings/></element>
+            <element><filter_expression>@priority &lt; 100</filter_expression><priority>-1</priority><multicast_settings/></element>
+          </channels>
+        </multi_channel>
+        <protocol>
+          <rtps_reliable_writer>
+            <max_bytes_per_nack_response>65536</max_bytes_per_nack_response>
+          </rtps_reliable_writer>
+        </protocol>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="wan_union_contacts" base_name="ACT_QOS_LIB::wan_three_topic_event">
+      <datawriter_qos>
+        <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+      </datawriter_qos>
+    </qos_profile>
+
+    <!-- Legacy WAN health and custom-router LAN monitoring endpoints. -->
+    <qos_profile name="router_health" base_name="ACT_QOS_LIB::wan_event">
+      <datawriter_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+        <deadline>
+          <period>
+            <sec>10</sec>
+            <nanosec>0</nanosec>
+          </period>
+        </deadline>
+        <liveliness>
+          <kind>AUTOMATIC_LIVELINESS_QOS</kind>
+          <lease_duration>
+            <sec>15</sec>
+            <nanosec>0</nanosec>
+          </lease_duration>
+        </liveliness>
+      </datawriter_qos>
+      <datareader_qos>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+        <deadline>
+          <period>
+            <sec>10</sec>
+            <nanosec>0</nanosec>
+          </period>
+        </deadline>
+        <liveliness>
+          <kind>AUTOMATIC_LIVELINESS_QOS</kind>
+          <lease_duration>
+            <sec>15</sec>
+            <nanosec>0</nanosec>
+          </lease_duration>
+        </liveliness>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="router_mesh_status" base_name="BuiltinQosLib::Generic.Common">
+      <datawriter_qos>
+        <publish_mode>
+          <kind>ASYNCHRONOUS_PUBLISH_MODE_QOS</kind>
+        </publish_mode>
+        <reliability>
+          <kind>BEST_EFFORT_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>VOLATILE_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>1</depth>
+        </history>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="router_lifecycle_reader">
+      <datareader_qos>
+        <reader_data_lifecycle>
+          <autopurge_nowriter_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_nowriter_instances_delay>
+          <autopurge_disposed_instances_delay>
+            <sec>DURATION_INFINITE_SEC</sec>
+            <nanosec>DURATION_INFINITE_NSEC</nanosec>
+          </autopurge_disposed_instances_delay>
+        </reader_data_lifecycle>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="router_admin_command" base_name="ACT_QOS_LIB::lan_event">
+      <datareader_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>VOLATILE_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>16</depth>
+        </history>
+      </datareader_qos>
+    </qos_profile>
+
+    <qos_profile name="router_admin_command_ack" base_name="ACT_QOS_LIB::lan_event">
+      <datawriter_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>VOLATILE_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>16</depth>
+        </history>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="router_controller_journal" base_name="ACT_QOS_LIB::lan_event">
+      <datawriter_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>256</depth>
+        </history>
+        <protocol>
+          <rtps_reliable_writer>
+            <min_send_window_size>LENGTH_UNLIMITED</min_send_window_size>
+            <max_send_window_size>LENGTH_UNLIMITED</max_send_window_size>
+          </rtps_reliable_writer>
+        </protocol>
+      </datawriter_qos>
+    </qos_profile>
+
+    <qos_profile name="router_link_stats" base_name="ACT_QOS_LIB::lan_event">
+      <datawriter_qos>
+        <reliability>
+          <kind>RELIABLE_RELIABILITY_QOS</kind>
+        </reliability>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+        <history>
+          <kind>KEEP_LAST_HISTORY_QOS</kind>
+          <depth>8</depth>
+        </history>
+      </datawriter_qos>
+      <datareader_qos>
+        <durability>
+          <kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind>
+        </durability>
+      </datareader_qos>
+    </qos_profile>
+  </qos_library>
+
+</dds>

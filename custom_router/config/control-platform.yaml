@@ -42,6 +42,7 @@ types:
 
 qos_libraries:
   - example/qos/act_qos_profiles.xml
+  - custom_router/qos/legacy_qos_profiles.xml
 
 qos_profiles:
   router_lan_participant: ACT_QOS_LIB::lan_router_participant

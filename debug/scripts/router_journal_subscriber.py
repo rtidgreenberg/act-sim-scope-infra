@@ -19,6 +19,7 @@ import rti.connextdds as dds  # noqa: E402
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
 QOS_XML = REPO_ROOT / "example" / "qos" / "act_qos_profiles.xml"
+LEGACY_QOS_XML = REPO_ROOT / "custom_router" / "qos" / "legacy_qos_profiles.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "debug" / "logs" / "journal" / "router_journal.jsonl"
 TOPICS = (
     ("ActRouterControllerJournal", "ControllerJournalRecord", "router_controller_journal"),
@@ -27,13 +28,19 @@ TOPICS = (
 )
 
 
+def _qos_provider():
+    params = dds.QosProviderParams()
+    params.url_profile = [str(QOS_XML), str(LEGACY_QOS_XML)]
+    return dds.QosProvider(params)
+
+
 def journal_participant_qos():
-    return dds.QosProvider(str(QOS_XML)).participant_qos_from_profile(
+    return _qos_provider().participant_qos_from_profile(
         "ACT_QOS_LIB::router_journal_participant")
 
 
 def reader_qos(profile):
-    return dds.QosProvider(str(QOS_XML)).datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
+    return _qos_provider().datareader_qos_from_profile("ACT_QOS_LIB::" + profile)
 
 
 def main():
