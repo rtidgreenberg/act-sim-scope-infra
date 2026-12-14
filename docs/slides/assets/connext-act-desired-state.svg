@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">Desired-State C2 vs Local Autonomy Across Blackouts</title>
+  <desc id="desc">Block diagram showing how C2 publishes keyed desired Team state over High_State (RELIABLE, TRANSIENT_LOCAL, KEEP_LAST(1)) rather than issuing remote WAN RPCs, while each edge platform's local autonomy controller reconciles replayed C2 state with local mission phase and link health via LAN GatewayControl RPC and reports actual state back to C2.</desc>
+  <defs>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <marker id="arrow-o" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 14px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .right { text-anchor: end; }
+      .white { fill: #ffffff; font-weight: bold; }
+      .white-sub { fill: #e2e8f0; font-size: 12.8px; }
+      .heading-b { fill: #004c97; font-weight: bold; font-size: 16px; }
+      .heading-o { fill: #b85d00; font-weight: bold; font-size: 14px; }
+      .small { font-size: 12.5px; fill: #55595c; }
+      .mono-b { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; font-weight: bold; fill: #004c97; }
+      .mono-o { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; font-weight: bold; fill: #b85d00; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .wan-bg { fill: #fafbfc; stroke: #bbbcbc; stroke-width: 2; }
+      .plat-panel { fill: #eef5fc; stroke: #004c97; stroke-width: 2.2; }
+      .card-o { fill: #fff8ee; stroke: #ed8b00; stroke-width: 1.8; }
+      .card-b { fill: #ffffff; stroke: #004c97; stroke-width: 1.8; }
+      .card-b-tint { fill: #eef5fc; stroke: #004c97; stroke-width: 1.8; }
+      .gw { fill: #004c97; }
+      .line-b { fill: none; stroke: #004c97; stroke-width: 2.8; marker-end: url(#arrow-b); }
+      .line-o { fill: none; stroke: #ed8b00; stroke-width: 2.8; marker-end: url(#arrow-o); }
+    </style>
+  </defs>
+
+  <!-- 1. LEFT: C2 / Control Node -->
+  <rect x="8" y="10" width="316" height="358" rx="10" class="panel"/>
+  <text x="166" y="34" class="center heading-b">C2 / Control Node</text>
+  <text x="166" y="52" class="center small">Publishes intent — never remote WAN RPCs</text>
+
+  <rect x="22" y="68" width="288" height="128" rx="8" class="card-o"/>
+  <text x="166" y="90" class="center heading-o">1. Publish Desired State</text>
+  <text x="36" y="113" class="left small">• Operator / C2 controller writes</text>
+  <text x="36" y="132" class="left small">  keyed <tspan class="mono-o">TeamAssignment</tspan> per node</text>
+  <text x="36" y="153" class="left small">• No synchronous remote admin calls</text>
+  <text x="166" y="180" class="center" style="font-size:12px; font-weight:bold; fill:#b85d00;">Safe even if target platform is offline</text>
+
+  <rect x="22" y="214" width="288" height="138" rx="8" class="card-b"/>
+  <text x="166" y="236" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">4. Closed-Loop Verification</text>
+  <text x="36" y="259" class="left small">• C2 gateway receives peer actuals</text>
+  <text x="36" y="279" class="left small">• Compares desired team vs. reported</text>
+  <text x="36" y="298" class="left small">  active teams &amp; WAN CFT filters</text>
+  <text x="166" y="334" class="center" style="font-size:12px; font-weight:bold; fill:#004c97;">Confirms fleet convergence on C2 LAN</text>
+
+  <!-- 2. CENTER: Contested / Intermittent Radio WAN -->
+  <rect x="368" y="10" width="360" height="358" rx="10" class="wan-bg"/>
+  <text x="548" y="34" class="center heading-b">Contested / Intermittent WAN</text>
+  <text x="548" y="52" class="center small">Survives blackouts &amp; simultaneous restarts</text>
+
+  <rect x="384" y="68" width="328" height="128" rx="8" class="card-o"/>
+  <text x="548" y="90" class="center heading-o">2. High_State Replay Channel</text>
+  <text x="548" y="110" class="center mono-o">RELIABLE · TRANSIENT_LOCAL · KEEP_LAST(1)</text>
+  <text x="398" y="133" class="left small">• Retains latest desired state per platform</text>
+  <text x="398" y="153" class="left small">• Replays automatically after RF blackout</text>
+  <text x="398" y="173" class="left small">• Replays on platform reboot (no C2 resend)</text>
+
+  <rect x="384" y="214" width="328" height="138" rx="8" class="card-b-tint"/>
+  <text x="548" y="236" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">Actual Config &amp; Health Return</text>
+  <text x="548" y="256" class="center mono-b">High_State (Config) + High_Periodic (Health)</text>
+  <text x="398" y="279" class="left small">• Reports applied team tags &amp; active CFTs</text>
+  <text x="398" y="299" class="left small">• Reports 5 s presence &amp; passive RTT</text>
+  <text x="398" y="319" class="left small">• Updates C2 status automatically on rejoin</text>
+
+  <!-- Arrows C2 <-> WAN <-> Platform -->
+  <path d="M 310 132 H 378" class="line-o"/>
+  <path d="M 712 132 H 765" class="line-o"/>
+  <path d="M 772 283 H 719" class="line-b"/>
+  <path d="M 384 283 H 317" class="line-b"/>
+
+  <!-- 3. RIGHT: Edge Platform Node -->
+  <rect x="772" y="10" width="380" height="358" rx="10" class="plat-panel"/>
+  <rect x="772" y="10" width="380" height="34" rx="8" fill="#004c97"/>
+  <rect x="772" y="30" width="380" height="14" fill="#004c97"/>
+  <text x="962" y="32" class="center white" style="font-size:14px;">EDGE PLATFORM (SOLE LOCAL AUTHORITY)</text>
+
+  <rect x="788" y="56" width="348" height="134" rx="8" class="card-o"/>
+  <text x="962" y="77" class="center heading-o">3. Local Autonomy Reconciler</text>
+  <text x="802" y="98" class="left small">Reconciles 3 local LAN inputs:</text>
+  <text x="802" y="117" class="left small">• Replayed C2 <tspan class="mono-o">Team</tspan> state (when connected)</text>
+  <text x="802" y="136" class="left small">• Onboard mission phase (Idle vs. Active)</text>
+  <text x="802" y="155" class="left small">• Local link health &amp; EMCON policy</text>
+  <text x="962" y="177" class="center" style="font-size:11.8px; font-weight:bold; fill:#b85d00;">Can adapt or shed load autonomously offline</text>
+
+  <!-- Vertical LAN Loop -->
+  <path d="M 906 226 V 196" class="line-b"/>
+  <text x="894" y="215" class="right" style="font-size:11.5px; font-weight:bold; fill:#004c97;">GwStatus (LAN)</text>
+  <path d="M 998 190 V 220" class="line-o"/>
+  <text x="1010" y="215" class="left" style="font-size:11.5px; font-weight:bold; fill:#b85d00;">GatewayControl RPC</text>
+
+  <rect x="788" y="226" width="348" height="128" rx="8" class="gw"/>
+  <text x="962" y="250" class="center white" style="font-size:16px;">Platform ACT Gateway</text>
+  <line x1="810" y1="260" x2="1114" y2="260" stroke="#4d82b8" stroke-width="1.5"/>
+  <text x="804" y="281" class="left white-sub">• Applies teams, RX CFTs, TX rates &amp; pacing</text>
+  <text x="804" y="302" class="left white-sub">• Atomic local state_revision updates</text>
+  <text x="804" y="323" class="left white-sub">• Publishes updated config &amp; health to WAN</text>
+  <text x="962" y="344" class="center" style="fill:#ffd699; font-weight:bold; font-size:12.2px;">Zero split-brain · Instant auto-rejoin on restart</text>
+
+  <!-- BOTTOM SUMMARY BAR -->
+  <rect x="8" y="384" width="1144" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <text x="580" y="413" class="center" style="font-size:16.5px; font-weight:bold; fill:#333333;">C2 publishes desired state · Platforms keep sole local control offline · Reconnects &amp; restarts converge automatically</text>
+</svg>

@@ -17,34 +17,36 @@
     </style>
   </defs>
   <rect x="30" y="2" width="320" height="46" rx="8" class="app"/>
-  <text x="190" y="32" class="heading" style="font-size:21px;">Connext ACT Dashboard</text>
+  <text x="190" y="32" class="heading" style="font-size:21px;">Operator / C2 UI (Optional)</text>
   <rect x="10" y="92" width="360" height="246" rx="10" class="node"/>
-  <text x="190" y="120" class="heading">C2 / control node</text>
+  <text x="190" y="120" class="heading">C2 / Control Node</text>
   <path d="M60 58 V122" class="link"/>
   <text x="143" y="78" class="small">HTTP / WS</text>
   <rect x="30" y="132" width="320" height="56" rx="6" class="app"/>
-  <text x="190" y="155">C2 applications</text>
-  <text x="190" y="178" class="small">+ local DDS dashboard bridge</text>
+  <text x="190" y="155">C2 Mission Applications</text>
+  <text x="190" y="178" class="small">+ C2 orchestration logic</text>
   <path d="M190 198 V260" class="link"/>
   <rect x="56" y="211" width="268" height="30" fill="#f2f4f6"/>
-  <text x="190" y="233" class="small">Local DDS LAN: domain 20</text>
+  <text x="190" y="233" class="small">Isolated C2 DDS LAN</text>
   <rect x="60" y="270" width="260" height="48" rx="6" class="router"/>
   <text x="190" y="301" class="white">Connext ACT Gateway</text>
 
   <rect x="400" y="92" width="360" height="246" rx="10" class="node"/>
-  <text x="580" y="120" class="heading">Platform 30</text>
+  <text x="580" y="120" class="heading">Edge Platform 1</text>
   <rect x="420" y="132" width="320" height="56" rx="6" class="app"/>
-  <text x="580" y="166">Platform applications / sim</text>
+  <text x="580" y="155">Onboard Applications</text>
+  <text x="580" y="178" class="small">+ local autonomy controller</text>
   <path d="M580 198 V260" class="link"/>
   <rect x="446" y="211" width="268" height="30" fill="#f2f4f6"/>
-  <text x="580" y="233" class="small">Local DDS LAN: domain 30</text>
+  <text x="580" y="233" class="small">Isolated Platform DDS LAN</text>
   <rect x="450" y="270" width="260" height="48" rx="6" class="router"/>
   <text x="580" y="301" class="white">Connext ACT Gateway</text>
 
   <rect x="790" y="92" width="360" height="246" rx="10" class="node"/>
-  <text x="970" y="120" class="heading">Platform 31 … N</text>
+  <text x="970" y="120" class="heading">Edge Platform 2 … N</text>
   <rect x="810" y="132" width="320" height="56" rx="6" class="app"/>
-  <text x="970" y="166">Platform applications / sim</text>
+  <text x="970" y="155">Onboard Applications</text>
+  <text x="970" y="178" class="small">+ local autonomy controller</text>
   <path d="M970 198 V260" class="link"/>
   <rect x="836" y="211" width="268" height="30" fill="#f2f4f6"/>
   <text x="970" y="233" class="small">Separate DDS LAN per platform</text>
@@ -55,5 +57,5 @@
   <path d="M580 328 V380" class="link"/>
   <path d="M970 328 V380" class="link"/>
   <rect x="30" y="390" width="1100" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
-  <text x="580" y="420">Shared WAN DDS: domain 200 | Constrained links (EMANE in the test rig)</text>
+  <text x="580" y="420">Shared Tactical WAN Domain | Contested, Intermittent &amp; Low-Bandwidth Radio Links</text>
 </svg>

@@ -44,8 +44,8 @@
 
   <rect x="22" y="162" width="196" height="76" rx="8" class="pill"/>
   <text x="120" y="185" class="center" style="font-weight:bold; fill:#004c97;">State Topics</text>
-  <text x="120" y="206" class="center small">Team, RouterConfig,</text>
-  <text x="120" y="225" class="center small">ContactReport (latest/key)</text>
+  <text x="120" y="206" class="center small">Team, ContactReport,</text>
+  <text x="120" y="225" class="center small">Config (latest per key)</text>
 
   <rect x="22" y="252" width="196" height="96" rx="8" class="pill"/>
   <text x="120" y="275" class="center" style="font-weight:bold; fill:#004c97;">Periodic Topics</text>
@@ -85,7 +85,7 @@
 
   <!-- 3. CENTER: 6 Shared WAN Channels -->
   <rect x="502" y="10" width="406" height="356" rx="10" class="wan-bg"/>
-  <text x="705" y="35" class="center heading-b">6 Shared WAN Channels (Domain 200)</text>
+  <text x="705" y="35" class="center heading-b">6 Shared WAN Channels</text>
 
   <!-- HIGH PRIORITY GROUP -->
   <rect x="516" y="48" width="378" height="148" rx="8" class="hi-group"/>

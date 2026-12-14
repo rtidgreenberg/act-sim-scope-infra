@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">Closed-Loop Link Health and Adaptive Load Shedding</title>
+  <desc id="desc">Block diagram showing how Connext ACT measures peer presence, passive piggybacked RTT, and RTPS protocol pressure with zero extra probe packets, classifies link health via calibrated GwLinkThresholds in GwStatus, and enables the local orchestrator to throttle rates, narrow RX CFTs, or adjust WAN bandwidth while protecting High_Event mission commands.</desc>
+  <defs>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <marker id="arrow-o" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 14px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .white { fill: #ffffff; font-weight: bold; }
+      .white-sub { fill: #e2e8f0; font-size: 12.6px; }
+      .heading-b { fill: #004c97; font-weight: bold; font-size: 16px; }
+      .heading-o { fill: #b85d00; font-weight: bold; font-size: 13.8px; }
+      .small { font-size: 12.2px; fill: #55595c; }
+      .mono-b { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; font-weight: bold; fill: #004c97; }
+      .mono-o { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; font-weight: bold; fill: #b85d00; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .cls-panel { fill: #eef5fc; stroke: #004c97; stroke-width: 2; }
+      .act-panel { fill: #fff8ee; stroke: #ed8b00; stroke-width: 2.2; }
+      .card-b { fill: #ffffff; stroke: #004c97; stroke-width: 1.6; }
+      .card-o { fill: #ffffff; stroke: #ed8b00; stroke-width: 1.6; }
+      .gw { fill: #004c97; }
+      .line-b { fill: none; stroke: #004c97; stroke-width: 2.8; marker-end: url(#arrow-b); }
+      .line-o { fill: none; stroke: #ed8b00; stroke-width: 2.8; marker-end: url(#arrow-o); }
+    </style>
+  </defs>
+
+  <!-- 1. COL 1: Zero-Overhead WAN Sensing -->
+  <rect x="8" y="10" width="276" height="358" rx="10" class="panel"/>
+  <text x="146" y="34" class="center heading-b">1. Sense on Gateway</text>
+  <text x="146" y="52" class="center small">Zero dedicated ping packets</text>
+
+  <rect x="20" y="66" width="252" height="90" rx="7" class="card-b"/>
+  <text x="146" y="86" class="center" style="font-weight:bold; fill:#004c97; font-size:13.8px;">Peer Presence (5 s Heartbeat)</text>
+  <text x="146" y="106" class="center mono-b">ALIVE (&lt;10 s) → STALE (≥10 s)</text>
+  <text x="146" y="125" class="center small">→ DEAD after blackout window</text>
+  <text x="146" y="144" class="center small">(keeps writer-side CFTs enabled)</text>
+
+  <rect x="20" y="166" width="252" height="88" rx="7" class="card-b"/>
+  <text x="146" y="186" class="center" style="font-weight:bold; fill:#004c97; font-size:13.8px;">Passive Piggybacked RTT</text>
+  <text x="146" y="206" class="center small">Echoes peer seq + timestamp inside</text>
+  <text x="146" y="224" class="center small">next <tspan class="mono-b">RouterHealth</tspan> heartbeat</text>
+  <text x="146" y="243" class="center" style="font-size:11.8px; font-weight:bold; fill:#004c97;">Live RTT at 0 extra RF packets</text>
+
+  <rect x="20" y="264" width="252" height="90" rx="7" class="card-o"/>
+  <text x="146" y="284" class="center heading-o">RTPS Protocol Pressure</text>
+  <text x="146" y="304" class="center small">Per-peer &amp; per-channel deltas:</text>
+  <text x="146" y="323" class="center mono-o">NACKs · repairs · backlog</text>
+  <text x="146" y="342" class="center small">&amp; sample drop ratios</text>
+
+  <!-- Arrow Col 1 -> Col 2 -->
+  <path d="M 284 189 H 317" class="line-b"/>
+
+  <!-- 2. COL 2: Classify via GwStatus & Thresholds -->
+  <rect x="324" y="10" width="260" height="358" rx="10" class="cls-panel"/>
+  <rect x="324" y="10" width="260" height="34" rx="8" fill="#004c97"/>
+  <rect x="324" y="30" width="260" height="14" fill="#004c97"/>
+  <text x="454" y="32" class="center white" style="font-size:14px;">2. CLASSIFY ON LAN</text>
+
+  <rect x="338" y="56" width="232" height="92" rx="7" class="card-b"/>
+  <text x="454" y="77" class="center" style="font-weight:bold; fill:#004c97; font-size:13.8px;">Unified GwStatus (1 Hz)</text>
+  <text x="350" y="98" class="left small">• <tspan class="mono-b">peers[]</tspan> presence &amp; RTT</text>
+  <text x="350" y="117" class="left small">• <tspan class="mono-b">link_stats[]</tspan> RTPS pressure</text>
+  <text x="350" y="136" class="left small">• Queue depth &amp; CPU health</text>
+
+  <path d="M 454 148 V 168" class="line-b"/>
+
+  <rect x="338" y="174" width="232" height="180" rx="7" class="card-o"/>
+  <text x="454" y="195" class="center heading-o">GwLinkThresholds Tiers</text>
+  <rect x="350" y="206" width="208" height="29" rx="4" fill="#eef5fc" stroke="#004c97" stroke-width="1"/>
+  <text x="358" y="225" class="left" style="font-size:12px;"><tspan style="font-weight:bold; fill:#004c97;">Healthy</tspan> · &lt;5% loss, 0 NACKs</text>
+  <rect x="350" y="241" width="208" height="29" rx="4" fill="#fff8ee" stroke="#ed8b00" stroke-width="1"/>
+  <text x="358" y="260" class="left" style="font-size:12px;"><tspan style="font-weight:bold; fill:#b85d00;">Low</tspan> · ≥5% loss or ≥350 ms</text>
+  <rect x="350" y="276" width="208" height="29" rx="4" fill="#fff1df" stroke="#ed8b00" stroke-width="1.3"/>
+  <text x="358" y="295" class="left" style="font-size:12px;"><tspan style="font-weight:bold; fill:#b85d00;">Medium</tspan> · ≥25% loss / ≥750 ms</text>
+  <rect x="350" y="311" width="208" height="29" rx="4" fill="#eceff2" stroke="#7a7f85" stroke-width="1"/>
+  <text x="358" y="330" class="left" style="font-size:12px;"><tspan style="font-weight:bold; fill:#55595c;">Timed Out</tspan> · PRESENCE_DEAD</text>
+
+  <!-- Arrow Col 2 -> Col 3 -->
+  <path d="M 584 189 H 617" class="line-o"/>
+
+  <!-- 3. COL 3: Local Policy Adaptation -->
+  <rect x="624" y="10" width="260" height="358" rx="10" class="act-panel"/>
+  <rect x="624" y="10" width="260" height="34" rx="8" fill="#ed8b00"/>
+  <rect x="624" y="30" width="260" height="14" fill="#ed8b00"/>
+  <text x="754" y="32" class="center white" style="font-size:14px;">3. ADAPT LOCALLY (RPC)</text>
+
+  <rect x="638" y="56" width="232" height="90" rx="7" class="card-o"/>
+  <text x="754" y="77" class="center heading-o">Throttle or Mute TX</text>
+  <text x="754" y="96" class="center mono-o">GW_SET_PUBLICATIONS</text>
+  <text x="754" y="116" class="center small">Raise <tspan class="mono-b">min_separation_ms</tspan> or</text>
+  <text x="754" y="133" class="center small">mute routine Low_* topics</text>
+
+  <rect x="638" y="158" width="232" height="90" rx="7" class="card-o"/>
+  <text x="754" y="179" class="center heading-o">Shed Non-Critical RX</text>
+  <text x="754" y="198" class="center mono-o">GW_SET_SUBSCRIPTIONS</text>
+  <text x="754" y="218" class="center small">Trim optional peers/reports</text>
+  <text x="754" y="235" class="center small">(stops traffic at remote sender)</text>
+
+  <rect x="638" y="260" width="232" height="94" rx="7" class="card-b"/>
+  <text x="754" y="281" class="center" style="font-weight:bold; fill:#004c97; font-size:13.8px;">Pace Shared Token Bucket</text>
+  <text x="754" y="300" class="center mono-b">GW_SET_BANDWIDTH_BPS</text>
+  <text x="754" y="320" class="center small">Match WAN send ceiling to</text>
+  <text x="754" y="337" class="center small">degraded radio link rate</text>
+
+  <!-- Arrow Col 3 -> Col 4 -->
+  <path d="M 884 189 H 917" class="line-o"/>
+
+  <!-- 4. COL 4: Protected Radio Outcome -->
+  <rect x="924" y="10" width="228" height="358" rx="10" class="gw"/>
+  <text x="1038" y="38" class="center white" style="font-size:16.5px;">4. Radio Outcome</text>
+  <line x1="944" y1="52" x2="1132" y2="52" stroke="#4d82b8" stroke-width="1.5"/>
+
+  <rect x="938" y="68" width="200" height="128" rx="7" fill="#ed8b00"/>
+  <text x="1038" y="91" class="center white" style="font-size:14px;">Commands Protected</text>
+  <text x="950" y="114" class="left" style="fill:#fff7eb; font-size:12.5px;">• High_Event &amp; High_State</text>
+  <text x="950" y="133" class="left" style="fill:#fff7eb; font-size:12.5px;">  always preempt Low_*</text>
+  <text x="950" y="154" class="left" style="fill:#fff7eb; font-size:12.5px;">• Zero command drops</text>
+  <text x="950" y="175" class="left" style="fill:#fff7eb; font-size:12.5px;">• Clean repair on rejoin</text>
+
+  <rect x="938" y="210" width="200" height="142" rx="7" fill="#0d5ca8" stroke="#6aa0d6" stroke-width="1.2"/>
+  <text x="1038" y="233" class="center white" style="font-size:14px;">Graceful Shedding</text>
+  <text x="950" y="256" class="left white-sub">• Low_* detail throttled</text>
+  <text x="950" y="275" class="left white-sub">  before queues overflow</text>
+  <text x="950" y="296" class="left white-sub">• Prevents retransmit</text>
+  <text x="950" y="315" class="left white-sub">  congestion collapse</text>
+  <text x="1038" y="339" class="center" style="fill:#ffd699; font-weight:bold; font-size:12px;">Restores full rate when healthy</text>
+
+  <!-- BOTTOM SUMMARY BAR -->
+  <rect x="8" y="384" width="1144" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <text x="580" y="413" class="center" style="font-size:16.5px; font-weight:bold; fill:#333333;">Sense presence, RTT &amp; protocol pressure separately · Adapt rates &amp; CFTs locally · Mission commands stay protected</text>
+</svg>

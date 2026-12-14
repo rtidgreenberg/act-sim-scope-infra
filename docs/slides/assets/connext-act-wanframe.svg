@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">Inside WanFrame: Zero-Schema Payload and Typed Routing Header</title>
+  <desc id="desc">Block diagram showing how Connext ACT packs any native LAN DDS sample into a fixed WanFrame envelope with a typed uncompressed DDS outer header (@key source_id, original_topic, auto-extracted instance_id, and audience metadata for sender-side CFTs) plus a ZLIB-compressed binary CDR payload requiring zero WAN user schemas.</desc>
+  <defs>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <marker id="arrow-o" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 14px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .white { fill: #ffffff; font-weight: bold; }
+      .white-sub { fill: #e2e8f0; font-size: 13px; }
+      .heading-b { fill: #004c97; font-weight: bold; font-size: 16px; }
+      .heading-o { fill: #b85d00; font-weight: bold; font-size: 14px; }
+      .small { font-size: 12.5px; fill: #55595c; }
+      .mono-b { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12.5px; font-weight: bold; fill: #004c97; }
+      .mono-o { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12.5px; font-weight: bold; fill: #b85d00; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .env-panel { fill: #eef5fc; stroke: #004c97; stroke-width: 2.2; }
+      .hdr-box { fill: #fff8ee; stroke: #ed8b00; stroke-width: 2; }
+      .card-b { fill: #ffffff; stroke: #004c97; stroke-width: 1.6; }
+      .card-o { fill: #ffffff; stroke: #ed8b00; stroke-width: 1.6; }
+      .payload-box { fill: #004c97; }
+      .line-b { fill: none; stroke: #004c97; stroke-width: 2.8; marker-end: url(#arrow-b); }
+      .line-o { fill: none; stroke: #ed8b00; stroke-width: 2.8; marker-end: url(#arrow-o); }
+    </style>
+  </defs>
+
+  <!-- 1. LEFT: Sending Gateway Pack -->
+  <rect x="8" y="10" width="236" height="358" rx="10" class="panel"/>
+  <text x="126" y="34" class="center heading-b">1. Sending Gateway</text>
+  <text x="126" y="52" class="center small">Any native LAN DDS sample</text>
+
+  <rect x="20" y="68" width="212" height="134" rx="8" class="card-b"/>
+  <text x="126" y="90" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">Auto-Key Extraction</text>
+  <text x="32" y="112" class="left small">• Inspects @key fields via XTypes</text>
+  <text x="32" y="132" class="left small">• Encodes canonical key string</text>
+  <text x="32" y="152" class="left small">• Captures dispose / unregister</text>
+  <text x="126" y="182" class="center" style="font-size:12px; font-weight:bold; fill:#004c97;">Preserves DDS instance identity</text>
+
+  <rect x="20" y="216" width="212" height="138" rx="8" class="card-b"/>
+  <text x="126" y="238" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">CDR + ZLIB Compress</text>
+  <text x="32" y="261" class="left small">• Serializes sample to CDR</text>
+  <text x="32" y="281" class="left small">• ZLIB-compresses byte buffer</text>
+  <text x="32" y="301" class="left small">• Zero app IDL needed on WAN</text>
+  <text x="126" y="334" class="center" style="font-size:12px; font-weight:bold; fill:#b85d00;">Compact opaque octet sequence</text>
+
+  <!-- Arrows Col 1 -> Col 2 -->
+  <path d="M 244 135 H 284" class="line-b"/>
+  <path d="M 244 295 H 284" class="line-b"/>
+
+  <!-- 2. CENTER: WanFrame Envelope -->
+  <rect x="292" y="10" width="576" height="358" rx="10" class="env-panel"/>
+  <rect x="292" y="10" width="576" height="34" rx="8" fill="#004c97"/>
+  <rect x="292" y="30" width="576" height="14" fill="#004c97"/>
+  <text x="580" y="32" class="center white" style="font-size:15px;">2. FIXED WAN WIRE TYPE — struct WanFrame</text>
+
+  <!-- Outer Typed Header -->
+  <rect x="308" y="56" width="544" height="178" rx="8" class="hdr-box"/>
+  <text x="580" y="76" class="center heading-o">TYPED DDS OUTER HEADER — Uncompressed &amp; Visible to Connext on WAN</text>
+
+  <!-- Subcard Left: Keys -->
+  <rect x="320" y="88" width="254" height="134" rx="6" class="card-b"/>
+  <text x="447" y="108" class="center" style="font-weight:bold; fill:#004c97; font-size:13.5px;">Composite @key Fields</text>
+  <text x="332" y="130" class="left"><tspan class="mono-b">@key source_id</tspan><tspan class="small"> (node)</tspan></text>
+  <text x="332" y="150" class="left"><tspan class="mono-b">@key original_topic</tspan></text>
+  <text x="332" y="170" class="left"><tspan class="mono-b">@key instance_id</tspan><tspan class="small"> (auto-key)</tspan></text>
+  <text x="447" y="204" class="center" style="font-size:11.8px; font-weight:bold; fill:#004c97;">Per-item KEEP_LAST(1) &amp; deletions</text>
+
+  <!-- Subcard Right: CFT Audience -->
+  <rect x="586" y="88" width="254" height="134" rx="6" class="card-o"/>
+  <text x="713" y="108" class="center" style="font-weight:bold; fill:#b85d00; font-size:13.5px;">Sender-Side CFT Fields</text>
+  <text x="598" y="130" class="left"><tspan class="mono-o">audience.global / control</tspan></text>
+  <text x="598" y="150" class="left"><tspan class="mono-o">audience.destination_ids[]</tspan></text>
+  <text x="598" y="170" class="left small">(team tags &amp; addressed nodes)</text>
+  <text x="713" y="204" class="center" style="font-size:11.8px; font-weight:bold; fill:#b85d00;">Evaluated at sender before radio TX</text>
+
+  <!-- Binary Payload -->
+  <rect x="308" y="246" width="544" height="108" rx="8" class="payload-box"/>
+  <text x="580" y="272" class="center white" style="font-size:15px;">ZLIB-COMPRESSED PAYLOAD — sequence&lt;octet, 65536&gt; payload</text>
+  <line x1="336" y1="283" x2="824" y2="283" stroke="#4d82b8" stroke-width="1.5"/>
+  <text x="580" y="306" class="center white-sub">Carries serialized CDR bytes of any user topic · Opaque to WAN discovery (MASK_NONE)</text>
+  <text x="580" y="332" class="center" style="fill:#ffd699; font-weight:bold; font-size:13px;">Add or evolve LAN application schemas with zero WAN gateway rebuilds</text>
+
+  <!-- Arrows Col 2 -> Col 3 -->
+  <path d="M 868 145 H 908" class="line-o"/>
+  <path d="M 868 295 H 908" class="line-b"/>
+
+  <!-- 3. RIGHT: Receiving Gateway Restore -->
+  <rect x="916" y="10" width="236" height="358" rx="10" class="panel"/>
+  <text x="1034" y="34" class="center heading-b">3. Receiving Gateway</text>
+  <text x="1034" y="52" class="center small">Restores native LAN sample</text>
+
+  <rect x="928" y="68" width="212" height="134" rx="8" class="card-o"/>
+  <text x="1034" y="90" class="center" style="font-weight:bold; fill:#b85d00; font-size:14px;">WAN Reader CFT</text>
+  <text x="940" y="112" class="left small">• Filters on original_topic,</text>
+  <text x="940" y="131" class="left small">  source_id &amp; audience</text>
+  <text x="940" y="152" class="left small">• Unmatched samples never</text>
+  <text x="940" y="170" class="left small">  leave sending gateway</text>
+
+  <rect x="928" y="216" width="212" height="138" rx="8" class="card-b"/>
+  <text x="1034" y="238" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">Unpack &amp; Replay</text>
+  <text x="940" y="261" class="left small">• Decompresses ZLIB → CDR</text>
+  <text x="940" y="281" class="left small">• Rebuilds native user type</text>
+  <text x="940" y="301" class="left small">• Mirrors dispose / unregister</text>
+  <text x="1034" y="334" class="center" style="font-size:12px; font-weight:bold; fill:#004c97;">Untouched remote LAN apps</text>
+
+  <!-- BOTTOM SUMMARY BAR -->
+  <rect x="8" y="384" width="1144" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <text x="580" y="413" class="center" style="font-size:16.5px; font-weight:bold; fill:#333333;">Typed outer header keeps DDS keys, deletions &amp; sender CFTs · Compressed binary payload removes WAN schema coupling</text>
+</svg>

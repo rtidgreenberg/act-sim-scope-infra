@@ -1,0 +1,163 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="440" viewBox="0 0 1160 440" role="img" aria-labelledby="title desc">
+  <title id="title">Topic Filter Intake and Dynamic Runtime Control</title>
+  <desc id="desc">Block diagram showing how Connext ACT uses native Routing Service allow and deny topic name filters in auto_topic_route to pull allowed local LAN publications and subscriptions into the gateway on demand while blocking internal Gw* and DCPS* topics, and how the local orchestrator then discovers those topics via GwStatus or GW_GET_TOPICS and dynamically controls TX channels, rates, teams, and sender-side RX CFTs via GatewayControl RPC.</desc>
+  <defs>
+    <marker id="arrow-b" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#004c97"/>
+    </marker>
+    <marker id="arrow-o" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#ed8b00"/>
+    </marker>
+    <marker id="arrow-g" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7a7f85"/>
+    </marker>
+    <style>
+      text { font-family: "Avenir Next", Arial, "Liberation Sans", sans-serif; fill: #333333; font-size: 14px; }
+      .center { text-anchor: middle; }
+      .left { text-anchor: start; }
+      .right { text-anchor: end; }
+      .white { fill: #ffffff; font-weight: bold; }
+      .white-sub { fill: #e2e8f0; font-size: 13px; }
+      .heading-b { fill: #004c97; font-weight: bold; font-size: 16px; }
+      .heading-o { fill: #b85d00; font-weight: bold; font-size: 14px; }
+      .small { font-size: 12.5px; fill: #55595c; }
+      .mono-b { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12.5px; font-weight: bold; fill: #004c97; }
+      .mono-o { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12.5px; font-weight: bold; fill: #b85d00; }
+      .mono-g { font-family: "DejaVu Sans Mono", Consolas, monospace; font-size: 12px; font-weight: bold; fill: #55595c; }
+      .panel { fill: #f4f6f8; stroke: #bbbcbc; stroke-width: 2; }
+      .intake-panel { fill: #eef5fc; stroke: #004c97; stroke-width: 2; }
+      .card-b { fill: #ffffff; stroke: #004c97; stroke-width: 1.6; }
+      .card-deny { fill: #eceff2; stroke: #8d9297; stroke-width: 1.6; stroke-dasharray: 5,3; }
+      .ctrl-panel { fill: #fff8ee; stroke: #ed8b00; stroke-width: 2.2; }
+      .gw { fill: #004c97; }
+      .wan-bg { fill: #fafbfc; stroke: #bbbcbc; stroke-width: 2; }
+      .hi-box { fill: #fff8ee; stroke: #ed8b00; stroke-width: 1.8; }
+      .lo-box { fill: #eef5fc; stroke: #004c97; stroke-width: 1.8; }
+      .wan-note { fill: #fff1df; stroke: #ed8b00; stroke-width: 1.6; }
+      .line-b { fill: none; stroke: #004c97; stroke-width: 2.8; marker-end: url(#arrow-b); }
+      .line-o { fill: none; stroke: #ed8b00; stroke-width: 2.8; marker-end: url(#arrow-o); }
+      .line-bi { fill: none; stroke: #004c97; stroke-width: 2.8; marker-start: url(#arrow-b); marker-end: url(#arrow-b); }
+      .line-deny { fill: none; stroke: #7a7f85; stroke-width: 2.4; stroke-dasharray: 5,3; marker-end: url(#arrow-g); }
+    </style>
+  </defs>
+
+  <!-- 1. LEFT: Local DDS LAN -->
+  <rect x="8" y="10" width="214" height="358" rx="10" class="panel"/>
+  <text x="115" y="34" class="center heading-b">Local Node LAN</text>
+  <text x="115" y="52" class="center small">Isolated DDS domain</text>
+
+  <rect x="20" y="66" width="190" height="168" rx="8" class="card-b"/>
+  <text x="115" y="89" class="center" style="font-weight:bold; fill:#004c97; font-size:14px;">User App Pubs &amp; Subs</text>
+  <text x="32" y="112" class="left small">• Mission, CommandAck</text>
+  <text x="32" y="132" class="left small">• Team, ContactReport</text>
+  <text x="32" y="152" class="left small">• PlatformStatus, Power</text>
+  <text x="32" y="174" class="left" style="font-size:12.5px; font-weight:bold; fill:#b85d00;">• Any custom user topic</text>
+  <text x="115" y="198" class="center small">Native user DDS types</text>
+  <text x="115" y="216" class="center small">(untouched local apps)</text>
+
+  <rect x="20" y="248" width="190" height="108" rx="8" class="card-deny"/>
+  <text x="115" y="270" class="center" style="font-weight:bold; fill:#55595c; font-size:13.5px;">LAN-Only &amp; Built-in</text>
+  <text x="32" y="291" class="left small">• GwStatus, GwLink*</text>
+  <text x="32" y="310" class="left small">• GatewayControl*</text>
+  <text x="32" y="329" class="left small">• Built-in DCPS*</text>
+  <text x="115" y="347" class="center" style="font-size:11.5px; font-weight:bold; fill:#63666a;">Local control / discovery</text>
+
+  <!-- Arrows Col 1 -> Col 2 -->
+  <path d="M 210 104 H 267" class="line-b"/>
+  <path d="M 210 302 H 267" class="line-deny"/>
+
+  <!-- 2. STAGE 1: Topic Filter Intake -->
+  <rect x="258" y="10" width="262" height="358" rx="10" class="intake-panel"/>
+  <rect x="258" y="10" width="262" height="32" rx="8" fill="#004c97"/>
+  <rect x="258" y="28" width="262" height="14" fill="#004c97"/>
+  <text x="389" y="31" class="center white" style="font-size:14px;">1. TOPIC FILTER INTAKE</text>
+  <text x="389" y="59" class="center mono-b">&lt;auto_topic_route name="lan_auto"&gt;</text>
+
+  <!-- Allow Filter Box -->
+  <rect x="272" y="68" width="234" height="70" rx="7" class="card-b"/>
+  <text x="389" y="88" class="center mono-b">allow_topic_name_filter</text>
+  <text x="389" y="107" class="center small">$(ACT_LAN_ALLOW_TOPICS)</text>
+  <text x="389" y="126" class="center" style="font-size:12px; font-weight:bold; fill:#004c97;">"*" or allowlist → PASS IN</text>
+
+  <!-- Arrow Allow -> Auto-Match -->
+  <path d="M 389 138 V 158" class="line-b"/>
+
+  <!-- Auto-Match & Classify Box -->
+  <rect x="272" y="164" width="234" height="92" rx="7" class="card-b"/>
+  <text x="389" y="184" class="center" style="font-weight:bold; fill:#004c97; font-size:13.5px;">On-Demand Pull &amp; Classify</text>
+  <text x="389" y="203" class="center small">ON_DOMAIN_MATCH + TypeLookup</text>
+  <text x="389" y="221" class="center small">auto_configure_qos = true</text>
+  <text x="389" y="242" class="center" style="font-size:12px; font-weight:bold; fill:#b85d00;">QoS → Event | State | Periodic</text>
+
+  <!-- Deny Filter Box -->
+  <rect x="272" y="268" width="234" height="88" rx="7" class="card-deny"/>
+  <text x="389" y="289" class="center mono-g">deny_topic_name_filter</text>
+  <text x="389" y="308" class="center small">$(ACT_LAN_DENY_TOPICS)</text>
+  <text x="389" y="327" class="center small">Gw*, GatewayControl*, DCPS*</text>
+  <text x="389" y="346" class="center" style="font-size:12px; font-weight:bold; fill:#b85d00;">✕ BLOCKED — stays on LAN</text>
+
+  <!-- Arrow Stage 1 -> Gateway -->
+  <path d="M 506 236 H 550" class="line-b"/>
+
+  <!-- 3. STAGE 2: Dynamic Orchestrator Control + Connext ACT Gateway -->
+  <!-- Top: Orchestrator -->
+  <rect x="556" y="10" width="334" height="164" rx="10" class="ctrl-panel"/>
+  <rect x="556" y="10" width="334" height="32" rx="8" fill="#ed8b00"/>
+  <rect x="556" y="28" width="334" height="14" fill="#ed8b00"/>
+  <text x="723" y="31" class="center white" style="font-size:14px;">2. DYNAMIC CONTROL (LAN RPC)</text>
+  <text x="570" y="61" class="left" style="font-weight:bold; font-size:14px; fill:#333333;">Local Orchestrator <tspan class="small">(mission / team policy)</tspan></text>
+  <text x="570" y="84" class="left"><tspan class="mono-o">GW_SET_PUBLICATIONS</tspan><tspan class="small"> · TX mute, channel,</tspan></text>
+  <text x="582" y="102" class="left small">audience &amp; rate cap (min_separation_ms)</text>
+  <text x="570" y="124" class="left"><tspan class="mono-o">GW_SET_SUBSCRIPTIONS</tspan><tspan class="small"> · RX enable &amp; sources</tspan></text>
+  <text x="570" y="146" class="left"><tspan class="mono-o">GW_SET_TEAMS</tspan><tspan class="small"> · </tspan><tspan class="mono-o">GW_SET_BANDWIDTH_BPS</tspan></text>
+  <text x="570" y="165" class="left small">Supports patch or <tspan style="font-weight:bold; fill:#b85d00;">replace_all</tspan> + pre-staging</text>
+
+  <!-- Bidirectional Feedback Loop between Gateway & Orchestrator -->
+  <path d="M 674 214 V 180" class="line-b"/>
+  <text x="662" y="193" class="right" style="font-size:11.5px; font-weight:bold; fill:#004c97;">GwStatus (1 Hz)</text>
+  <text x="662" y="208" class="right" style="font-size:11.5px; fill:#55595c;">GW_GET_TOPICS</text>
+
+  <path d="M 754 174 V 208" class="line-o"/>
+  <text x="766" y="193" class="left" style="font-size:11.5px; font-weight:bold; fill:#b85d00;">GatewayControl</text>
+  <text x="766" y="208" class="left" style="font-size:11.5px; fill:#55595c;">live policy RPC</text>
+
+  <!-- Bottom: Connext ACT Gateway -->
+  <rect x="556" y="214" width="334" height="154" rx="10" class="gw"/>
+  <text x="723" y="239" class="center white" style="font-size:17px;">Connext ACT Gateway</text>
+  <line x1="576" y1="249" x2="870" y2="249" stroke="#4d82b8" stroke-width="1.5"/>
+  <text x="572" y="270" class="left white-sub">• Attaches DynamicData LAN Readers/Writers</text>
+  <text x="572" y="291" class="left white-sub">• Enforces TX TimeBasedFilter &amp; High/Low map</text>
+  <text x="572" y="312" class="left white-sub">• Compiles RX &amp; team policy → sender CFTs</text>
+  <text x="572" y="333" class="left white-sub">• Applies pre-staged rules on topic match</text>
+  <text x="723" y="356" class="center" style="fill:#ffd699; font-weight:bold; font-size:12.5px;">Zero static topic routes · Zero restarts</text>
+
+  <!-- Arrow Gateway <-> Shared WAN -->
+  <path d="M 898 291 H 928" class="line-bi"/>
+
+  <!-- 4. RIGHT: Shared WAN -->
+  <rect x="936" y="10" width="216" height="358" rx="10" class="wan-bg"/>
+  <text x="1044" y="34" class="center heading-b">Shared WAN</text>
+  <text x="1044" y="52" class="center small">6 WanFrame Channels</text>
+
+  <rect x="946" y="66" width="196" height="84" rx="7" class="hi-box"/>
+  <text x="1044" y="86" class="center heading-o">HIGH PRIORITY</text>
+  <text x="1044" y="106" class="center mono-o">High_Event</text>
+  <text x="1044" y="124" class="center mono-o">High_State</text>
+  <text x="1044" y="142" class="center mono-o">High_Periodic</text>
+
+  <rect x="946" y="160" width="196" height="84" rx="7" class="lo-box"/>
+  <text x="1044" y="180" class="center heading-b" style="font-size:14px;">LOW PRIORITY</text>
+  <text x="1044" y="200" class="center mono-b">Low_Event</text>
+  <text x="1044" y="218" class="center mono-b">Low_State</text>
+  <text x="1044" y="236" class="center mono-b">Low_Periodic</text>
+
+  <rect x="946" y="256" width="196" height="100" rx="7" class="wan-note"/>
+  <text x="1044" y="277" class="center heading-o">Radio Protection</text>
+  <text x="958" y="298" class="left small">• Sender-side CFTs</text>
+  <text x="958" y="317" class="left small">• ZLIB binary payload</text>
+  <text x="958" y="336" class="left small">• Shared HPF pacing</text>
+
+  <!-- BOTTOM SUMMARY BAR -->
+  <rect x="8" y="384" width="1144" height="46" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <text x="580" y="413" class="center" style="font-size:16.5px; font-weight:bold; fill:#333333;">Static XML stays zero-schema · Topic filter pulls LAN apps in on demand · GatewayControl governs WAN routing live</text>
+</svg>

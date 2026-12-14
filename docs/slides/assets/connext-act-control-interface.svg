@@ -43,13 +43,13 @@
   <rect x="24" y="48" width="276" height="32" rx="8" fill="#ed8b00"/>
   <rect x="24" y="66" width="276" height="14" fill="#ed8b00"/>
   <text x="162" y="70" class="center" style="fill:#ffffff; font-weight:bold; font-size:15px;">CUSTOMER ORCHESTRATOR</text>
-  <text x="162" y="106" class="center" style="font-weight:bold; font-size:17px;">Local Control App</text>
-  <text x="162" y="128" class="center small">platform_gw_control / c2_gw_control</text>
+  <text x="162" y="106" class="center" style="font-weight:bold; font-size:17px;">Mission / Autonomy App</text>
+  <text x="162" y="128" class="center small">Onboard or C2 control logic</text>
   <line x1="44" y1="142" x2="280" y2="142" stroke="#e5e7eb" stroke-width="1.5"/>
-  <text x="162" y="164" class="center small">Owns mission state &amp; policy</text>
-  <text x="162" y="185" class="center small">(e.g. mission_policy.yaml)</text>
-  <text x="162" y="210" class="center small">Reacts to teams, mission phase,</text>
-  <text x="162" y="230" class="center small">operator toggles &amp; link health</text>
+  <text x="162" y="165" class="center small">Owns mission phase &amp; policy</text>
+  <text x="162" y="186" class="center small">Reacts to teams, EMCON,</text>
+  <text x="162" y="207" class="center small">operator toggles &amp; link health</text>
+  <text x="162" y="229" class="center" style="font-size:12.5px; font-weight:bold; fill:#b85d00;">100% customer-owned policy</text>
 
   <rect x="24" y="262" width="276" height="84" rx="10" class="app-box"/>
   <text x="162" y="290" class="center heading" style="font-size:17px;">Local LAN Applications</text>
@@ -94,5 +94,5 @@
   <!-- BOTTOM: Shared WAN -->
   <path d="M 1004 348 V 382" class="arrow-bi"/>
   <rect x="24" y="388" width="1112" height="44" rx="8" class="wan"/>
-  <text x="580" y="416" class="center" style="font-size:18px; font-weight:bold; fill:#333333;">Shared WAN (Domain 200) — 6 Channels (High/Low × Event · State · Periodic) · Compressed WanFrame</text>
+  <text x="580" y="416" class="center" style="font-size:18px; font-weight:bold; fill:#333333;">Shared Tactical WAN — 6 Channels (High/Low × Event · State · Periodic) · Compressed WanFrame</text>
 </svg>
