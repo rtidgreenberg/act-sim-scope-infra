@@ -82,20 +82,32 @@ def _render_static_gateway_xml(norm, plugin_so):
         if norm["node_role"] == "control"
         else "ACT_QOS_LIB::lan_router_participant"
     )
-    allow_topics = ",".join(
-        sorted({b["topic_name"] for b in norm.get("bindings", []) if b.get("enabled", True)})
-    ) or "*"
+    channel_topics = {
+        "HIGH_EVENT_TOPICS": set(),
+        "LOW_EVENT_TOPICS": set(),
+        "HIGH_STATE_TOPICS": set(),
+        "LOW_STATE_TOPICS": set(),
+        "HIGH_PERIODIC_TOPICS": set(),
+        "LOW_PERIODIC_TOPICS": set(),
+    }
+    for b in norm.get("bindings", []):
+        if not b.get("enabled", True):
+            continue
+        topic_name = b["topic_name"]
+        family, priority = _parse_channel(b.get("channel"), topic_name)
+        var_name = f"{priority.upper()}_{family.upper()}_TOPICS"
+        channel_topics[var_name].add(topic_name)
     overrides = {
-        "ACT_NODE_NAME": norm["node_name"],
-        "ACT_ROLE": norm["node_role"],
-        "ACT_ROUTER_NAME": norm["router_name"],
-        "ACT_LAN_DOMAIN": str(norm["lan_domain"]),
-        "ACT_WAN_DOMAIN": str(norm["wan_domain"]),
-        "ACT_LAN_QOS_PROFILE": lan_profile,
-        "ACT_WAN_QOS_PROFILE": "ACT_QOS_LIB::rs_six_topic_participant_emane_v6",
-        "ACT_TYPES_XML": str(norm["types_uri"]),
-        "ACT_PLUGIN_LIB": str(plugin_so),
-        "ACT_LAN_ALLOW_TOPICS": allow_topics,
+        "NODE_NAME": norm["node_name"],
+        "ROLE": norm["node_role"],
+        "ROUTER_NAME": norm["router_name"],
+        "LAN_DOMAIN": str(norm["lan_domain"]),
+        "WAN_DOMAIN": str(norm["wan_domain"]),
+        "LAN_QOS_PROFILE": lan_profile,
+        "WAN_QOS_PROFILE": "ACT_QOS_LIB::rs_six_topic_participant_emane_v6",
+        "TYPES_XML": str(norm["types_uri"]),
+        "PLUGIN_LIB": str(plugin_so),
+        **{k: ",".join(sorted(v)) for k, v in channel_topics.items()},
     }
     for el in root.findall("./configuration_variables/value/element"):
         name_el = el.find("name")
@@ -247,25 +259,32 @@ def draft_from_router_xml(xml_path, role=None):
         name = (elem.findtext("name") or "").strip()
         value = (elem.findtext("value") or "").strip()
         if name:
-            cfg_vars[name] = value
+            cfg_vars[name] = os.environ.get(name, value)
+
+    def _expand(text):
+        return re.sub(
+            r"\$\(([^)]+)\)",
+            lambda m: os.environ.get(m.group(1), cfg_vars.get(m.group(1), m.group(0))),
+            text,
+        )
 
     props = {}
     for elem in root.findall(".//topic_route[@name='wan_hub']/processor/property/value/element"):
         name = (elem.findtext("name") or "").strip()
-        value = (elem.findtext("value") or "").strip()
+        value = _expand((elem.findtext("value") or "").strip())
         if name:
             props[name] = value
     if not props:
         for elem in root.findall(".//processor/property/value/element"):
             name = (elem.findtext("name") or "").strip()
-            value = (elem.findtext("value") or "").strip()
+            value = _expand((elem.findtext("value") or "").strip())
             if name and name not in props:
                 props[name] = value
 
-    if role in VALID_ROLES and props.get("act.role") and props.get("act.role") != role:
+    if role in VALID_ROLES and props.get("role") and props.get("role") != role:
         return _default_draft_for_role(role)
 
-    bw = int(props.get("act.async_bandwidth_bps", "2000000"))
+    bw = int(props.get("async_bandwidth_bps", "2000000"))
     timeout_sec = int(cfg_vars.get("WAN_TIMEOUT_SEC", "300"))
     hb_sec = int(cfg_vars.get("WAN_HB_PERIOD_SEC", "1"))
     peers = []
@@ -281,7 +300,7 @@ def draft_from_router_xml(xml_path, role=None):
 
     groups = {}
     for key, value in props.items():
-        if key.startswith("act.binding."):
+        if key.startswith("binding."):
             parts = key.split(".", 3)
             if len(parts) == 4:
                 groups.setdefault(parts[2], {})[parts[3]] = value
@@ -314,23 +333,23 @@ def draft_from_router_xml(xml_path, role=None):
             "enabled": enabled,
         })
 
-    teams = [t.strip() for t in props.get("act.teams", "").split(",") if t.strip()]
+    teams = [t.strip() for t in props.get("teams", "").split(",") if t.strip()]
     return {
         "source_xml": str(xml_path),
         "presets": RADIO_PRESETS,
         "preset": _infer_preset(bw, timeout_sec, hb_sec),
-        "node_name": props.get("act.node", "Node_30"),
-        "node_role": props.get("act.role", "platform"),
-        "router_name": props.get("act.router", "gateway"),
-        "lan_domain": int(props.get("act.lan_domain", "30")),
-        "wan_domain": int(props.get("act.wan_domain", "200")),
+        "node_name": props.get("node", "Node_30"),
+        "node_role": props.get("role", "platform"),
+        "router_name": props.get("router", "gateway"),
+        "lan_domain": int(props.get("lan_domain", "30")),
+        "wan_domain": int(props.get("wan_domain", "200")),
         "wan_bandwidth_bps": bw,
         "wan_timeout_sec": timeout_sec,
         "wan_hb_period_sec": hb_sec,
         "wan_peers": peers,
         "teams": teams,
-        "monitoring": props.get("act.monitoring", "true") == "true",
-        "types_uri": props.get("act.types_uri", str(DEFAULT_TYPES_XML)),
+        "monitoring": props.get("monitoring", "true") == "true",
+        "types_uri": props.get("types_uri", str(DEFAULT_TYPES_XML)),
         "bindings": bindings,
     }
 
@@ -527,24 +546,24 @@ def _build_properties(norm):
     lan_part = "control_lan" if norm["node_role"] == "control" else "platform_lan"
     wan_part = "control_wan" if norm["node_role"] == "control" else "platform_wan"
     props = {
-        "act.version": "1",
-        "act.types_uri": norm["types_uri"],
-        "act.node": norm["node_name"],
-        "act.role": norm["node_role"],
-        "act.router": norm["router_name"],
-        "act.wan_contract": "six_channel",
-        "act.receive_policy": "static",
-        "act.monitoring": "true" if norm["monitoring"] else "false",
-        "act.teams": ",".join(norm["teams"]),
-        "act.admin_participant": lan_part,
-        "act.lan_participant": lan_part,
-        "act.wan_participant": wan_part,
-        "act.lan_domain": str(norm["lan_domain"]),
-        "act.wan_domain": str(norm["wan_domain"]),
-        "act.async_bandwidth_bps": str(norm["wan_bandwidth_bps"]),
+        "version": "1",
+        "types_uri": norm["types_uri"],
+        "node": norm["node_name"],
+        "role": norm["node_role"],
+        "router": norm["router_name"],
+        "wan_contract": "six_channel",
+        "receive_policy": "static",
+        "monitoring": "true" if norm["monitoring"] else "false",
+        "teams": ",".join(norm["teams"]),
+        "admin_participant": lan_part,
+        "lan_participant": lan_part,
+        "wan_participant": wan_part,
+        "lan_domain": str(norm["lan_domain"]),
+        "wan_domain": str(norm["wan_domain"]),
+        "async_bandwidth_bps": str(norm["wan_bandwidth_bps"]),
     }
     for b in norm["bindings"]:
-        prefix = f"act.binding.{b['id']}."
+        prefix = f"binding.{b['id']}."
         props[prefix + "topic_name"] = b["topic_name"]
         props[prefix + "type"] = b["type"]
         props[prefix + "branch"] = b["branch"]
@@ -591,8 +610,8 @@ def _render_run_script(slug):
         'DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"\n'
         'cd "$DIR"\n'
         'set -a && source "$DIR/.env" && set +a\n'
-        'export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${GATEWAY_PLUGIN_SO:-$DIR/libact_gateway_processor.so}}"\n'
-        f'export ACT_TYPES_XML="$DIR/{slug}.types.xml"\n'
+        'export PLUGIN_LIB="${PLUGIN_LIB:-${GATEWAY_PLUGIN_SO:-$DIR/libact_gateway_processor.so}}"\n'
+        f'export TYPES_XML="$DIR/{slug}.types.xml"\n'
         'export NDDS_QOS_PROFILES="$DIR/act_qos_profiles.xml"\n'
         'exec "${NDDSHOME:?Set NDDSHOME}/bin/rtiroutingservice" \\\n'
         f'  -cfgFile "$DIR/{slug}.types.xml;$DIR/{slug}.xml" -cfgName ACTGateway -verbosity WARN\n'

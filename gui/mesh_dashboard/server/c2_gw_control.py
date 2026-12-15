@@ -864,7 +864,17 @@ class DdsBridge:
         op_name = str(body.get("operation", "")).strip().lower()
         if op_name not in valid_ops:
             raise ValueError("operation must be one of: " + ", ".join(sorted(valid_ops)))
+        if "target_router" in body and body["target_router"]:
+            requested = str(body["target_router"]).split("/", 1)[0].strip()
+            if requested and requested != "Control_20":
+                raise ValueError(
+                    f"live_control only targets local gateway Control_20 (got target_router={body['target_router']!r})"
+                )
         target_node = str(body.get("target_node") or "Control_20")
+        if target_node != "Control_20":
+            raise ValueError(
+                f"live_control only targets local gateway Control_20 (got target_node={target_node!r})"
+            )
         req = dds.DynamicData(self.control_request_type)
         req["request_id"] = uuid.uuid4().hex
         req["target_node"] = target_node
@@ -918,7 +928,16 @@ class DdsBridge:
                 "publications": normalized,
             }
         elif op_name == "set_bandwidth_bps":
-            req["body.bandwidth_bps"] = int(body.get("bandwidth_bps", 0))
+            raw_bw = body.get("bandwidth_bps", 0)
+            if isinstance(raw_bw, bool):
+                raise ValueError("bandwidth_bps must be a non-negative integer")
+            try:
+                bw_val = int(raw_bw)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("bandwidth_bps must be a non-negative integer") from exc
+            if bw_val < 0 or bw_val > 0xFFFFFFFF:
+                raise ValueError("bandwidth_bps must be between 0 and 4294967295")
+            req["body.bandwidth_bps"] = bw_val
         elif op_name in ("get_topics", "get_available_topics"):
             req["body.include_matched"] = bool(body.get("include_matched", True))
         with self.control_lock:
@@ -2402,11 +2421,30 @@ class DdsBridge:
             "observed_network": observed,
         }
 
+    def _observed_emane_nodes(self):
+        nodes = set()
+        with self.cache_lock:
+            observed = dict(self.latest_emane_aggregate) if self.latest_emane_aggregate else {}
+            nodes.update(observed.get("contributors", []))
+            for sample in self.cache.values():
+                if sample.get("observer_node"):
+                    nodes.add(sample["observer_node"])
+                for peer in sample.get("peers", []):
+                    router = peer.get("health", {}).get("router", "")
+                    if router:
+                        nodes.add(router.split("/")[0])
+        return nodes
+
     def _emane_pairs(self, source, destination, direction):
         if direction not in {"forward", "reverse", "bidirectional"}:
             raise ValueError("direction must be forward, reverse, or bidirectional")
         if source == destination:
             raise ValueError("source and destination must differ")
+        observed_nodes = self._observed_emane_nodes()
+        if observed_nodes:
+            for endpoint in (source, destination):
+                if endpoint not in observed_nodes:
+                    raise ValueError(f"unknown EMANE node: {endpoint}")
         source_nem = self._nem_id(source)
         destination_nem = self._nem_id(destination)
         pairs = []

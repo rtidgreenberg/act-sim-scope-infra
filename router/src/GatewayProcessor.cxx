@@ -26,15 +26,15 @@
  *        shares a single `GatewayHub` instance across them.
  *   2. `GatewayRouteProcessor` (`rti::routing::processor::NoOpProcessor`):
  *        Lightweight per-route adapter attached to:
- *          - `wan_hub` (`act.route_role=hub`, `IMMEDIATE`): starts/stops the
+ *          - `wan_hub` (`route_role=hub`, `IMMEDIATE`): starts/stops the
  *            shared WAN hub and drives `GatewayHub::pump()` on `wan_hub` data
  *            arrival and the session's 50 ms `<periodic_action>`.
- *          - `lan_auto` (`act.route_role=auto_lan`, `ON_DOMAIN_MATCH` via
+ *          - `lan_auto` (`route_role=auto_lan`, `ON_DOMAIN_MATCH` via
  *            native `<auto_topic_route>`): receives Routing Service's
  *            `on_input_enabled` / `on_output_enabled` callbacks as local LAN
  *            topics appear via TypeLookup, registering their `DynamicData`
  *            readers/writers in `GatewayPorts`.
- *          - Optional static `tx` / `rx` routes (`act.binding.<id>.*`).
+ *          - Optional static `tx` / `rx` routes (`binding.<id>.*`).
  *   3. `GatewayHub` (plain C++ class, NOT a `Processor`):
  *        Owns `GatewayModel`, `WanCodec`, `GatewayMonitor`, and `GatewayPorts`,
  *        and executes the LAN <-> WAN pack/unpack `pump()`.
@@ -935,10 +935,10 @@ public:
             const Properties &properties,
             std::string registration_key = "")
             : owner_(std::move(owner)),
-              role_(properties.at("act.route_role")),
+              role_(properties.at("route_role")),
               topic_((role_ == "hub" || role_ == "auto_lan")
                              ? ""
-                             : properties.at("act.route_topic")),
+                             : properties.at("route_topic")),
               registration_(
                       registration_key.empty() ? (role_ + ":" + topic_)
                                                : std::move(registration_key))
@@ -1109,11 +1109,11 @@ public:
             rti::routing::processor::Route &,
             const rti::routing::PropertySet &properties) override
     {
-        if (!properties.count("act.runtime_mode")) {
+        if (!properties.count("runtime_mode")) {
             throw std::runtime_error(
-                    "act.runtime_mode=independent is required");
+                    "runtime_mode=independent is required");
         }
-        const auto role = properties.at("act.route_role");
+        const auto role = properties.at("route_role");
         std::lock_guard<std::mutex> lock(mutex_);
         if (role == "auto_lan") {
             if (!owner_) {
@@ -1125,8 +1125,8 @@ public:
             return new act_rs::GatewayRouteProcessor(owner_, properties, key);
         }
         auto common = properties;
-        common.erase("act.route_role");
-        common.erase("act.route_topic");
+        common.erase("route_role");
+        common.erase("route_topic");
         if (!owner_) {
             owner_.reset(new act_rs::GatewayHub(properties));
             common_ = common;
@@ -1136,7 +1136,7 @@ public:
                     "model");
         }
         const auto topic =
-                role == "hub" ? "" : properties.at("act.route_topic");
+                role == "hub" ? "" : properties.at("route_topic");
         owner_->validate_registration(role, topic);
         if (!registrations_.insert(role + ":" + topic).second)
             throw std::runtime_error("duplicate gateway route role/topic");

@@ -1,0 +1,63 @@
+<?xml version="1.0"?>
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+     xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_routing_service.xsd">
+
+  <configuration_variables>
+    <element><name>SPIKE_SRC_DOMAIN</name><value>150</value></element>
+    <element><name>SPIKE_DST_DOMAIN</name><value>151</value></element>
+    <element><name>ACT_HIGH_EVENT_TOPICS</name><value></value></element>
+    <element><name>ACT_LOW_EVENT_TOPICS</name><value></value></element>
+    <element><name>ACT_HIGH_STATE_TOPICS</name><value></value></element>
+    <element><name>ACT_LOW_STATE_TOPICS</name><value></value></element>
+    <element><name>ACT_HIGH_PERIODIC_TOPICS</name><value></value></element>
+    <element><name>ACT_LOW_PERIODIC_TOPICS</name><value></value></element>
+  </configuration_variables>
+
+  <qos_library name="SPIKE_QOS">
+    <qos_profile name="loopback_udp">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+          <udpv4>
+            <allow_interfaces_list>
+              <element>127.0.0.1</element>
+            </allow_interfaces_list>
+          </udpv4>
+        </transport_builtin>
+        <discovery>
+          <initial_peers>
+            <element>127.0.0.1</element>
+          </initial_peers>
+        </discovery>
+      </domain_participant_qos>
+    </qos_profile>
+  </qos_library>
+
+  <routing_service name="SpikeChannelFilter">
+    <domain_route name="spike_route">
+      <participant name="src">
+        <domain_id>$(SPIKE_SRC_DOMAIN)</domain_id>
+        <participant_qos base_name="SPIKE_QOS::loopback_udp"/>
+      </participant>
+      <participant name="dst">
+        <domain_id>$(SPIKE_DST_DOMAIN)</domain_id>
+        <participant_qos base_name="SPIKE_QOS::loopback_udp"/>
+      </participant>
+
+      <session name="spike_session">
+        <auto_topic_route name="lan_auto">
+          <input participant="src">
+            <allow_topic_name_filter>$(ACT_HIGH_EVENT_TOPICS),$(ACT_LOW_EVENT_TOPICS),$(ACT_HIGH_STATE_TOPICS),$(ACT_LOW_STATE_TOPICS),$(ACT_HIGH_PERIODIC_TOPICS),$(ACT_LOW_PERIODIC_TOPICS)</allow_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </input>
+          <output participant="dst">
+            <allow_topic_name_filter>$(ACT_HIGH_EVENT_TOPICS),$(ACT_LOW_EVENT_TOPICS),$(ACT_HIGH_STATE_TOPICS),$(ACT_LOW_STATE_TOPICS),$(ACT_HIGH_PERIODIC_TOPICS),$(ACT_LOW_PERIODIC_TOPICS)</allow_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </output>
+        </auto_topic_route>
+      </session>
+    </domain_route>
+  </routing_service>
+</dds>

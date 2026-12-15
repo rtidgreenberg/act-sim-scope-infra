@@ -78,11 +78,11 @@ def load_system_config(path, provider_factory, infinite_duration):
     if native:
         overview.extend([
             ["Node identity", f"{config['node']['name']} ({config['node']['role']})",
-             "Explicit act.node and act.role; this snapshot covers only the supplied node XML."],
+             "Explicit node and role; this snapshot covers only the supplied node XML."],
             ["Admin participant", native["admin_participant"], "Service-owned monitoring uses this LAN."],
-            ["Type registry URI", native["types_uri"], "act.types_uri; no YAML or registry file is read by this snapshot."],
+            ["Type registry URI", native["types_uri"], "types_uri; no YAML or registry file is read by this snapshot."],
             ["Asynchronous WAN bandwidth", f"{native['async_bandwidth_bps']} bit/s",
-             "act.async_bandwidth_bps; shared configured budget, not measured throughput."],
+             "async_bandwidth_bps; shared configured budget, not measured throughput."],
             ["WAN flow controller",
              f"DDS_HPF_FLOW_CONTROLLER_SCHED_POLICY ({native['async_bandwidth_bps'] // 800} B / 10 ms)",
              "act_rs token bucket shared across WAN writers; orders queued samples by publication priority."],

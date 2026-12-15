@@ -29,25 +29,24 @@ case "$ROUTER_BACKEND" in
     custom) ;;
     routing_service)
         CONFIG_PATH="${GATEWAY_XML_PATH:-${WORKSPACE}/router/config/gateway.xml}"
-        export ACT_NODE_NAME="${ACT_NODE_NAME:-$NODE_NAME}"
-        export ACT_ROLE="${ACT_ROLE:-$NODE_ROLE}"
-        export ACT_ROUTER_NAME="${ACT_ROUTER_NAME:-${PLATFORM_ROUTER_NAME:-${NODE_ROLE}-${NODE_ID}-control-platform}}"
-        export ACT_LAN_DOMAIN="${ACT_LAN_DOMAIN:-$NODE_ID}"
-        export ACT_WAN_DOMAIN="${ACT_WAN_DOMAIN:-200}"
+        export NODE_NAME="${NODE_NAME:-$NODE_NAME}"
+        export ROLE="${ROLE:-$NODE_ROLE}"
+        export ROUTER_NAME="${ROUTER_NAME:-${PLATFORM_ROUTER_NAME:-${NODE_ROLE}-${NODE_ID}-control-platform}}"
+        export LAN_DOMAIN="${LAN_DOMAIN:-$NODE_ID}"
+        export WAN_DOMAIN="${WAN_DOMAIN:-200}"
         if [[ "$NODE_ROLE" == control ]]; then
-            export ACT_LAN_QOS_PROFILE="${ACT_LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_control_router_participant}"
+            export LAN_QOS_PROFILE="${LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_control_router_participant}"
         else
-            export ACT_LAN_QOS_PROFILE="${ACT_LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_router_participant}"
+            export LAN_QOS_PROFILE="${LAN_QOS_PROFILE:-ACT_QOS_LIB::lan_router_participant}"
         fi
         if [[ "${EMANE_ENABLED:-0}" == "1" ]]; then
-            export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_emane_v6}"
+            export WAN_QOS_PROFILE="${WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_emane_v6}"
         else
-            export ACT_WAN_QOS_PROFILE="${ACT_WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_v6}"
+            export WAN_QOS_PROFILE="${WAN_QOS_PROFILE:-ACT_QOS_LIB::rs_six_topic_participant_v6}"
         fi
-        export ACT_TYPES_XML="${ACT_TYPES_XML:-${WORKSPACE}/example/datamodel/gen/ActTypes.xml}"
-        export ACT_PLUGIN_LIB="${ACT_PLUGIN_LIB:-${WORKSPACE}/router/build/libact_gateway_processor.so}"
-        export ACT_LAN_ALLOW_TOPICS="${ACT_LAN_ALLOW_TOPICS:-*}"
-        export ACT_LAN_DENY_TOPICS="${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
+        export TYPES_XML="${TYPES_XML:-${WORKSPACE}/example/datamodel/gen/ActTypes.xml}"
+        export PLUGIN_LIB="${PLUGIN_LIB:-${WORKSPACE}/router/build/libact_gateway_processor.so}"
+        export EXCLUDED_LAN_TOPICS="${EXCLUDED_LAN_TOPICS:-GwStatus,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,DCPS*}"
         ;;
     *) echo "Unsupported ROUTER_BACKEND: $ROUTER_BACKEND" >&2; exit 1 ;;
 esac
@@ -69,7 +68,7 @@ dds_worker() {
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
                 export NDDS_QOS_PROFILES="${WORKSPACE}/example/qos/act_qos_profiles.xml"
                 exec "${NDDSHOME}/bin/rtiroutingservice" \
-                    -cfgFile "${ACT_TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
+                    -cfgFile "${TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
                     -verbosity "${ROUTER_VERBOSITY:-1}"
             fi
             exec -a "${NODE_NAME}-router-main" "$ROUTER_BINARY" --config "$CONFIG_PATH" \

@@ -22,7 +22,7 @@ to use the software.
   How it works:
     1. All DDS types (only WanFrame + RouterStatus are needed by the gateway)
        are loaded from ActTypes.xml via:
-         -cfgFile "${ACT_TYPES_XML};/workspace/router/config/gateway.xml"
+         -cfgFile "${TYPES_XML};/workspace/router/config/gateway.xml"
     2. All DDS QoS profiles (ACT_QOS_LIB) are loaded from act_qos_profiles.xml via:
          NDDS_QOS_PROFILES=/workspace/example/qos/act_qos_profiles.xml
     3. Native Routing Service `<auto_topic_route name="lan_auto">` (`ON_DOMAIN_MATCH`,
@@ -37,100 +37,234 @@ to use the software.
        at runtime via the LAN-only GatewayControl RPC service.
 
   Required environment variables (set by node-entrypoint.sh or launcher):
-    ACT_NODE_NAME        Logical node identity (e.g. Control_20, Platform_30)
-    ACT_ROLE             Gateway role: control | platform
-    ACT_ROUTER_NAME      Router instance name (e.g. control-20-gateway)
-    ACT_LAN_DOMAIN       Local LAN DDS domain ID (e.g. 20, 30, 31)
-    ACT_WAN_DOMAIN       Shared WAN DDS domain ID (e.g. 200)
-    ACT_LAN_QOS_PROFILE  LAN participant QoS profile in ACT_QOS_LIB
-    ACT_WAN_QOS_PROFILE  WAN participant QoS profile in ACT_QOS_LIB
-    ACT_TYPES_XML        Path to ActTypes.xml (for WanFrame + RouterStatus)
-    ACT_PLUGIN_LIB       Path to libact_gateway_processor.so
+    NODE_NAME        Logical node identity (e.g. Control_20, Platform_30)
+    ROLE             Gateway role: control | platform
+    ROUTER_NAME      Router instance name (e.g. control-20-gateway)
+    LAN_DOMAIN       Local LAN DDS domain ID (e.g. 20, 30, 31)
+    WAN_DOMAIN       Shared WAN DDS domain ID (e.g. 200)
+    LAN_QOS_PROFILE  LAN participant QoS profile in ACT_QOS_LIB
+    WAN_QOS_PROFILE  WAN participant QoS profile in ACT_QOS_LIB
+    TYPES_XML        Path to ActTypes.xml (for WanFrame + RouterStatus)
+    PLUGIN_LIB       Path to libact_gateway_processor.so
 -->
 <dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
      xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_routing_service.xsd">
 
-  <!-- Default values for environment-driven deployment parameters. -->
+  <!-- =========================================================================
+       Configuration Variables (override via environment variables or -DVAR=VAL)
+       ========================================================================= -->
   <configuration_variables>
     <value>
+      <!-- ── Node identity & DDS domains ─────────────────────────────────── -->
+
+      <!-- Logical node identity advertised on the WAN (also used for sender-side
+           CFT self-exclusion and peer presence).
+           Allowed: non-empty string, 1-64 chars [A-Za-z0-9._-] (e.g. Control_20, Platform_30). -->
       <element>
-        <name>ACT_NODE_NAME</name>
+        <name>NODE_NAME</name>
         <value>Platform_30</value>
       </element>
+
+      <!-- Gateway role in the mesh.
+           Allowed: control | platform -->
       <element>
-        <name>ACT_ROLE</name>
+        <name>ROLE</name>
         <value>platform</value>
       </element>
+
+      <!-- Unique gateway instance name within the node (used in participant name
+           and GwStatus identity).
+           Allowed: non-empty string, 1-64 chars [A-Za-z0-9._-] (e.g. platform-30-gateway). -->
       <element>
-        <name>ACT_ROUTER_NAME</name>
+        <name>ROUTER_NAME</name>
         <value>platform-30-gateway</value>
       </element>
+
+      <!-- Local LAN DDS domain ID where local applications publish/subscribe.
+           Allowed: integer 0..232 (RTPS UDP port wraps above 232). -->
       <element>
-        <name>ACT_LAN_DOMAIN</name>
+        <name>LAN_DOMAIN</name>
         <value>30</value>
       </element>
+
+      <!-- Shared WAN DDS domain ID carrying the 6 WanFrame channels.
+           Allowed: integer 0..232 (must differ from LAN_DOMAIN). -->
       <element>
-        <name>ACT_WAN_DOMAIN</name>
+        <name>WAN_DOMAIN</name>
         <value>200</value>
       </element>
+
+      <!-- ── QoS profiles, types, and processor plugin paths ─────────────── -->
+
+      <!-- DomainParticipant QoS profile for the local LAN participant.
+           Allowed: LIB::Profile in NDDS_QOS_PROFILES
+           (e.g. ACT_QOS_LIB::lan_router_participant for platforms,
+            ACT_QOS_LIB::lan_control_router_participant for control). -->
       <element>
-        <name>ACT_LAN_QOS_PROFILE</name>
+        <name>LAN_QOS_PROFILE</name>
         <value>ACT_QOS_LIB::lan_router_participant</value>
       </element>
+
+      <!-- DomainParticipant QoS profile for the shared WAN participant.
+           Allowed: LIB::Profile in NDDS_QOS_PROFILES
+           (e.g. ACT_QOS_LIB::rs_six_topic_participant_v6 for loopback/single-host,
+            ACT_QOS_LIB::rs_six_topic_participant_emane_v6 for EMANE/RF). -->
       <element>
-        <name>ACT_WAN_QOS_PROFILE</name>
+        <name>WAN_QOS_PROFILE</name>
         <value>ACT_QOS_LIB::rs_six_topic_participant_emane_v6</value>
       </element>
+
+      <!-- Path to XML type definitions containing WanFrame and RouterStatus.
+           Allowed: readable filesystem path to ActTypes.xml. -->
       <element>
-        <name>ACT_TYPES_XML</name>
+        <name>TYPES_XML</name>
         <value>/workspace/example/datamodel/gen/ActTypes.xml</value>
       </element>
+
+      <!-- Path to the compiled C++11 gateway processor shared library.
+           Allowed: readable filesystem path to libact_gateway_processor.so. -->
       <element>
-        <name>ACT_PLUGIN_LIB</name>
+        <name>PLUGIN_LIB</name>
         <value>/workspace/router/build/libact_gateway_processor.so</value>
       </element>
+
+      <!-- ── 6 per-channel WAN topic allow-lists ─────────────────────────── -->
+      <!-- Comma-separated topic names or fnmatch wildcards (*, ?).
+           IMPORTANT: NO spaces around commas (Routing Service does not trim
+           whitespace in <allow_topic_name_filter>; GatewayProcessor rejects
+           leading/trailing spaces or duplicate assignments at startup).
+           Empty values are safely ignored. All 6 lists are concatenated directly
+           into <allow_topic_name_filter> on <auto_topic_route name="lan_auto">. -->
+
+      <!-- High-priority reliable events (DSCP CS6=48, HPF priority 600, RELIABLE,
+           VOLATILE, KEEP_ALL, 600 s lifespan). For mission commands and ACKs.
+           Allowed: empty or comma-separated topic names/globs (e.g. Mission,PlatformCommandAck). -->
       <element>
-        <name>ACT_LAN_ALLOW_TOPICS</name>
-        <value>*</value>
-      </element>
-      <element>
-        <name>ACT_LAN_DENY_TOPICS</name>
-        <value>GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*</value>
-      </element>
-      <element>
-        <name>ACT_TOPIC_CHANNELS</name>
+        <name>HIGH_EVENT_TOPICS</name>
         <value></value>
       </element>
+
+      <!-- Low-priority reliable events (DSCP AF31=26, HPF priority 300, RELIABLE,
+           VOLATILE, KEEP_ALL, 600 s lifespan). Yields to High_* channels.
+           Allowed: empty or comma-separated topic names/globs. -->
       <element>
-        <name>ACT_LOG_SERVICE_VERBOSITY</name>
+        <name>LOW_EVENT_TOPICS</name>
         <value></value>
       </element>
+
+      <!-- High-priority latest-state topics (DSCP CS6=48, HPF priority 600, RELIABLE,
+           TRANSIENT_LOCAL, KEEP_LAST(1)). Automatically replays latest state per key
+           to late-joining or reconnecting peers.
+           Allowed: empty or comma-separated topic names/globs (e.g. Team,ContactReport). -->
       <element>
-        <name>ACT_LOG_DDS_VERBOSITY</name>
+        <name>HIGH_STATE_TOPICS</name>
         <value></value>
       </element>
+
+      <!-- Low-priority latest-state topics (DSCP AF31=26, HPF priority 250, RELIABLE,
+           TRANSIENT_LOCAL, KEEP_LAST(1)). Yields to High_* and Low_Event channels.
+           Allowed: empty or comma-separated topic names/globs. -->
       <element>
-        <name>ACT_LOG_CATEGORIES</name>
-        <value>user=STATUS_LOCAL</value>
-      </element>
-      <element>
-        <name>ACT_LOG_PRINT_FORMAT</name>
+        <name>LOW_STATE_TOPICS</name>
         <value></value>
       </element>
+
+      <!-- High-priority periodic telemetry (DSCP CS6=48, HPF priority 600, BEST_EFFORT,
+           VOLATILE, KEEP_LAST(1)). Freshest reading wins; no retries.
+           Allowed: empty or comma-separated topic names/globs (e.g. PlatformStatus). -->
       <element>
-        <name>ACT_LOG_FILE</name>
+        <name>HIGH_PERIODIC_TOPICS</name>
         <value></value>
       </element>
+
+      <!-- Low-priority periodic telemetry (DSCP AF31=26, HPF priority 100, BEST_EFFORT,
+           VOLATILE, KEEP_LAST(1)). Yields to all other WAN channels.
+           Allowed: empty or comma-separated topic names/globs (e.g. Platform*Status,PlatformData). -->
       <element>
-        <name>ACT_LOG_FILE_SUFFIX</name>
-        <value>.log</value>
+        <name>LOW_PERIODIC_TOPICS</name>
+        <value></value>
       </element>
+
+      <!-- Global LAN TX TimeBasedFilter minimum separation (ms) applied to Periodic
+           topics (High_Periodic and Low_Periodic) ONLY; Event and State topics are
+           never throttled by this setting. Granular per-topic overrides can be
+           applied at runtime via GW_SET_PUBLICATIONS RPC.
+           Allowed: integer 0..86400000 (0 = unthrottled; e.g. 1000 = max 1 Hz). -->
       <element>
-        <name>ACT_LOG_MAX_BYTES</name>
+        <name>PERIODIC_MIN_SEPARATION_MS</name>
         <value>0</value>
       </element>
+
+      <!-- LAN-only topics that must NEVER be auto-discovered or bridged onto the WAN,
+           even if matched by a wildcard in one of the 6 *_TOPICS allow-lists.
+           Protects local gateway control/status topics and DDS built-in topics.
+           Allowed: comma-separated topic names/globs (no spaces around commas). -->
       <element>
-        <name>ACT_LOG_MAX_FILES</name>
+        <name>EXCLUDED_LAN_TOPICS</name>
+        <value>GwStatus,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,DCPS*</value>
+      </element>
+
+      <!-- ── Connext built-in logger (configured at startup, no runtime RPC) ── -->
+
+      <!-- Routing Service CLI verbosity hint (also usable with -verbosity).
+           Allowed: empty (default) | SILENT | EXCEPTION | WARN | WARNING |
+                    STATUS_LOCAL | STATUS_REMOTE | STATUS_ALL -->
+      <element>
+        <name>LOG_SERVICE_VERBOSITY</name>
+        <value></value>
+      </element>
+
+      <!-- Global Connext DDS logger baseline verbosity across all categories.
+           Allowed: empty (unchanged) | SILENT | EXCEPTION | WARNING |
+                    STATUS_LOCAL | STATUS_REMOTE | STATUS_ALL -->
+      <element>
+        <name>LOG_DDS_VERBOSITY</name>
+        <value></value>
+      </element>
+
+      <!-- Per-category Connext logger verbosity overrides (comma-separated).
+           Allowed: empty or category=VERBOSITY[,...] where category is one of
+           user | platform | communication | database | entities | api | discovery |
+           security | all, and VERBOSITY is SILENT..STATUS_ALL. -->
+      <element>
+        <name>LOG_CATEGORIES</name>
+        <value>user=STATUS_LOCAL</value>
+      </element>
+
+      <!-- Connext logger line formatting preset.
+           Allowed: empty (default) | DEFAULT | TIMESTAMPED | VERBOSE |
+                    VERBOSE_TIMESTAMPED | DEBUG | MINIMAL | MAXIMAL -->
+      <element>
+        <name>LOG_PRINT_FORMAT</name>
+        <value></value>
+      </element>
+
+      <!-- Optional log output file path (or filename prefix when LOG_MAX_BYTES > 0).
+           Allowed: empty (log to stdout) or writable filesystem path. -->
+      <element>
+        <name>LOG_FILE</name>
+        <value></value>
+      </element>
+
+      <!-- Filename suffix appended when rotating log files (LOG_MAX_BYTES > 0).
+           Allowed: non-empty string (default: .log). -->
+      <element>
+        <name>LOG_FILE_SUFFIX</name>
+        <value>.log</value>
+      </element>
+
+      <!-- Maximum bytes per log file before rotation.
+           Allowed: integer 0..1073741824 (0 = single file / no rotation; >0 enables
+           Connext output_file_set rotation). -->
+      <element>
+        <name>LOG_MAX_BYTES</name>
+        <value>0</value>
+      </element>
+
+      <!-- Maximum number of rotated log files to retain when LOG_MAX_BYTES > 0.
+           Allowed: integer 1..1000 (default: 5). -->
+      <element>
+        <name>LOG_MAX_FILES</name>
         <value>5</value>
       </element>
     </value>
@@ -139,7 +273,7 @@ to use the software.
   <!-- Native C++11 gateway processor plugin (auto-discovery + 6-channel codec + GatewayMonitor). -->
   <plugin_library name="ACTGatewayPlugins">
     <processor_plugin name="ACTGatewayProcessor">
-      <dll>$(ACT_PLUGIN_LIB)</dll>
+      <dll>$(PLUGIN_LIB)</dll>
       <create_function>ActGatewayPlugin_create_processor_plugin</create_function>
     </processor_plugin>
   </plugin_library>
@@ -152,10 +286,10 @@ to use the software.
     <domain_route name="wan_gateway">
       <!-- Local LAN participant: auto-discovers arbitrary LAN app topics via TypeLookup. -->
       <participant name="lan">
-        <domain_id>$(ACT_LAN_DOMAIN)</domain_id>
-        <participant_qos base_name="$(ACT_LAN_QOS_PROFILE)">
+        <domain_id>$(LAN_DOMAIN)</domain_id>
+        <participant_qos base_name="$(LAN_QOS_PROFILE)">
           <participant_name>
-            <name>$(ACT_NODE_NAME)/$(ACT_ROUTER_NAME)/lan</name>
+            <name>$(NODE_NAME)/$(ROUTER_NAME)/lan</name>
           </participant_name>
         </participant_qos>
         <register_type name="RouterStatus" type_ref="RouterStatus"/>
@@ -163,14 +297,14 @@ to use the software.
 
       <!-- Shared WAN participant: carries only the 6 WanFrame channels. -->
       <participant name="wan">
-        <domain_id>$(ACT_WAN_DOMAIN)</domain_id>
+        <domain_id>$(WAN_DOMAIN)</domain_id>
         <participant_qos>
           <base_name>
-            <element>$(ACT_WAN_QOS_PROFILE)</element>
+            <element>$(WAN_QOS_PROFILE)</element>
             <element>ACT_QOS_LIB::rs_priority_participant</element>
           </base_name>
           <participant_name>
-            <name>$(ACT_NODE_NAME)/$(ACT_ROUTER_NAME)</name>
+            <name>$(NODE_NAME)/$(ROUTER_NAME)</name>
           </participant_name>
         </participant_qos>
         <register_type name="WanFrame" type_ref="WanFrame"/>
@@ -189,37 +323,43 @@ to use the software.
         <!--
           wan_hub: owns the 6 shared WAN channels (High/Low x Event/State/Periodic),
           the LAN-only GwStatus publisher + GatewayControl RPC replier, and dynamic
-          LAN topic auto-discovery (act.auto_discover=true).
+          LAN topic auto-discovery (auto_discover=true).
         -->
         <topic_route name="wan_hub">
           <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
             <property>
               <value>
-                <element><name>act.version</name><value>1</value></element>
-                <element><name>act.node</name><value>$(ACT_NODE_NAME)</value></element>
-                <element><name>act.role</name><value>$(ACT_ROLE)</value></element>
-                <element><name>act.router</name><value>$(ACT_ROUTER_NAME)</value></element>
-                <element><name>act.types_uri</name><value>$(ACT_TYPES_XML)</value></element>
-                <element><name>act.wan_contract</name><value>six_channel</value></element>
-                <element><name>act.monitoring</name><value>true</value></element>
-                <element><name>act.auto_discover</name><value>true</value></element>
-                <element><name>act.receive_policy</name><value>dynamic</value></element>
-                <element><name>act.runtime_mode</name><value>independent</value></element>
-                <element><name>act.route_role</name><value>hub</value></element>
-                <element><name>act.admin_participant</name><value>lan</value></element>
-                <element><name>act.lan_participant</name><value>lan</value></element>
-                <element><name>act.wan_participant</name><value>wan</value></element>
-                <element><name>act.lan_domain</name><value>$(ACT_LAN_DOMAIN)</value></element>
-                <element><name>act.wan_domain</name><value>$(ACT_WAN_DOMAIN)</value></element>
-                <element><name>act.topic_channels</name><value>$(ACT_TOPIC_CHANNELS)</value></element>
-                <element><name>act.log.service_verbosity</name><value>$(ACT_LOG_SERVICE_VERBOSITY)</value></element>
-                <element><name>act.log.dds_verbosity</name><value>$(ACT_LOG_DDS_VERBOSITY)</value></element>
-                <element><name>act.log.categories</name><value>$(ACT_LOG_CATEGORIES)</value></element>
-                <element><name>act.log.print_format</name><value>$(ACT_LOG_PRINT_FORMAT)</value></element>
-                <element><name>act.log.file</name><value>$(ACT_LOG_FILE)</value></element>
-                <element><name>act.log.file_suffix</name><value>$(ACT_LOG_FILE_SUFFIX)</value></element>
-                <element><name>act.log.max_bytes</name><value>$(ACT_LOG_MAX_BYTES)</value></element>
-                <element><name>act.log.max_files</name><value>$(ACT_LOG_MAX_FILES)</value></element>
+                <element><name>version</name><value>1</value></element>
+                <element><name>node</name><value>$(NODE_NAME)</value></element>
+                <element><name>role</name><value>$(ROLE)</value></element>
+                <element><name>router</name><value>$(ROUTER_NAME)</value></element>
+                <element><name>types_uri</name><value>$(TYPES_XML)</value></element>
+                <element><name>wan_contract</name><value>six_channel</value></element>
+                <element><name>monitoring</name><value>true</value></element>
+                <element><name>auto_discover</name><value>true</value></element>
+                <element><name>receive_policy</name><value>dynamic</value></element>
+                <element><name>runtime_mode</name><value>independent</value></element>
+                <element><name>route_role</name><value>hub</value></element>
+                <element><name>admin_participant</name><value>lan</value></element>
+                <element><name>lan_participant</name><value>lan</value></element>
+                <element><name>wan_participant</name><value>wan</value></element>
+                <element><name>lan_domain</name><value>$(LAN_DOMAIN)</value></element>
+                <element><name>wan_domain</name><value>$(WAN_DOMAIN)</value></element>
+                <element><name>topics.High_Event</name><value>$(HIGH_EVENT_TOPICS)</value></element>
+                <element><name>topics.Low_Event</name><value>$(LOW_EVENT_TOPICS)</value></element>
+                <element><name>topics.High_State</name><value>$(HIGH_STATE_TOPICS)</value></element>
+                <element><name>topics.Low_State</name><value>$(LOW_STATE_TOPICS)</value></element>
+                <element><name>topics.High_Periodic</name><value>$(HIGH_PERIODIC_TOPICS)</value></element>
+                <element><name>topics.Low_Periodic</name><value>$(LOW_PERIODIC_TOPICS)</value></element>
+                <element><name>periodic_min_separation_ms</name><value>$(PERIODIC_MIN_SEPARATION_MS)</value></element>
+                <element><name>log.service_verbosity</name><value>$(LOG_SERVICE_VERBOSITY)</value></element>
+                <element><name>log.dds_verbosity</name><value>$(LOG_DDS_VERBOSITY)</value></element>
+                <element><name>log.categories</name><value>$(LOG_CATEGORIES)</value></element>
+                <element><name>log.print_format</name><value>$(LOG_PRINT_FORMAT)</value></element>
+                <element><name>log.file</name><value>$(LOG_FILE)</value></element>
+                <element><name>log.file_suffix</name><value>$(LOG_FILE_SUFFIX)</value></element>
+                <element><name>log.max_bytes</name><value>$(LOG_MAX_BYTES)</value></element>
+                <element><name>log.max_files</name><value>$(LOG_MAX_FILES)</value></element>
               </value>
             </property>
           </processor>
@@ -233,7 +373,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -246,7 +386,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -259,7 +399,7 @@ to use the software.
             <content_filter>
               <expression>(original_topic = 'RouterConfig') AND source_id &lt;&gt; %0</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -272,7 +412,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -285,7 +425,7 @@ to use the software.
             <content_filter>
               <expression>(original_topic = 'RouterHealth') AND source_id &lt;&gt; %0</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -298,7 +438,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(ACT_NODE_NAME)'</element>
+                <element>'$(NODE_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -359,21 +499,21 @@ to use the software.
           Native Routing Service auto_topic_route for local LAN <-> WAN:
           Automatically creates a DynamicData DataReader for any discovered LAN
           publication (TX) and a DynamicData DataWriter for any discovered LAN
-          subscription (RX) matching ACT_LAN_ALLOW_TOPICS minus
-          ACT_LAN_DENY_TOPICS, auto-matching local QoS via ON_DOMAIN_MATCH.
+          subscription (RX) matching the 6 per-channel *_TOPICS lists minus
+          EXCLUDED_LAN_TOPICS, auto-matching local QoS via ON_DOMAIN_MATCH.
         -->
         <auto_topic_route name="lan_auto">
           <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
             <property>
               <value>
-                <element><name>act.runtime_mode</name><value>independent</value></element>
-                <element><name>act.route_role</name><value>auto_lan</value></element>
+                <element><name>runtime_mode</name><value>independent</value></element>
+                <element><name>route_role</name><value>auto_lan</value></element>
               </value>
             </property>
           </processor>
           <input participant="lan">
-            <allow_topic_name_filter>$(ACT_LAN_ALLOW_TOPICS)</allow_topic_name_filter>
-            <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
+            <allow_topic_name_filter>$(HIGH_EVENT_TOPICS),$(LOW_EVENT_TOPICS),$(HIGH_STATE_TOPICS),$(LOW_STATE_TOPICS),$(HIGH_PERIODIC_TOPICS),$(LOW_PERIODIC_TOPICS)</allow_topic_name_filter>
+            <deny_topic_name_filter>$(EXCLUDED_LAN_TOPICS)</deny_topic_name_filter>
             <creation_mode>ON_DOMAIN_MATCH</creation_mode>
             <auto_configure_qos>true</auto_configure_qos>
             <datareader_qos>
@@ -386,8 +526,8 @@ to use the software.
             </datareader_qos>
           </input>
           <output participant="lan">
-            <allow_topic_name_filter>$(ACT_LAN_ALLOW_TOPICS)</allow_topic_name_filter>
-            <deny_topic_name_filter>$(ACT_LAN_DENY_TOPICS)</deny_topic_name_filter>
+            <allow_topic_name_filter>$(HIGH_EVENT_TOPICS),$(LOW_EVENT_TOPICS),$(HIGH_STATE_TOPICS),$(LOW_STATE_TOPICS),$(HIGH_PERIODIC_TOPICS),$(LOW_PERIODIC_TOPICS)</allow_topic_name_filter>
+            <deny_topic_name_filter>$(EXCLUDED_LAN_TOPICS)</deny_topic_name_filter>
             <creation_mode>ON_DOMAIN_MATCH</creation_mode>
             <auto_configure_qos>true</auto_configure_qos>
             <datawriter_qos>

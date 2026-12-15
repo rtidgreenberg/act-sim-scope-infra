@@ -35,11 +35,20 @@ def has_connext():
 class StaticGatewayXmlTests(unittest.TestCase):
     def test_static_gateway_xml_has_auto_topic_route_and_zero_app_bindings(self):
         text = GATEWAY_XML.read_text(encoding="utf-8")
-        self.assertIn("<name>act.auto_discover</name><value>true</value>", text)
+        self.assertIn("<name>auto_discover</name><value>true</value>", text)
         self.assertIn('<auto_topic_route name="lan_auto">', text)
-        self.assertIn("$(ACT_LAN_ALLOW_TOPICS)", text)
-        self.assertIn("$(ACT_LAN_DENY_TOPICS)", text)
-        self.assertNotIn("act.binding.", text)
+        for var in (
+            "$(HIGH_EVENT_TOPICS)",
+            "$(LOW_EVENT_TOPICS)",
+            "$(HIGH_STATE_TOPICS)",
+            "$(LOW_STATE_TOPICS)",
+            "$(HIGH_PERIODIC_TOPICS)",
+            "$(LOW_PERIODIC_TOPICS)",
+        ):
+            self.assertIn(var, text)
+        self.assertIn("$(PERIODIC_MIN_SEPARATION_MS)", text)
+        self.assertIn("$(EXCLUDED_LAN_TOPICS)", text)
+        self.assertNotIn("binding.", text)
         ET.fromstring(text)
 
     @unittest.skipUnless(has_connext(), "installed Connext binding required; no DDS entities created")

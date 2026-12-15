@@ -106,24 +106,24 @@ def _load_native_xml(path, text, provider_factory):
 
     processors = [(route, processor, processor_properties(processor))
                   for route in routes for processor in route.findall("processor")]
-    independent = any(properties.get("act.runtime_mode") == "independent"
+    independent = any(properties.get("runtime_mode") == "independent"
                       for _, _, properties in processors)
     if independent:
-        hubs = [entry for entry in processors if entry[2].get("act.route_role") == "hub"]
+        hubs = [entry for entry in processors if entry[2].get("route_role") == "hub"]
         if len(hubs) != 1:
             raise ValueError(f"{path}: expected one native gateway hub processor")
         route, processor, hub_properties = hubs[0]
-        role_keys = {"act.route_role", "act.route_topic"}
+        role_keys = {"route_role", "route_topic"}
         properties = {key: value for key, value in hub_properties.items() if key not in role_keys}
         registrations = set()
         for _, _, current in processors:
             if ({key: value for key, value in current.items() if key not in role_keys}
                     != properties):
                 raise ValueError(f"{path}: inconsistent native gateway processor properties")
-            role, topic = current.get("act.route_role"), current.get("act.route_topic")
+            role, topic = current.get("route_role"), current.get("route_topic")
             if role == "hub":
                 if topic is not None:
-                    raise ValueError(f"{path}: hub must not declare act.route_topic")
+                    raise ValueError(f"{path}: hub must not declare route_topic")
             elif role not in ("tx", "rx") or not topic or (role, topic) in registrations:
                 raise ValueError(f"{path}: invalid or duplicate native binding registration")
             else:
@@ -131,7 +131,7 @@ def _load_native_xml(path, text, provider_factory):
     else:
         if (len(processors) != 1 or
                 any(key in properties for _, _, properties in processors
-                    for key in ("act.runtime_mode", "act.route_role", "act.route_topic"))):
+                    for key in ("runtime_mode", "route_role", "route_topic"))):
             raise ValueError(f"{path}: expected one native gateway processor")
         route, processor, properties = processors[0]
 
@@ -164,22 +164,22 @@ def _load_native_xml(path, text, provider_factory):
             raise ValueError(f"{path}: missing processor property: {name}")
         return val
 
-    if required("act.version") != "1":
-        raise ValueError(f"{path}: unsupported act.version")
-    contract = required("act.wan_contract")
+    if required("version") != "1":
+        raise ValueError(f"{path}: unsupported version")
+    contract = required("wan_contract")
     if contract not in ("two_topic_union", "three_topic_union", "six_topic_union", "six_channel"):
         raise ValueError(f"Unknown WAN contract: {contract}")
-    monitoring = required("act.monitoring")
+    monitoring = required("monitoring")
     if monitoring not in ("true", "false"):
-        raise ValueError(f"{path}: act.monitoring must be true or false")
-    wan = required("act.wan_participant")
-    lan = required("act.lan_participant")
-    if required("act.admin_participant") != lan:
+        raise ValueError(f"{path}: monitoring must be true or false")
+    wan = required("wan_participant")
+    lan = required("lan_participant")
+    if required("admin_participant") != lan:
         raise ValueError(f"{path}: monitoring must use the declared LAN participant")
-    node, role = required("act.node"), required("act.role")
-    receive_policy = properties.get("act.receive_policy", "static")
+    node, role = required("node"), required("role")
+    receive_policy = properties.get("receive_policy", "static")
     if receive_policy not in ("mission", "static", "dynamic"):
-        raise ValueError(f"{path}: act.receive_policy must be static or dynamic")
+        raise ValueError(f"{path}: receive_policy must be static or dynamic")
     config = {
         "format": "routing_service_xml",
         "router": {"wan_contract": contract, "default_forwarding_mode": "dynamic_data",
@@ -188,7 +188,7 @@ def _load_native_xml(path, text, provider_factory):
         "qos_profiles": {}, "participants": {}, "routes": [],
     }
     native = {"bindings": [], "ports": {}, "wan": {}, "profile_labels": {},
-              "monitoring": monitoring == "true", "types_uri": required("act.types_uri"),
+              "monitoring": monitoring == "true", "types_uri": required("types_uri"),
               "admin_participant": lan, "receive_policy": receive_policy,
               "wan_message_size_max": config_vars.get("WAN_MESSAGE_SIZE_MAX", "1400"),
               "runtime_mode": "independent" if independent else "combined"}
@@ -276,7 +276,7 @@ def _load_native_xml(path, text, provider_factory):
             name = port.attrib["name"]
             if name in native["ports"]:
                 raise ValueError(f"{path}: duplicate native port: {name}")
-            owner_role = owner_properties.get("act.route_role")
+            owner_role = owner_properties.get("route_role")
             declared, resolved = profile(
                 port, f"{kind}_{index}", qos_tag,
                 allow_defaults=independent and owner_role in ("tx", "rx"))
@@ -291,7 +291,7 @@ def _load_native_xml(path, text, provider_factory):
                     "endpoint": endpoint, "profile": declared, "resolved_profile": resolved,
                     "auto_configure_qos": auto_qos in ("true", "1"),
                     "creation_mode": port.findtext("creation_mode", "IMMEDIATE"),
-                    "route_role": owner_role, "route_topic": owner_properties.get("act.route_topic")}
+                    "route_role": owner_role, "route_topic": owner_properties.get("route_topic")}
             native["ports"][name] = spec
             if participant == wan:
                 if independent and owner_role != "hub":
@@ -312,7 +312,7 @@ def _load_native_xml(path, text, provider_factory):
         raise ValueError(f"{path}: native WAN endpoints must be exactly {sorted(expected)} reader/writer pairs")
     groups = {}
     for key, value in properties.items():
-        if key.startswith("act.binding."):
+        if key.startswith("binding."):
             parts = key.split(".", 3)
             if len(parts) != 4 or not parts[2]:
                 raise ValueError(f"{path}: malformed binding property: {key}")
@@ -390,7 +390,7 @@ def _load_native_xml(path, text, provider_factory):
             config["routes"].append({"name": name, "enabled": enabled == "true",
                                      "topics": [{"name": binding["topic_name"]}],
                                      "forwarding_mode": "dynamic_data"})
-    if not native["bindings"] and properties.get("act.auto_discover") != "true":
+    if not native["bindings"] and properties.get("auto_discover") != "true":
         raise ValueError(f"{path}: no explicit native bindings")
     if independent:
         expected = {(binding["direction"], binding["topic"])
@@ -398,12 +398,12 @@ def _load_native_xml(path, text, provider_factory):
         if registrations != expected:
             raise ValueError(f"{path}: native route registrations must match declared bindings")
         for route, _, current in processors:
-            if current.get("act.route_role") != "hub" and len([
+            if current.get("route_role") != "hub" and len([
                     port for port in route if port.tag in ("input", "output")]) != 1:
                 raise ValueError(f"{path}: native LAN binding routes require exactly one port")
-    bandwidth = properties.get("act.async_bandwidth_bps", "2000000")
+    bandwidth = properties.get("async_bandwidth_bps", "2000000")
     if not bandwidth.isascii() or not bandwidth.isdigit() or int(bandwidth) < 2000000 or int(bandwidth) % 800:
-        raise ValueError(f"{path}: invalid act.async_bandwidth_bps")
+        raise ValueError(f"{path}: invalid async_bandwidth_bps")
     native["async_bandwidth_bps"] = int(bandwidth)
     document = ET.tostring(qos_root, encoding="unicode")
     try:

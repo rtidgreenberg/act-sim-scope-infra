@@ -66,10 +66,24 @@ class GatewayConfigValidationTests(unittest.TestCase):
         ):
             self.assertIn(expected, names)
         self.assertIn(f"{slug}.types.xml", bundled_xml)
-        self.assertIn("$(ACT_PLUGIN_LIB)", bundled_xml)
+        self.assertIn("$(PLUGIN_LIB)", bundled_xml)
         self.assertNotIn("/example/datamodel/gen/ActTypes.xml", bundled_xml)
+        self.assertIn("<name>HIGH_EVENT_TOPICS</name>", bundled_xml)
+        self.assertIn("Mission", bundled_xml)
         self.assertIn("WAN_PEER_V6=fd42:88::1", bundled_env)
         self.assertNotIn("builtin.udpv6://", bundled_env)
+
+    def test_draft_from_router_xml_expands_configuration_variables(self):
+        from gui.mesh_dashboard.server.gateway_config import (
+            DEFAULT_GATEWAY_XML,
+            draft_from_router_xml,
+        )
+        draft = draft_from_router_xml(DEFAULT_GATEWAY_XML)
+        self.assertIsInstance(draft["lan_domain"], int)
+        self.assertIsInstance(draft["wan_domain"], int)
+        self.assertEqual(draft["lan_domain"], 30)
+        self.assertEqual(draft["wan_domain"], 200)
+        self.assertEqual(draft["node_name"], "Platform_30")
 
     def test_invalid_draft_returns_structured_errors(self):
         draft = default_draft()

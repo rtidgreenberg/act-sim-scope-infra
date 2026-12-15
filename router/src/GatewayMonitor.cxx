@@ -15,8 +15,7 @@
 //
 // Key Connext 7.7 runtime APIs demonstrated here:
 //   - ContentFilteredTopic::filter()         : live sender-side CFT updates
-//   - rti::pub::find_flow_controller()       : live token-bucket
-//   bandwidth/period
+//   - DDS_DomainParticipant_lookup_flowcontroller() : live token-bucket bandwidth/period
 //   - DataReader::qos() + TimeBasedFilter    : live LAN TX per-topic rate cap
 //   - rti::request::Replier                  : synchronous LAN RPC service
 // ---------------------------------------------------------------------------
@@ -26,7 +25,8 @@
 #include <rti/config/Logger.hpp>
 #include "core/WanWriterObservations.hpp"
 
-#include <rti/pub/FlowController.hpp>
+#include <dds_c/dds_c_domain.h>
+#include <dds_c/dds_c_flowcontroller.h>
 
 #include <algorithm>
 #include <fstream>
@@ -622,38 +622,43 @@ void GatewayMonitor::control_request(
                             .dds_data_writer()
                             .publisher()
                             .participant();
-            auto fc = rti::pub::find_flow_controller(
-                    participant,
+            // Use the non-owning C lookup API for the XML-created FlowController
+            // so updating its token bucket never triggers a C++ RAII delete attempt
+            // while active WAN DataWriters still reference it.
+            DDS_FlowController *fc = DDS_DomainParticipant_lookup_flowcontroller(
+                    participant->native_participant(),
                     "dds.flow_controller.token_bucket.act_rs");
-            if (fc == dds::core::null) {
+            if (fc == nullptr) {
                 throw std::runtime_error(
                         "WAN flow controller not found: "
                         "dds.flow_controller.token_bucket.act_rs");
             }
-            {
-                auto prop = fc.property();
-                auto &tb = prop.token_bucket();
-                // Connext 7.7 enforces `bytes_per_token >= 1024`. Keep a 10 ms
-                // token period at >= 819.2 kbps, and scale `period` longer at
-                // lower link budgets (e.g. 32 ms at 256 kbps).
-                constexpr uint64_t kMinBytesPerToken = 1024;
-                const uint64_t bps = next.async_bandwidth_bps;
-                const uint64_t bytes_10ms = bps / 800;
-                if (bytes_10ms >= kMinBytesPerToken) {
-                    tb.bytes_per_token(static_cast<int32_t>(bytes_10ms));
-                    tb.period(dds::core::Duration::from_millisecs(10));
-                } else {
-                    const uint64_t period_ns =
-                            (kMinBytesPerToken * 8ULL * 1000000000ULL) / bps;
-                    tb.bytes_per_token(static_cast<int32_t>(kMinBytesPerToken));
-                    tb.period(
-                            dds::core::Duration(
-                                    static_cast<int32_t>(
-                                            period_ns / 1000000000ULL),
-                                    static_cast<uint32_t>(
-                                            period_ns % 1000000000ULL)));
-                }
-                fc.property(prop);
+            DDS_FlowControllerProperty_t prop = DDS_FlowControllerProperty_t_INITIALIZER;
+            if (DDS_FlowController_get_property(fc, &prop) != DDS_RETCODE_OK) {
+                throw std::runtime_error("failed to read WAN flow controller property");
+            }
+            // Connext 7.7 enforces `bytes_per_token >= 1024`. Keep a 10 ms
+            // token period at >= 819.2 kbps, and scale `period` longer at
+            // lower link budgets (e.g. 32 ms at 256 kbps).
+            constexpr uint64_t kMinBytesPerToken = 1024;
+            const uint64_t bps = next.async_bandwidth_bps;
+            const uint64_t bytes_10ms = bps / 800;
+            if (bytes_10ms >= kMinBytesPerToken) {
+                prop.token_bucket.bytes_per_token = static_cast<DDS_Long>(bytes_10ms);
+                prop.token_bucket.period.sec = 0;
+                prop.token_bucket.period.nanosec = 10000000U;
+            } else {
+                const uint64_t period_ns =
+                        (kMinBytesPerToken * 8ULL * 1000000000ULL) / bps;
+                prop.token_bucket.bytes_per_token =
+                        static_cast<DDS_Long>(kMinBytesPerToken);
+                prop.token_bucket.period.sec =
+                        static_cast<DDS_Long>(period_ns / 1000000000ULL);
+                prop.token_bucket.period.nanosec =
+                        static_cast<DDS_UnsignedLong>(period_ns % 1000000000ULL);
+            }
+            if (DDS_FlowController_set_property(fc, &prop) != DDS_RETCODE_OK) {
+                throw std::runtime_error("failed to update WAN flow controller property");
             }
             model_ = std::move(next);
             policy_changed();

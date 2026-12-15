@@ -143,9 +143,9 @@ class MeshLauncherTests(unittest.TestCase):
             gw_xml = ROOT / "router/config/gateway.xml"
             self.assertTrue(gw_xml.is_file())
             rendered_xml = gw_xml.read_text()
-            self.assertIn("$(ACT_NODE_NAME)", rendered_xml)
-            self.assertIn("<name>act.auto_discover</name><value>true</value>", rendered_xml)
-            self.assertNotIn("act.binding.", rendered_xml)
-            self.assertIn("$(ACT_LAN_DOMAIN)", rendered_xml)
+            self.assertIn("$(NODE_NAME)", rendered_xml)
+            self.assertIn("<name>auto_discover</name><value>true</value>", rendered_xml)
+            self.assertNotIn("binding.", rendered_xml)
+            self.assertIn("$(LAN_DOMAIN)", rendered_xml)
             for family in ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"):
                 self.assertIn(f'name="wan_out_{family}"', rendered_xml)

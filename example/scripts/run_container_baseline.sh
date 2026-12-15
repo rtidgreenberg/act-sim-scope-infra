@@ -285,38 +285,29 @@ startup_delay_sec() {
 
 system_config_environment_yaml() {
     cat <<EOF
-      ACT_LAN_ALLOW_TOPICS: "${ACT_LAN_ALLOW_TOPICS:-*}"
-      ACT_LAN_DENY_TOPICS: "${ACT_LAN_DENY_TOPICS:-GwStatus,GwMeshStatus,GwLinkStats,GwDiagnostics,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,ActRouter*,DCPS*}"
-      ACT_TOPIC_CHANNELS: "${ACT_TOPIC_CHANNELS:-}"
+      HIGH_EVENT_TOPICS: "${HIGH_EVENT_TOPICS:-Mission,PlatformCommandAck}"
+      LOW_EVENT_TOPICS: "${LOW_EVENT_TOPICS:-}"
+      HIGH_STATE_TOPICS: "${HIGH_STATE_TOPICS:-Team,ContactReport}"
+      LOW_STATE_TOPICS: "${LOW_STATE_TOPICS:-}"
+      HIGH_PERIODIC_TOPICS: "${HIGH_PERIODIC_TOPICS:-PlatformStatus}"
+      LOW_PERIODIC_TOPICS: "${LOW_PERIODIC_TOPICS:-PlatformMissionStatus,PlatformDetailStatus,PlatformWaypointStatus,PlatformDebugStatus,PlatformThrusterStatus,PlatformPowerStatus,PlatformData}"
+      PERIODIC_MIN_SEPARATION_MS: "${PERIODIC_MIN_SEPARATION_MS:-1000}"
+      EXCLUDED_LAN_TOPICS: "${EXCLUDED_LAN_TOPICS:-GwStatus,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,DCPS*}"
       RS_FLOW_BYTES_PER_PERIOD: "${RS_FLOW_BYTES_PER_PERIOD:-5000}"
       RS_FLOW_PERIOD_SEC: "${RS_FLOW_PERIOD_SEC:-0}"
       RS_FLOW_PERIOD_NANOSEC: "${RS_FLOW_PERIOD_NANOSEC:-10000000}"
-      ACT_LOG_SERVICE_VERBOSITY: "${ACT_LOG_SERVICE_VERBOSITY:-}"
-      ACT_LOG_DDS_VERBOSITY: "${ACT_LOG_DDS_VERBOSITY:-}"
-      ACT_LOG_CATEGORIES: "${ACT_LOG_CATEGORIES:-user=STATUS_LOCAL}"
-      ACT_LOG_PRINT_FORMAT: "${ACT_LOG_PRINT_FORMAT:-}"
-      ACT_LOG_FILE: "${ACT_LOG_FILE:-}"
-      ACT_LOG_FILE_SUFFIX: "${ACT_LOG_FILE_SUFFIX:-.log}"
-      ACT_LOG_MAX_BYTES: "${ACT_LOG_MAX_BYTES:-0}"
-      ACT_LOG_MAX_FILES: "${ACT_LOG_MAX_FILES:-5}"
+      LOG_SERVICE_VERBOSITY: "${LOG_SERVICE_VERBOSITY:-WARN}"
+      LOG_DDS_VERBOSITY: "${LOG_DDS_VERBOSITY:-EXCEPTION}"
+      LOG_CATEGORIES: "${LOG_CATEGORIES:-user=STATUS_LOCAL}"
+      LOG_PRINT_FORMAT: "${LOG_PRINT_FORMAT:-TIMESTAMPED}"
+      LOG_FILE: "${LOG_FILE:-}"
+      LOG_FILE_SUFFIX: "${LOG_FILE_SUFFIX:-.log}"
+      LOG_MAX_BYTES: "${LOG_MAX_BYTES:-0}"
+      LOG_MAX_FILES: "${LOG_MAX_FILES:-5}"
 EOF
 }
 
-load_system_config_defaults() {
-    local cfg="${ACT_SYSTEM_CONFIG:-$V2_ROOT/config/system_config.yaml}"
-    [[ -f "$cfg" ]] || return 0
-    local line key val
-    while IFS= read -r line; do
-        key="${line%%=*}"
-        val="${line#*=}"
-        if [[ -z "${!key+x}" ]]; then
-            eval "export ${key}=${val}"
-        fi
-    done < <(python3 "$SCRIPT_DIR/system_config_loader.py" --config "$cfg" --format sh)
-}
-
 write_compose() {
-    load_system_config_defaults
     local compose_file="$WORKDIR/compose.yaml" id policy_environment
     policy_environment="$(python3 "$REPO_ROOT/example/qos/wan_policy.py")"
     source /dev/stdin <<< "$policy_environment"

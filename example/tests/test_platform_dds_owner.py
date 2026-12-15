@@ -50,8 +50,8 @@ while True: signal.pause()
 
 class PlatformOwnerTest(unittest.TestCase):
     def setUp(self):
-        self.root = Path(f".dds-owner-{uuid.uuid4().hex[:8]}").resolve()
-        self.root.mkdir()
+        import tempfile
+        self.root = Path(tempfile.mkdtemp(prefix="dds-owner-")).resolve()
         self.addCleanup(shutil.rmtree, self.root)
         self.debug = self.root / "node"
         (self.debug / "logs").mkdir(parents=True)

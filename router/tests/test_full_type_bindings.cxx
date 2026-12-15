@@ -39,26 +39,26 @@ int main(int argc, char **argv)
     if (argc != 2 && argc != 3)
         return 2;
     try {
-        Properties properties { { "act.version", "1" },
-                                { "act.types_uri", argv[1] },
-                                { "act.node", "DeviceGateway" },
-                                { "act.role", "platform" },
-                                { "act.router", "rs" },
-                                { "act.receive_policy", "static" },
-                                { "act.wan_contract", "six_channel" },
-                                { "act.monitoring", "false" },
-                                { "act.admin_participant", "lan" },
-                                { "act.lan_participant", "lan" },
-                                { "act.lan_domain", "103" },
-                                { "act.wan_participant", "wan" },
-                                { "act.wan_domain", "102" } };
+        Properties properties { { "version", "1" },
+                                { "types_uri", argv[1] },
+                                { "node", "DeviceGateway" },
+                                { "role", "platform" },
+                                { "router", "rs" },
+                                { "receive_policy", "static" },
+                                { "wan_contract", "six_channel" },
+                                { "monitoring", "false" },
+                                { "admin_participant", "lan" },
+                                { "lan_participant", "lan" },
+                                { "lan_domain", "103" },
+                                { "wan_participant", "wan" },
+                                { "wan_domain", "102" } };
         const auto add = [&](const std::string &id,
                              const std::string &topic,
                              const std::string &type,
                              const std::string &branch,
                              const std::string &key,
                              const std::string &channel) {
-            const auto prefix = "act.binding." + id + ".";
+            const auto prefix = "binding." + id + ".";
             for (const auto &entry :
                  Properties { { "topic_name", topic },
                               { "type", type },
@@ -155,29 +155,29 @@ int main(int argc, char **argv)
         }
         {
             auto next = properties;
-            next["act.binding.command.topic_name"] = "devices.commands";
+            next["binding.command.topic_name"] = "devices.commands";
             // Deliberately reuse an ACT topic as an unrelated local binding ID.
             for (const auto &entry : properties) {
-                const std::string prefix = "act.binding.status.";
+                const std::string prefix = "binding.status.";
                 if (entry.first.compare(0, prefix.size(), prefix) != 0)
                     continue;
                 next.erase(entry.first);
-                next["act.binding.Mission."
+                next["binding.Mission."
                      + entry.first.substr(prefix.size())] = entry.second;
             }
             act_rs::GatewayModel dotted(next);
             const auto saved = dotted.properties();
-            check(saved.at("act.binding.command.topic_name")
+            check(saved.at("binding.command.topic_name")
                   == "devices.commands");
-            check(saved.at("act.binding.Mission.topic_name")
+            check(saved.at("binding.Mission.topic_name")
                   == "DeviceUpdates");
             check(act_rs::GatewayModel(saved).properties() == saved);
         }
         {
             auto next = properties;
             const std::string topic(255, 't');
-            next["act.node"] = std::string(255, 'n');
-            next["act.binding.command.topic_name"] = topic;
+            next["node"] = std::string(255, 'n');
+            next["binding.command.topic_name"] = topic;
             act_rs::GatewayModel boundary(next);
             router::WanCodec boundary_codec(types, boundary.codec_mappings());
             auto sample = command;
@@ -224,17 +224,17 @@ int main(int argc, char **argv)
             next[key] = value;
             rejected([&] { act_rs::GatewayModel bad(next); });
         };
-        invalid("act.binding.command.type", "MissingType");
-        invalid("act.binding.command.instance_id", "missing_key");
-        invalid("act.binding.command.instance_id", "opcode");
-        invalid("act.binding.command.topic_name", "DeviceUpdates");
-        invalid("act.binding.command.tx.port", "input_status");
-        invalid("act.binding.command.tx.recipients", "invalid_scope");
-        invalid("act.binding.command.channel", "invalid_channel");
-        invalid("act.receive_policy", "bogus");
-        invalid("act.wan_contract", "three_topic_union");
-        invalid("act.wan_contract", "two_topic_union");
-        invalid("act.node", "");
+        invalid("binding.command.type", "MissingType");
+        invalid("binding.command.instance_id", "missing_key");
+        invalid("binding.command.instance_id", "opcode");
+        invalid("binding.command.topic_name", "DeviceUpdates");
+        invalid("binding.command.tx.port", "input_status");
+        invalid("binding.command.tx.recipients", "invalid_scope");
+        invalid("binding.command.channel", "invalid_channel");
+        invalid("receive_policy", "bogus");
+        invalid("wan_contract", "three_topic_union");
+        invalid("wan_contract", "two_topic_union");
+        invalid("node", "");
         // Verify generic per-source subscriptions, TX publication gating, and
         // low-rate bandwidth
         {
@@ -298,20 +298,20 @@ int main(int argc, char **argv)
 
         // Auto-discover model + binary WanFrame dynamic type registration checks.
         if (argc == 3) {
-            Properties auto_props { { "act.version", "1" },
-                                    { "act.types_uri", argv[2] },
-                                    { "act.node", "Platform_30" },
-                                    { "act.role", "platform" },
-                                    { "act.router", "platform-30-gateway" },
-                                    { "act.receive_policy", "dynamic" },
-                                    { "act.wan_contract", "six_channel" },
-                                    { "act.monitoring", "true" },
-                                    { "act.auto_discover", "true" },
-                                    { "act.admin_participant", "lan" },
-                                    { "act.lan_participant", "lan" },
-                                    { "act.lan_domain", "30" },
-                                    { "act.wan_participant", "wan" },
-                                    { "act.wan_domain", "200" } };
+            Properties auto_props { { "version", "1" },
+                                    { "types_uri", argv[2] },
+                                    { "node", "Platform_30" },
+                                    { "role", "platform" },
+                                    { "router", "platform-30-gateway" },
+                                    { "receive_policy", "dynamic" },
+                                    { "wan_contract", "six_channel" },
+                                    { "monitoring", "true" },
+                                    { "auto_discover", "true" },
+                                    { "admin_participant", "lan" },
+                                    { "lan_participant", "lan" },
+                                    { "lan_domain", "30" },
+                                    { "wan_participant", "wan" },
+                                    { "wan_domain", "200" } };
             act_rs::GatewayModel auto_model(auto_props);
             dds::core::QosProvider bin_types(argv[2]);
             router::WanCodec bin_codec(
@@ -399,41 +399,53 @@ int main(int argc, char **argv)
                   && rx_filter.parameters[1] == "'TEAM_A'"
                   && rx_filter.parameters[2] == "'Platform_31'");
 
-            // Startup act.topic_channels (explicit + High_Auto/Low_Auto + :ms) & act.log.*
+            // Startup topics.<Channel> (exact + wildcard), global periodic_min_separation_ms
+            // (Periodic only), and log.*
             auto ch_props = auto_props;
-            ch_props["act.topic_channels"] =
-                    "DeviceCommands=Low_Periodic:500,DeviceUpdates=High_Auto:1000";
-            ch_props["act.log.dds_verbosity"] = "WARNING";
-            ch_props["act.log.categories"] = "user=STATUS_LOCAL,discovery=WARNING";
-            ch_props["act.log.print_format"] = "TIMESTAMPED";
-            ch_props["act.log.file"] = "/tmp/gw_test";
-            ch_props["act.log.max_bytes"] = "1048576";
-            ch_props["act.log.max_files"] = "3";
+            ch_props["topics.High_Event"] = "DeviceCommands";
+            ch_props["topics.High_State"] = "DeviceConfig";
+            ch_props["topics.High_Periodic"] = "DeviceUpdates";
+            ch_props["topics.Low_Periodic"] = "Sensor*Status";
+            ch_props["periodic_min_separation_ms"] = "1000";
+            ch_props["log.dds_verbosity"] = "WARNING";
+            ch_props["log.categories"] = "user=STATUS_LOCAL,discovery=WARNING";
+            ch_props["log.print_format"] = "TIMESTAMPED";
+            ch_props["log.file"] = "/tmp/gw_test";
+            ch_props["log.max_bytes"] = "1048576";
+            ch_props["log.max_files"] = "3";
             act_rs::GatewayModel ch_model(ch_props);
-            // Explicit Low_Periodic overrides LAN Event QoS; High_Auto promotes Periodic -> High_Periodic.
             check(ch_model.register_discovered_topic(
                     "DeviceCommands", "DeviceCommand", "Event", "normal", true, "global", true));
             check(ch_model.register_discovered_topic(
+                    "DeviceConfig", "DeviceCfg", "State", "normal", true, "global", true));
+            check(ch_model.register_discovered_topic(
                     "DeviceUpdates", "DeviceStatus", "Periodic", "normal", true, "global", true));
-            check(std::string(ch_model.transport_mapping("DeviceCommands").family) == "Low_Periodic");
-            check(ch_model.tx_min_separation_ms("DeviceCommands") == 500u);
+            check(ch_model.register_discovered_topic(
+                    "SensorPowerStatus", "SensorStatus", "Periodic", "normal", true, "global", true));
+            check(std::string(ch_model.transport_mapping("DeviceCommands").family) == "High_Event");
+            check(ch_model.tx_min_separation_ms("DeviceCommands") == 0u);  // Event never throttled
+            check(std::string(ch_model.transport_mapping("DeviceConfig").family) == "High_State");
+            check(ch_model.tx_min_separation_ms("DeviceConfig") == 0u);    // State never throttled
             check(std::string(ch_model.transport_mapping("DeviceUpdates").family) == "High_Periodic");
             check(ch_model.tx_min_separation_ms("DeviceUpdates") == 1000u);
+            check(std::string(ch_model.transport_mapping("SensorPowerStatus").family) == "Low_Periodic");
+            check(ch_model.tx_min_separation_ms("SensorPowerStatus") == 1000u);
             check(ch_model.logging.dds_verbosity == "WARNING"
                   && ch_model.logging.print_format == "TIMESTAMPED"
                   && ch_model.logging.file == "/tmp/gw_test"
                   && ch_model.logging.max_bytes == 1048576u
                   && ch_model.logging.max_files == 3u
                   && ch_model.logging.categories.size() == 2);
-            // Invalid channel or min_separation_ms on Event must be rejected.
+            // Whitespace around commas (RS does not trim) and duplicate channel assignments must be rejected.
             rejected([&] {
                 auto bad = auto_props;
-                bad["act.topic_channels"] = "DeviceCommands=Bogus_Channel";
+                bad["topics.High_Event"] = "DeviceCommands, OtherTopic";
                 act_rs::GatewayModel m(bad);
             });
             rejected([&] {
                 auto bad = auto_props;
-                bad["act.topic_channels"] = "DeviceCommands=High_Event:250";
+                bad["topics.High_Event"] = "DeviceCommands";
+                bad["topics.Low_Periodic"] = "DeviceCommands";
                 act_rs::GatewayModel m(bad);
             });
         }

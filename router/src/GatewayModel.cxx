@@ -72,7 +72,7 @@ std::string join(const std::vector<std::string> &values)
     return result;
 }
 
-/// Split comma-delimited lists (e.g. `act.topic_channels`, `act.log.categories`), skipping empty items.
+/// Split comma-delimited lists (e.g. `log.categories`), skipping empty items.
 std::vector<std::string> split_csv(const std::string &text)
 {
     std::vector<std::string> out;
@@ -92,6 +92,62 @@ std::vector<std::string> split_csv(const std::string &text)
         start = comma + 1;
     }
     return out;
+}
+
+/// Split comma-delimited topic lists for `<allow_topic_name_filter>` parity:
+/// empty tokens are skipped (safe in RS 7.7.0), while leading/trailing whitespace
+/// is rejected loudly because RS does not trim spaces around commas.
+std::vector<std::string> split_topic_csv_strict(
+        const std::string &text,
+        const std::string &key)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= text.size()) {
+        const auto comma = text.find(',', start);
+        const auto end = comma == std::string::npos ? text.size() : comma;
+        const std::string item = text.substr(start, end - start);
+        if (!item.empty()) {
+            const auto is_ws = [](unsigned char c) {
+                return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+            };
+            if (is_ws(static_cast<unsigned char>(item.front()))
+                || is_ws(static_cast<unsigned char>(item.back()))) {
+                throw std::runtime_error(
+                        "whitespace around topic pattern in " + key
+                        + " (remove spaces around commas): '" + item + "'");
+            }
+            out.push_back(item);
+        }
+        if (comma == std::string::npos)
+            break;
+        start = comma + 1;
+    }
+    return out;
+}
+
+/// Portable fnmatch-style glob matcher supporting `*` and `?`.
+bool glob_match(const std::string &pattern, const std::string &text)
+{
+    size_t p = 0, t = 0;
+    size_t star = std::string::npos, match = 0;
+    while (t < text.size()) {
+        if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == text[t])) {
+            ++p;
+            ++t;
+        } else if (p < pattern.size() && pattern[p] == '*') {
+            star = p++;
+            match = t;
+        } else if (star != std::string::npos) {
+            p = star + 1;
+            t = ++match;
+        } else {
+            return false;
+        }
+    }
+    while (p < pattern.size() && pattern[p] == '*')
+        ++p;
+    return p == pattern.size();
 }
 
 /// Parse an integer property strictly within `[low, high]` (e.g. DDS domain ID `0..232`).
@@ -248,44 +304,50 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
     // 1. Fingerprint shared gateway properties (excluding per-route role keys).
     std::string canonical;
     for (const auto &property : properties) {
-        if (property.first == "act.runtime_mode"
-            || property.first == "act.route_role"
-            || property.first == "act.route_topic")
+        if (property.first == "runtime_mode"
+            || property.first == "route_role"
+            || property.first == "route_topic")
             continue;
         canonical += std::to_string(property.first.size()) + ":"
                 + property.first + std::to_string(property.second.size()) + ":"
                 + property.second;
     }
     config.config_hash = router::sha256_hex(canonical);
-    const std::set<std::string> globals { "act.version",
-                                          "act.types_uri",
-                                          "act.node",
-                                          "act.role",
-                                          "act.router",
-                                          "act.wan_contract",
-                                          "act.monitoring",
-                                          "act.teams",
-                                          "act.admin_participant",
-                                          "act.lan_participant",
-                                          "act.wan_participant",
-                                          "act.lan_domain",
-                                          "act.wan_domain",
-                                          "act.async_bandwidth_bps",
-                                          "act.receive_policy",
-                                          "act.auto_discover",
-                                          "act.runtime_mode",
-                                          "act.route_role",
-                                          "act.route_topic",
-                                          "act.topic_channels",
-                                          "act.log.service_verbosity",
-                                          "act.log.dds_verbosity",
-                                          "act.log.categories",
-                                          "act.log.print_format",
-                                          "act.log.file",
-                                          "act.log.file_suffix",
-                                          "act.log.max_bytes",
-                                          "act.log.max_files" };
-    // 2. Partition global `act.*` settings from optional static `act.binding.<id>.*` groups,
+    const std::set<std::string> globals { "version",
+                                          "types_uri",
+                                          "node",
+                                          "role",
+                                          "router",
+                                          "wan_contract",
+                                          "monitoring",
+                                          "teams",
+                                          "admin_participant",
+                                          "lan_participant",
+                                          "wan_participant",
+                                          "lan_domain",
+                                          "wan_domain",
+                                          "async_bandwidth_bps",
+                                          "receive_policy",
+                                          "auto_discover",
+                                          "runtime_mode",
+                                          "route_role",
+                                          "route_topic",
+                                          "topics.High_Event",
+                                          "topics.Low_Event",
+                                          "topics.High_State",
+                                          "topics.Low_State",
+                                          "topics.High_Periodic",
+                                          "topics.Low_Periodic",
+                                          "periodic_min_separation_ms",
+                                          "log.service_verbosity",
+                                          "log.dds_verbosity",
+                                          "log.categories",
+                                          "log.print_format",
+                                          "log.file",
+                                          "log.file_suffix",
+                                          "log.max_bytes",
+                                          "log.max_files" };
+    // 2. Partition global `act.*` settings from optional static `binding.<id>.*` groups,
     //    rejecting any unexpanded `$(...)` or `${...}` XML variables.
     std::map<std::string, Properties> groups;
     for (const auto &property : properties) {
@@ -297,7 +359,7 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
         }
         if (globals.count(property.first))
             continue;
-        const std::string prefix = "act.binding.";
+        const std::string prefix = "binding.";
         const auto dot = property.first.find('.', prefix.size());
         if (property.first.compare(0, prefix.size(), prefix) != 0
             || dot == std::string::npos || dot == prefix.size()) {
@@ -316,62 +378,62 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
         groups[property.first.substr(prefix.size(), dot - prefix.size())]
               [field] = property.second;
     }
-    if (required(properties, "act.version") != "1") {
-        throw std::runtime_error("unsupported act.version (expected 1)");
+    if (required(properties, "version") != "1") {
+        throw std::runtime_error("unsupported version (expected 1)");
     }
-    const auto runtime = properties.find("act.runtime_mode");
+    const auto runtime = properties.find("runtime_mode");
     if (runtime != properties.end()) {
         if (runtime->second != "independent")
-            throw std::runtime_error("unsupported act.runtime_mode");
-        const auto &role = required(properties, "act.route_role");
+            throw std::runtime_error("unsupported runtime_mode");
+        const auto &role = required(properties, "route_role");
         if (role != "hub" && role != "tx" && role != "rx")
-            throw std::runtime_error("unsupported act.route_role");
+            throw std::runtime_error("unsupported route_role");
         if (role != "hub")
-            required(properties, "act.route_topic");
-        else if (properties.count("act.route_topic"))
-            throw std::runtime_error("hub must not declare act.route_topic");
+            required(properties, "route_topic");
+        else if (properties.count("route_topic"))
+            throw std::runtime_error("hub must not declare route_topic");
     } else if (
-            properties.count("act.route_role")
-            || properties.count("act.route_topic")) {
-        throw std::runtime_error("route role requires act.runtime_mode");
+            properties.count("route_role")
+            || properties.count("route_topic")) {
+        throw std::runtime_error("route role requires runtime_mode");
     }
-    config.node_name = required(properties, "act.node");
-    config.node_role = required(properties, "act.role");
-    const auto policy = properties.find("act.receive_policy");
+    config.node_name = required(properties, "node");
+    config.node_role = required(properties, "role");
+    const auto policy = properties.find("receive_policy");
     if (policy != properties.end() && policy->second != "static"
         && policy->second != "dynamic" && policy->second != "mission") {
         throw std::runtime_error(
-                "act.receive_policy must be static or dynamic");
+                "receive_policy must be static or dynamic");
     }
-    config.router_name = required(properties, "act.router");
-    config.types_xml_path = required(properties, "act.types_uri");
-    config.wan_contract = required(properties, "act.wan_contract");
+    config.router_name = required(properties, "router");
+    config.types_xml_path = required(properties, "types_uri");
+    config.wan_contract = required(properties, "wan_contract");
     if (config.node_role != "platform" && config.node_role != "control") {
-        throw std::runtime_error("act.role must be platform or control");
+        throw std::runtime_error("role must be platform or control");
     }
     if (config.wan_contract != "six_channel") {
         throw std::runtime_error(
-                "unsupported act.wan_contract (expected six_channel)");
+                "unsupported wan_contract (expected six_channel)");
     }
-    const auto monitoring = required(properties, "act.monitoring");
+    const auto monitoring = required(properties, "monitoring");
     if (monitoring != "true" && monitoring != "false") {
-        throw std::runtime_error("act.monitoring must be true or false");
+        throw std::runtime_error("monitoring must be true or false");
     }
     // 3. Validate node role, WAN contract (`six_channel`), and DDS domain IDs (`0..232`,
     //    preventing RTPS port wraparound above domain 232).
     router::ParticipantState lan;
-    lan.name = required(properties, "act.lan_participant");
+    lan.name = required(properties, "lan_participant");
     lan.role = config.node_role;
     lan.domain =
-            integer(required(properties, "act.lan_domain"),
-                    "act.lan_domain",
+            integer(required(properties, "lan_domain"),
+                    "lan_domain",
                     0,
                     232);
-    wan.name = required(properties, "act.wan_participant");
+    wan.name = required(properties, "wan_participant");
     wan.role = config.node_role;
     wan.domain =
-            integer(required(properties, "act.wan_domain"),
-                    "act.wan_domain",
+            integer(required(properties, "wan_domain"),
+                    "wan_domain",
                     0,
                     232);
     if (wan.name == lan.name)
@@ -379,14 +441,14 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
     wan.on_wan = true;
     wan.team_scoped = config.node_role == "platform";
     wan.team_partitions_on_endpoints = true;
-    config.admin_participant = required(properties, "act.admin_participant");
+    config.admin_participant = required(properties, "admin_participant");
     if (config.admin_participant != lan.name) {
         throw std::runtime_error(
-                "act.admin_participant must be the local LAN participant");
+                "admin_participant must be the local LAN participant");
     }
     config.presence_participant = monitoring == "true" ? wan.name : "";
     config.participants = { lan, wan };
-    const auto bandwidth = properties.find("act.async_bandwidth_bps");
+    const auto bandwidth = properties.find("async_bandwidth_bps");
     if (bandwidth != properties.end()) {
         const auto bps =
                 integer(bandwidth->second, bandwidth->first, 8000, 2147483647);
@@ -398,18 +460,18 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                 (topic == "RouterHealth" || topic == "RouterConfig") ? "high"
                                                                      : "normal";
     }
-    const auto auto_disc = properties.find("act.auto_discover");
+    const auto auto_disc = properties.find("auto_discover");
     if (auto_disc != properties.end()) {
         if (auto_disc->second != "true" && auto_disc->second != "false") {
             throw std::runtime_error(
-                    "act.auto_discover must be true or false");
+                    "auto_discover must be true or false");
         }
         auto_discover = auto_disc->second == "true";
     }
     if (groups.empty() && !auto_discover)
         throw std::runtime_error(
                 "at least one explicit act.binding is required");
-    // 4. Validate optional explicit `act.binding.<id>.*` entries against the XML type catalog.
+    // 4. Validate optional explicit `binding.<id>.*` entries against the XML type catalog.
     std::set<std::string> topics, ports;
     for (const auto &group : groups) {
         const auto &binding = group.second;
@@ -534,102 +596,84 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
             throw std::runtime_error(
                     "binding has neither tx.port nor rx.port: " + topic);
     }
-    const auto teams = properties.find("act.teams");
+    const auto teams = properties.find("teams");
     update_teams(
             teams == properties.end() ? std::vector<std::string> { }
                                       : split(teams->second));
 
-    // Parse optional startup topic->channel overrides (`Topic=Channel[:min_sep_ms],...`).
-    const auto channels_it = properties.find("act.topic_channels");
-    if (channels_it != properties.end() && !channels_it->second.empty()) {
-        for (const auto &entry : split_csv(channels_it->second)) {
-            const auto eq = entry.find('=');
-            if (eq == std::string::npos || eq == 0 || eq + 1 >= entry.size()) {
+    // Parse per-channel startup topic lists (`topics.<Channel>`) and global
+    // Periodic minimum separation (`periodic_min_separation_ms`).
+    struct ChannelDef {
+        const char *prop;
+        const char *family;
+        const char *priority;
+    };
+    const ChannelDef channel_defs[] = {
+        { "topics.High_Event",    "Event",    "high" },
+        { "topics.Low_Event",     "Event",    "low"  },
+        { "topics.High_State",    "State",    "high" },
+        { "topics.Low_State",     "State",    "low"  },
+        { "topics.High_Periodic", "Periodic", "high" },
+        { "topics.Low_Periodic",  "Periodic", "low"  },
+    };
+    std::set<std::string> seen_patterns;
+    for (const auto &def : channel_defs) {
+        const auto it = properties.find(def.prop);
+        if (it == properties.end() || it->second.empty())
+            continue;
+        for (const auto &pattern : split_topic_csv_strict(it->second, def.prop)) {
+            if (!seen_patterns.insert(pattern).second) {
                 throw std::runtime_error(
-                        "invalid act.topic_channels entry (expected Topic=Channel[:ms]): "
-                        + entry);
+                        "topic pattern '" + pattern
+                        + "' assigned to multiple channels");
             }
-            const std::string topic = entry.substr(0, eq);
-            const std::string rhs = entry.substr(eq + 1);
-            const auto colon = rhs.find(':');
-            const std::string chan =
-                    colon == std::string::npos ? rhs : rhs.substr(0, colon);
-            TopicChannelSpec spec;
-            if (chan == "High_Event") {
-                spec.explicit_family = "Event";
-                spec.priority = "high";
-            } else if (chan == "Low_Event") {
-                spec.explicit_family = "Event";
-                spec.priority = "low";
-            } else if (chan == "High_State") {
-                spec.explicit_family = "State";
-                spec.priority = "high";
-            } else if (chan == "Low_State") {
-                spec.explicit_family = "State";
-                spec.priority = "low";
-            } else if (chan == "High_Periodic") {
-                spec.explicit_family = "Periodic";
-                spec.priority = "high";
-            } else if (chan == "Low_Periodic") {
-                spec.explicit_family = "Periodic";
-                spec.priority = "low";
-            } else if (chan == "High_Auto") {
-                spec.priority = "high";
-            } else if (chan == "Low_Auto") {
-                spec.priority = "low";
-            } else if (chan == "Auto") {
-                // Keep LAN QoS family and default priority.
+            const TopicChannelSpec spec { def.family, def.priority };
+            if (pattern.find('*') != std::string::npos
+                || pattern.find('?') != std::string::npos) {
+                configured_channel_patterns_.emplace_back(pattern, spec);
             } else {
-                throw std::runtime_error(
-                        "unsupported channel '" + chan
-                        + "' in act.topic_channels for topic " + topic);
+                configured_channels_[pattern] = spec;
             }
-            if (colon != std::string::npos) {
-                const int ms = integer(
-                        rhs.substr(colon + 1),
-                        "act.topic_channels min_separation_ms",
-                        0,
-                        86400000);
-                if (ms > 0 && spec.explicit_family == "Event") {
-                    throw std::runtime_error(
-                            "min_separation_ms is not supported on Event topic: "
-                            + topic);
-                }
-                spec.min_separation_ms = static_cast<uint32_t>(ms);
-            }
-            configured_channels_[topic] = std::move(spec);
         }
     }
+    const auto sep_it = properties.find("periodic_min_separation_ms");
+    if (sep_it != properties.end() && !sep_it->second.empty()) {
+        periodic_min_separation_ms = static_cast<uint32_t>(integer(
+                sep_it->second,
+                "periodic_min_separation_ms",
+                0,
+                86400000));
+    }
 
-    // Parse optional startup Connext logger configuration (`act.log.*`).
+    // Parse optional startup Connext logger configuration (`log.*`).
     const auto log_opt = [&](const char *key) -> std::string {
         const auto found = properties.find(key);
         return found == properties.end() ? std::string() : found->second;
     };
-    logging.service_verbosity = log_opt("act.log.service_verbosity");
-    logging.dds_verbosity = log_opt("act.log.dds_verbosity");
-    logging.print_format = log_opt("act.log.print_format");
-    logging.file = log_opt("act.log.file");
-    const std::string suffix = log_opt("act.log.file_suffix");
+    logging.service_verbosity = log_opt("log.service_verbosity");
+    logging.dds_verbosity = log_opt("log.dds_verbosity");
+    logging.print_format = log_opt("log.print_format");
+    logging.file = log_opt("log.file");
+    const std::string suffix = log_opt("log.file_suffix");
     if (!suffix.empty())
         logging.file_suffix = suffix;
-    const std::string max_bytes_str = log_opt("act.log.max_bytes");
+    const std::string max_bytes_str = log_opt("log.max_bytes");
     if (!max_bytes_str.empty()) {
         logging.max_bytes = static_cast<uint32_t>(
-                integer(max_bytes_str, "act.log.max_bytes", 0, 1073741824));
+                integer(max_bytes_str, "log.max_bytes", 0, 1073741824));
     }
-    const std::string max_files_str = log_opt("act.log.max_files");
+    const std::string max_files_str = log_opt("log.max_files");
     if (!max_files_str.empty()) {
         logging.max_files = static_cast<uint32_t>(
-                integer(max_files_str, "act.log.max_files", 1, 1000));
+                integer(max_files_str, "log.max_files", 1, 1000));
     }
-    const std::string cats = log_opt("act.log.categories");
+    const std::string cats = log_opt("log.categories");
     if (!cats.empty()) {
         for (const auto &entry : split_csv(cats)) {
             const auto eq = entry.find('=');
             if (eq == std::string::npos || eq == 0 || eq + 1 >= entry.size()) {
                 throw std::runtime_error(
-                        "invalid act.log.categories entry (expected category=VERBOSITY): "
+                        "invalid log.categories entry (expected category=VERBOSITY): "
                         + entry);
             }
             logging.categories.emplace_back(
@@ -1132,21 +1176,28 @@ bool GatewayModel::register_discovered_topic(
     auto next = *this;
     std::string effective_family = base_family;
     std::string effective_priority = priority;
+    const TopicChannelSpec *matched_spec = nullptr;
     const auto cfg = next.configured_channels_.find(topic);
     if (cfg != next.configured_channels_.end()) {
-        if (!cfg->second.explicit_family.empty())
-            effective_family = cfg->second.explicit_family;
-        if (!cfg->second.priority.empty())
-            effective_priority = cfg->second.priority;
-        if (cfg->second.min_separation_ms > 0
-            && !next.tx_min_separation_ms_.count(topic)) {
-            if (effective_family == "Event") {
-                throw std::runtime_error(
-                        "min_separation_ms is not supported on Event topic: "
-                        + topic);
+        matched_spec = &cfg->second;
+    } else {
+        for (const auto &entry : next.configured_channel_patterns_) {
+            if (glob_match(entry.first, topic)) {
+                matched_spec = &entry.second;
+                break;
             }
-            next.tx_min_separation_ms_[topic] = cfg->second.min_separation_ms;
         }
+    }
+    if (matched_spec != nullptr) {
+        if (!matched_spec->explicit_family.empty())
+            effective_family = matched_spec->explicit_family;
+        if (!matched_spec->priority.empty())
+            effective_priority = matched_spec->priority;
+    }
+    if (effective_family == "Periodic"
+        && next.periodic_min_separation_ms > 0
+        && !next.tx_min_separation_ms_.count(topic)) {
+        next.tx_min_separation_ms_[topic] = next.periodic_min_separation_ms;
     }
     if (!next.custom_mappings_.count(topic)) {
         next.custom_mappings_[topic] = router::WanMapping {
@@ -1161,7 +1212,7 @@ bool GatewayModel::register_discovered_topic(
             ""
         };
         next.custom_families_[topic] = effective_family;
-        if (!next.topic_priorities.count(topic)) {
+        if (!next.topic_priorities.count(topic) || matched_spec != nullptr) {
             next.topic_priorities[topic] = effective_priority;
         }
     }
@@ -1480,30 +1531,30 @@ std::vector<std::string> GatewayModel::active_publications() const
 std::map<std::string, std::string> GatewayModel::properties() const
 {
     Properties result {
-        { "act.version", "1" },
-        { "act.types_uri", config.types_xml_path },
-        { "act.node", config.node_name },
-        { "act.role", config.node_role },
-        { "act.router", config.router_name },
-        { "act.wan_contract", config.wan_contract },
-        { "act.receive_policy", "static" },
-        { "act.monitoring",
+        { "version", "1" },
+        { "types_uri", config.types_xml_path },
+        { "node", config.node_name },
+        { "role", config.node_role },
+        { "router", config.router_name },
+        { "wan_contract", config.wan_contract },
+        { "receive_policy", "static" },
+        { "monitoring",
           config.presence_participant.empty() ? "false" : "true" },
-        { "act.admin_participant", config.admin_participant },
-        { "act.wan_participant", wan.name },
-        { "act.wan_domain", std::to_string(wan.domain) },
-        { "act.async_bandwidth_bps", std::to_string(async_bandwidth_bps) }
+        { "admin_participant", config.admin_participant },
+        { "wan_participant", wan.name },
+        { "wan_domain", std::to_string(wan.domain) },
+        { "async_bandwidth_bps", std::to_string(async_bandwidth_bps) }
     };
     std::vector<std::string> teams;
     for (const auto &name : wan.team_partition) {
         if (!router::is_protected_partition_name(wan, config.node_name, name))
             teams.push_back(name);
     }
-    result["act.teams"] = join(teams);
+    result["teams"] = join(teams);
     for (const auto &participant : config.participants) {
         if (participant.name == config.admin_participant) {
-            result["act.lan_participant"] = participant.name;
-            result["act.lan_domain"] = std::to_string(participant.domain);
+            result["lan_participant"] = participant.name;
+            result["lan_domain"] = std::to_string(participant.domain);
         }
     }
     std::set<std::string> topics;
@@ -1514,7 +1565,7 @@ std::map<std::string, std::string> GatewayModel::properties() const
     for (const auto &topic : topics) {
         const auto mapping = transport_mapping(topic);
         const auto id = binding_ids_.find(topic);
-        const auto prefix = "act.binding."
+        const auto prefix = "binding."
                 + (id == binding_ids_.end() ? topic : id->second) + ".";
         result[prefix + "topic_name"] = topic;
         result[prefix + "type"] = mapping.type;

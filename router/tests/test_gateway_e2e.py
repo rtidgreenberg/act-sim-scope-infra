@@ -67,11 +67,11 @@ class GatewayProcessorE2ETests(unittest.TestCase):
             base_env = {
                 **os.environ,
                 "NDDS_QOS_PROFILES": str(QOS_XML),
-                "ACT_TYPES_XML": str(TYPES_XML),
-                "ACT_PLUGIN_LIB": str(PLUGIN_SO),
-                "ACT_WAN_DOMAIN": str(wan_domain),
-                "ACT_WAN_QOS_PROFILE": "ACT_QOS_LIB::rs_six_topic_participant_v6",
-                "ACT_LAN_QOS_PROFILE": "ACT_QOS_LIB::lan_router_participant",
+                "TYPES_XML": str(TYPES_XML),
+                "PLUGIN_LIB": str(PLUGIN_SO),
+                "WAN_DOMAIN": str(wan_domain),
+                "WAN_QOS_PROFILE": "ACT_QOS_LIB::rs_six_topic_participant_v6",
+                "LAN_QOS_PROFILE": "ACT_QOS_LIB::lan_router_participant",
                 "WAN_PEER_V6": "::1",
             }
 
@@ -79,13 +79,16 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                 log_file = (tmp / f"{router_name}.log").open("w", encoding="utf-8")
                 env = {
                     **base_env,
-                    "ACT_NODE_NAME": node_name,
-                    "ACT_ROLE": role,
-                    "ACT_ROUTER_NAME": router_name,
-                    "ACT_LAN_DOMAIN": str(lan_domain),
-                    "ACT_TOPIC_CHANNELS": "CustomSensorTelemetry=High_Auto",
-                    "ACT_LOG_FILE": str(tmp / f"{router_name}.connext.log"),
-                    "ACT_LOG_PRINT_FORMAT": "TIMESTAMPED",
+                    "NODE_NAME": node_name,
+                    "ROLE": role,
+                    "ROUTER_NAME": router_name,
+                    "LAN_DOMAIN": str(lan_domain),
+                    "HIGH_EVENT_TOPICS": "BurstControlCommand",
+                    "HIGH_STATE_TOPICS": "LateJoinState",
+                    "HIGH_PERIODIC_TOPICS": "CustomSensorTelemetry",
+                    "PERIODIC_MIN_SEPARATION_MS": "0",
+                    "LOG_FILE": str(tmp / f"{router_name}.connext.log"),
+                    "LOG_PRINT_FORMAT": "TIMESTAMPED",
                 }
                 proc = subprocess.Popen(
                     [
@@ -429,8 +432,8 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     "Control_20 did not transition both SIGKILLed peers to PRESENCE_STALE",
                 )
 
-                # Verify ACT_LOG_FILE received Connext Logger output and
-                # ACT_TOPIC_CHANNELS=CustomSensorTelemetry=High_Auto mapped to High_Periodic.
+                # Verify LOG_FILE received Connext Logger output and
+                # HIGH_PERIODIC_TOPICS=CustomSensorTelemetry mapped to High_Periodic.
                 ctrl_topics = ctrl_rpc.get_topics()
                 self.assertIsNotNone(ctrl_topics)
                 rx_map = {
@@ -453,8 +456,12 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     stop_gateway(proc)
                     handle.close()
             # After graceful SIGINT shutdown of ctrl-gw, its Connext log file must
-            # contain our startup milestone and High_Periodic auto-discovery line.
+            # contain our startup milestone and High_Periodic auto-discovery line,
+            # and plat30-gw must not log FlowController destroy ERRORs on set_bandwidth_bps.
             ctrl_connext_log = (tmp / "ctrl-gw.connext.log").read_text(encoding="utf-8")
+            plat30_connext_log = (tmp / "plat30-gw.connext.log").read_text(encoding="utf-8")
+            self.assertNotIn("PRESParticipant_destroyFlowController", plat30_connext_log)
+            self.assertNotIn("DDS_FlowController_destroyI", plat30_connext_log)
             self.assertIn("event=rs.gateway.started", ctrl_connext_log)
             self.assertIn("channel=High_Periodic", ctrl_connext_log)
 
