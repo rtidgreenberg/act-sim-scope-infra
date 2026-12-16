@@ -205,9 +205,10 @@ class ConfigurationBrowserTests(unittest.TestCase):
             self.skipTest("Playwright is not installed")
         root = Path(__file__).resolve().parents[1] / "static"
         html = (root / "index.html").read_text()
-        styles = html.split("<style>", 1)[1].split("</style>", 1)[0]
-        card = html.split('<section class="experiment-card experiment-config"', 1)[1]
-        card = '<section class="experiment-card experiment-config"' + card.split("</section>", 1)[0] + "</section>"
+        styles = (root / "dashboard.css").read_text()
+        card = html.split('<details class="experiment-card experiment-config">', 1)[1]
+        card = '<details class="experiment-card experiment-config">' + card.split(
+            '\n  <details id="advanced-controls"', 1)[0]
         source = (root / "operator_tabs.js").read_text()
         function = source.split("  async function refreshExperimentConfiguration()", 1)[1]
         function = "async function refreshExperimentConfiguration()" + function.split(
@@ -234,6 +235,7 @@ class ConfigurationBrowserTests(unittest.TestCase):
                 """ + function)
                 page.evaluate("(status) => window.testStatus = status", status)
                 page.evaluate("() => refreshExperimentConfiguration()")
+                page.locator(".experiment-config > summary").click()
                 for label, value in (("MAC nominal rate", "1 Mbps"), ("Virtual transport rate", "1 Mbps"),
                                      ("RF channel width", "1 MHz"), ("RF frequency", "2.347 GHz"),
                                      ("TX power", "0 dBm"), ("System noise figure", "4 dB"),

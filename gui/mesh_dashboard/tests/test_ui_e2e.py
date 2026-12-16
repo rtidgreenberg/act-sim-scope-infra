@@ -178,6 +178,9 @@ class DashboardUiE2ETests(unittest.TestCase):
                     self.page.locator("#traffic-panel").is_hidden(),
                     f"#traffic-panel stayed hidden for chart option {val}",
                 )
+                graph = self.page.locator("#graph").bounding_box()
+                chart = self.page.locator("#traffic-panel").bounding_box()
+                self.assertAlmostEqual(graph["y"] + graph["height"], chart["y"], delta=1)
         chart_select.select_option(option_values[0])
         self.page.wait_for_timeout(200)
 
@@ -225,7 +228,7 @@ class DashboardUiE2ETests(unittest.TestCase):
             )
             self._switch_tab("mesh")
 
-        # Verify edge right-click context menu opens with EMANE presets and hides vis-tooltip
+        # Verify the edge menu opens the shared network editor and hides vis-tooltip.
         edge_mid = self.page.evaluate(
             """(pid) => {
                 const net = window.__network;
@@ -246,13 +249,16 @@ class DashboardUiE2ETests(unittest.TestCase):
             edge_menu = self.page.locator("#ctx-menu")
             if edge_menu.is_visible():
                 menu_text = edge_menu.inner_text()
-                self.assertIn("Restore link", menu_text)
+                self.assertIn("Adjust network conditions", menu_text)
                 self.assertIn("Inspect link", menu_text)
                 visible_tooltips = self.page.evaluate(
                     "() => Array.from(document.querySelectorAll('.vis-tooltip')).filter(el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden').length"
                 )
                 self.assertEqual(visible_tooltips, 0, "vis-tooltip remained visible over edge context menu")
-                self.page.keyboard.press("Escape")
+                edge_menu.get_by_text("Adjust network conditions").click()
+                self.assertTrue(self.page.locator("#emane-widget-popover").is_visible())
+                self.assertIn("Platform_30", self.page.locator("#network-focus").inner_text())
+                self.page.locator("#emane-widget-close").click()
                 self.page.wait_for_timeout(200)
 
         # Verify Restart All button is visible and enabled
@@ -439,55 +445,91 @@ class DashboardUiE2ETests(unittest.TestCase):
         self._switch_tab("delivery")
         self.page.wait_for_timeout(1200)
 
-        # Verify table rows exist and Configured WAN QoS sidebar groups WAN Channels vs LAN Topics
+        # Verify table rows exist and old Configured WAN QoS / comparison boxes are removed
         rows_count = self.page.locator("#delivery-panel tbody tr").count()
         self.assertGreater(rows_count, 0, "Delivery tab table has no rows")
-        group_headers = self.page.locator("#delivery-panel .delivery-config-group").all_inner_texts()
-        self.assertTrue(
-            any("WAN CHANNELS" in h.upper() for h in group_headers),
-            f"Expected WAN Channels sidebar group header, got {group_headers}",
-        )
-        self.assertTrue(
-            any("MAPPED LAN TOPICS" in h.upper() for h in group_headers),
-            f"Expected Mapped LAN Topics sidebar group header, got {group_headers}",
-        )
+        self.assertEqual(self.page.locator("#delivery-config-title").count(), 0)
 
-        # Open Topics <details> dropdown and exercise Select all / Clear buttons
-        self.page.locator("#delivery-topic-filter-label").click()
+        # Verify rolling delivery chart canvas exists and old 2 comparison boxes are gone
+        self.assertTrue(self.page.locator("#delivery-chart-canvas").is_visible())
+        self.assertEqual(self.page.locator("#delivery-comparison").count(), 0)
+
+        # Exercise By Link selector + Swap direction button
+        link_sel = self.page.locator("#delivery-select-link")
+        link_vals = link_sel.locator("option").evaluate_all("els => els.map(e => e.value)")
+        if len(link_vals) > 1:
+            link_sel.select_option(link_vals[1])
+            self.page.wait_for_timeout(150)
+            self.page.locator("#delivery-swap-link").click()
+            self.page.wait_for_timeout(150)
+
+        # Toggle to By Channel and exercise Channel selector, then back to By Link
+        self.page.locator("#delivery-mode-channel").click()
+        self.assertFalse(self.page.locator("#delivery-link-picker").is_visible())
+        self.assertTrue(self.page.locator("#delivery-channel-picker").is_visible())
         self.page.wait_for_timeout(200)
-        self.page.locator("#delivery-topics-clear").click()
-        self.page.wait_for_timeout(200)
-        self.page.locator("#delivery-topics-all").click()
-        self.page.wait_for_timeout(200)
-        self.page.locator("#delivery-topic-filter-label").click()
+        ch_sel = self.page.locator("#delivery-select-channel")
+        ch_sel.select_option("High_Periodic")
+        self.page.wait_for_timeout(150)
+        ch_sel.select_option("all")
+        self.page.locator("#delivery-mode-link").click()
+        self.page.wait_for_timeout(150)
 
-        # Exercise Source & Destination filter selects
-        src_sel = self.page.locator("#delivery-filter-source")
-        src_vals = src_sel.locator("option").evaluate_all("els => els.map(e => e.value)")
-        if len(src_vals) > 1:
-            src_sel.select_option(src_vals[1])
-            self.page.wait_for_timeout(200)
-            src_sel.select_option("all")
+    def test_04b_fullscreen_network_controls(self):
+        page = self.context.new_page()
+        self.addCleanup(page.close)
+        page.set_viewport_size({"width": 1920, "height": 1080})
+        posts = []
 
-        dst_sel = self.page.locator("#delivery-filter-destination")
-        dst_vals = dst_sel.locator("option").evaluate_all("els => els.map(e => e.value)")
-        if len(dst_vals) > 1:
-            dst_sel.select_option(dst_vals[1])
-            self.page.wait_for_timeout(200)
-            dst_sel.select_option("all")
+        def controller(route):
+            if route.request.method == "POST":
+                posts.append(route.request.post_data_json)
+            route.fulfill(json={"available": True, "impairments": []})
 
-        # Exercise node / resolution dropdowns if options exist
-        for sel_id in ("#delivery-filter-node", "#delivery-filter-resolution"):
-            sel = self.page.locator(sel_id)
-            if sel.is_visible():
-                vals = sel.locator("option").evaluate_all("els => els.map(e => e.value)")
-                if len(vals) > 1:
-                    sel.select_option(vals[1])
-                    self.page.wait_for_timeout(150)
-                    sel.select_option(vals[0])
+        page.route("**/api/emane_controller", controller)
+        page.goto(f"{DASHBOARD_URL}/")
+        page.evaluate("document.documentElement.requestFullscreen()")
+        def check_graph_toolbar():
+            previous = page.locator("#emane-widget-pill").bounding_box()
+            for selector in ("#bottom-chart-select", "#legend", "#restart-all-platforms"):
+                current = page.locator(selector).bounding_box()
+                self.assertLessEqual(previous["x"] + previous["width"], current["x"])
+                self.assertAlmostEqual(previous["y"] + previous["height"] / 2,
+                                       current["y"] + current["height"] / 2, delta=1)
+                previous = current
+            for selector in ("#bottom-chart-select", "#restart-all-platforms"):
+                page.locator(selector).click(trial=True, timeout=2000)
+
+        check_graph_toolbar()
+        page.locator('#emane-widget-pill[data-state="nominal"]').click()
+        for tab, content in (("mission", "#mission-map"), ("delivery", "#delivery-panel"),
+                             ("experiment", "#experiment-panel"), ("mesh", "#graph canvas")):
+            page.locator(f'[data-tab="{tab}"]').click()
+            if tab == "mission":
+                page.locator('.mission-row[data-platform="Platform_30"]').click()
+                page.locator('[data-preset="degraded"]').click()
+            if tab == "delivery":
+                self.assertTrue(page.locator("#delivery-mission-filter").is_checked())
+                page.locator("#delivery-mission-filter").click(trial=True)
+            self.assertTrue(page.evaluate("!!document.fullscreenElement"))
+            page.wait_for_function(
+                "(selector) => document.querySelector(selector).getBoundingClientRect().top >= "
+                "document.querySelector('#emane-widget').getBoundingClientRect().bottom",
+                arg=content,
+            )
+            bar = page.locator("#emane-widget").bounding_box()
+            self.assertGreaterEqual(page.locator(content).bounding_box()["y"], bar["y"] + bar["height"])
+            self.assertTrue(page.locator("#emane-widget-apply").is_visible())
+        check_graph_toolbar()
+        self.assertEqual(posts, [])
+        page.locator("#emane-widget-apply").click()
+        page.locator('#emane-widget-apply:disabled').wait_for()
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0]["unicast_bps"], 64000)
 
     def test_05_emane_experiment_tab_apply_and_reset(self):
         self._switch_tab("experiment")
+        self.page.locator("#advanced-controls summary").click()
         self.page.wait_for_timeout(800)
 
         reset_btn = self.page.locator("#experiment-reset")

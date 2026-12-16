@@ -1,3 +1,13 @@
+# (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+# RTI grants Licensee a license to use, modify, compile, and create derivative
+# works of the software solely for use with RTI Connext DDS. Licensee may
+# redistribute copies of the software provided that all such copies are subject
+# to this license. The software is provided "as is", with no warranty of any
+# type, including any warranty for fitness for any purpose. RTI is under no
+# obligation to maintain or support the software. RTI shall not be liable for
+# any incidental or consequential damages arising out of the use or inability
+# to use the software.
+
 """Opt-in browser scenario using the real mesh's DDS mission data.
 
 Run with MISSION_DASHBOARD_URL=http://localhost:8080 against an owned mesh with at
@@ -11,11 +21,14 @@ import math
 import time
 from pathlib import Path
 
-import pytest
+try:
+    import pytest
+except ModuleNotFoundError:  # Allow `unittest discover` in images without pytest.
+    pytest = None
 
-from util.live_dashboard import command, get, wait_for
+from gui.mesh_dashboard.tests.live_dashboard import command, get, wait_for
 
-@pytest.fixture
+@(pytest.fixture if pytest is not None else (lambda fn: fn))
 def live_mission_dashboard():
     url = os.environ.get("MISSION_DASHBOARD_URL")
     if not url:
@@ -37,20 +50,18 @@ def live_mission_dashboard():
         inventory = wait_for(page, lambda: (
             boats if len(boats := get(page, "/api/mission_inventory")["platforms"]) == platform_count
             and all(boat["available"] and boat["team_confirmed"] for boat in boats) else None))
-        if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
-            wait_for(page, lambda: all(boat["receive_profile"] == "Init"
-                                      and not boat["receive_filter_error"]
-                                      for boat in get(page, "/api/mission_inventory")["platforms"]))
+        wait_for(page, lambda: all(boat["receive_profile"] == "dynamic"
+                                  and not boat["receive_filter_error"]
+                                  for boat in get(page, "/api/mission_inventory")["platforms"]))
         original = {boat["platform"]: boat["squad"] for boat in inventory}
         original_clock = {boat["platform"]: boat["time_scale"] for boat in inventory}
         # A mission transition clears a platform's manual C2 report selections.
         original_selections = {}
-        if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
-            for node in original:
-                snapshot = wait_for(page, lambda: (
-                    s if (s := requested_topics(page, node))["mission_state"] == "Idle" else None))
-                original_selections[node] = {r["name"]: r["selected"] for r in snapshot["topics"]
-                                             if r["editable"]}
+        for node in original:
+            snapshot = wait_for(page, lambda: (
+                s if (s := requested_topics(page, node))["mission_state"] == "Idle" else None))
+            original_selections[node] = {r["name"]: r["selected"] for r in snapshot["topics"]
+                                         if r["editable"]}
         reset = page.request.post("/api/emane_controller", data={"reset_all": True})
         assert reset.ok, reset.text()
         assert not get(page, "/api/emane_controller")["impairments"]
@@ -76,10 +87,9 @@ def live_mission_dashboard():
                 command(page, {
                     "operation": "cancel", "targets": list(original),
                 })
-                if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
-                    wait_for(page, lambda: all(boat["receive_profile"] == "Init"
-                                              and not boat["receive_filter_error"]
-                                              for boat in get(page, "/api/mission_inventory")["platforms"]))
+                wait_for(page, lambda: all(boat["receive_profile"] == "dynamic"
+                                          and not boat["receive_filter_error"]
+                                          for boat in get(page, "/api/mission_inventory")["platforms"]))
                 for platform, squad in original.items():
                     response = page.request.post("/api/team_assignment", data={
                         "platform_node": platform, "team_name": squad,
@@ -114,21 +124,22 @@ def live_mission_dashboard():
 
 
 def wan_topic(original):
-    contract = os.environ.get("MISSION_WAN_CONTRACT", "legacy")
-    if contract == "legacy":
-        return original
-    if contract in ("six_topic_union", "six_channel"):
-        return {"Mission": "High_Event", "PlatformCommandAck": "High_Event",
-                "PlatformStatus": "Low_Periodic"}[original]
-    if contract not in ("two_topic_union", "three_topic_union"):
-        raise ValueError(f"Unknown MISSION_WAN_CONTRACT: {contract}")
-    periodic = "Periodic" if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service" else "Telemetry"
-    return {"Mission": "Event", "PlatformCommandAck": "Event",
-            "PlatformStatus": periodic if contract == "three_topic_union" else "Status"}[original]
+    return {
+        "Mission": "High_Event",
+        "PlatformCommandAck": "High_Event",
+        "PlatformStatus": "High_Periodic",
+    }[original]
 
 
 def requested_topics(page, platform):
     return get(page, "/api/platform_topics?platform_node=" + platform)
+
+
+def topic_sample(page, platform, topic):
+    for row in requested_topics(page, platform)["topics"]:
+        if row["name"] == topic:
+            return row.get("sample") or {}
+    return {}
 
 
 def reports_observed(page, platform, state):
@@ -289,15 +300,15 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
     route = command(page, {"operation": "route", "targets": [node],
                            "waypoints": [[32.74, -117.38], [32.72, -117.40]]})
     mission_id = route["commands"][0]["command_id"]
-    raw_path = f"/api/platform_status?platform={node}"
     detailed = wait_for(page, lambda: (
-        status if (status := get(page, raw_path)["mission"].get("PlatformMissionStatus", {}))
+        status if (status := topic_sample(page, node, "PlatformMissionStatus"))
         .get("mission_phase") == "TRANSIT" and status.get("mission_id") == mission_id else None))
     wait_for(page, lambda: any(
         row["source"] == node and row["recipient"] == "Control_20"
         and row["coverage_complete"] and row["percentage_ready"]
         for row in get(page, "/api/delivery_stats")["rows"]), timeout=45)
     page.locator('[data-tab="experiment"]').click()
+    page.locator("#advanced-controls summary").click()
     wait_for(page, lambda: not page.locator("#experiment-apply").is_disabled())
     page.locator("#experiment-source").select_option(node)
     page.locator("#experiment-destination").select_option("Control_20")
@@ -327,24 +338,16 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
         assert any(row["source"] == "Platform_31" and row["recipient"] == "Control_20"
                    and row["topic"] == wan_topic("PlatformStatus") and row["percentage_ready"]
                    and row["lost"] == 0 for row in snapshot["rows"])
-        assert get(page, raw_path)["mission"]["PlatformMissionStatus"]["mission_phase"] == "TRANSIT"
+        assert topic_sample(page, node, "PlatformMissionStatus").get("mission_phase") != "CANCELLED"
         page.locator("#experiment-reset").click()
         wait_for(page, lambda: not get(page, "/api/emane_controller")["impairments"])
     finally:
         response = page.request.post("/api/emane_controller", data={"reset_all": True})
         assert response.ok, response.text()
     recovered = wait_for(page, lambda: (
-        status if (status := get(page, raw_path))["init"]["PlatformStatus"]
-        .get("mission_phase") == "CANCELLED" and
-        status["init"]["PlatformStatus"].get("mission_id") == mission_id else None))
-    if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
-        wait_for(page, lambda: (
-            (status := get(page, raw_path)["mission"]["PlatformMissionStatus"])
-            ["mission_phase"] == "CANCELLED" and status["mission_id"] == mission_id))
-    else:
-        # Legacy report gating leaves only the compact Init summary after cancellation.
-        assert recovered["mission"]["PlatformMissionStatus"]["mission_phase"] == "TRANSIT"
-    assert recovered["init"]["PlatformStatus"]["mission_id"] == detailed["mission_id"]
+        status if (status := topic_sample(page, node, "PlatformStatus"))
+        .get("mission_phase") == "CANCELLED" and status.get("mission_id") == mission_id else None))
+    assert recovered["mission_id"] == detailed["mission_id"]
     wait_for(page, lambda: any(
         boat["platform"] == node and boat["mission"]["phase"] == "CANCELLED"
         for boat in get(page, "/api/mission_inventory")["platforms"]))
@@ -352,7 +355,12 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
                               for sample in get(page, "/api/mesh_status")
                               for peer in sample["data"]["peers"]))
     page.locator('[data-tab="delivery"]').click()
-    wait_for(page, lambda: page.locator(".delivery-reliability-group").count() >= 2)
+    page.locator("#delivery-select-link").select_option(f"{node} -> Control_20")
+    wait_for(page, lambda: len(set(
+        page.locator("#delivery-panel tbody tr.delivery-topic-row").evaluate_all(
+            "rows => rows.map(row => row.dataset.reliability).filter(Boolean)"
+        )
+    )) >= 2)
     assert not errors
     assert not external
 
@@ -360,76 +368,65 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
 def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboard):
     page, errors, external = live_mission_dashboard
     node = "Platform_30"
-    always_on = os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service"
 
     def mode(platform):
         peers = [peer for row in get(page, "/api/mesh_status")
                  for peer in row["data"]["peers"]
                  if peer["health"]["router"].split("/")[0] == platform]
-        if peers[0]["health"].get("reporting_policy") == "always_on":
-            return "all"
-        routes = {route["route_name"]: route["state"] for route in peers[0]["health"]["routes"]}
-        return ("debug" if routes["platform_debug_status"] != "ROUTE_DISABLED" else
-                "mission" if routes["platform_detail_status"] != "ROUTE_DISABLED" else "init")
-
-    def set_mode(value):
-        response = page.request.post("/api/status_resolution", data={"platform_node": node, "mode": value})
-        assert response.ok, response.text()
+        assert peers[0]["health"].get("reporting_policy") == "always_on", peers[0]["health"]
+        return "all"
 
     def phase(value):
         return any(boat["platform"] == node and boat["mission"]["phase"] == value
                    for boat in get(page, "/api/mission_inventory")["platforms"])
 
     platforms = [boat["platform"] for boat in get(page, "/api/mission_inventory")["platforms"]]
-    default_mode = "all" if always_on else "init"
-    wait_for(page, lambda: all(mode(platform) == default_mode for platform in platforms))
-    if always_on:
-        # Exercise the automatic defaults even on a private mesh with existing
-        # idle overrides; the fixture restores its snapshot after cancellation.
-        for platform in platforms:
-            snapshot = requested_topics(page, platform)
-            assert snapshot["mission_state"] == "Idle", snapshot
-            for row in snapshot["topics"]:
-                if row["selected"] and row["name"] in (
-                        "PlatformMissionStatus", "PlatformDetailStatus", "PlatformDebugStatus"):
-                    response = page.request.post("/api/platform_topics", data={
-                        "platform_node": platform, "topic": row["name"],
-                        "mission_state": "Idle", "enabled": False,
-                    })
-                    assert response.ok, response.text()
-        wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
-        assert page.locator(
-            'script[src="mesh_graph.js?v=20261203-last-rtt"]').count() == 1
-        assert get(page, "/api/system_config")["format"] == "routing_service_xml"
-        page.locator('[data-tab="config"]').click()
-        page.wait_for_function(
-            "() => document.querySelector('#config-sections').textContent.includes('Periodic')")
-        page.locator('[data-tab="mesh"]').click()
-        page.evaluate("() => window.__network.fit({animation: false})")
-        page.wait_for_timeout(500)
-        position = page.evaluate("""() => {
-            const network = window.__network;
-            const node = network.body.data.nodes.get("Platform_30");
-            const point = network.canvasToDOM(network.getPositions([node.id])[node.id]);
-            const box = document.querySelector("#graph").getBoundingClientRect();
-            return {x: box.x + point.x, y: box.y + point.y};
-        }""")
-        page.mouse.click(position["x"], position["y"], button="right")
-        page.locator("#ctx-menu summary", has_text="Requested topics").click()
-        page.locator("#ctx-menu label", has_text="PlatformStatus").wait_for()
-        page.locator("#ctx-menu label", has_text="PlatformStatus").get_by_text(
-            "WAN filter verified on", exact=True).wait_for(timeout=45000)
-        assert page.locator("#ctx-menu input:disabled").count() > 0
-        page.mouse.click(15, 15)
-        page.mouse.click(position["x"], position["y"])
-        section = page.locator('#detail [data-section-key="Platform_30:platform-data"]')
-        section.wait_for()
-        if section.locator("button").first.get_attribute("aria-expanded") == "false":
-            section.locator("button").first.click()
-        wait_for(page, lambda: "WAN receive profile" in page.locator("#detail").inner_text())
-        assert "C2: Mission, Team" in page.locator("#detail").inner_text()
-        page.locator("#detail .detail-close").click()
-        page.locator('[data-tab="mission"]').click()
+    wait_for(page, lambda: all(mode(platform) == "all" for platform in platforms))
+    # Exercise the automatic defaults even on a private mesh with existing
+    # idle overrides; the fixture restores its snapshot after cancellation.
+    for platform in platforms:
+        snapshot = requested_topics(page, platform)
+        assert snapshot["mission_state"] == "Idle", snapshot
+        for row in snapshot["topics"]:
+            if row["selected"] and row["name"] in (
+                    "PlatformMissionStatus", "PlatformDetailStatus", "PlatformDebugStatus"):
+                response = page.request.post("/api/platform_topics", data={
+                    "platform_node": platform, "topic": row["name"],
+                    "mission_state": "Idle", "enabled": False,
+                })
+                assert response.ok, response.text()
+    wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
+    assert page.locator('script[src="mesh_graph.js?v=20261215-fleet"]').count() == 1
+    assert get(page, "/api/system_config")["format"] == "routing_service_xml"
+    page.locator('[data-tab="config"]').click()
+    page.wait_for_function(
+        "() => document.querySelector('#config-sections').textContent.includes('Periodic')")
+    page.locator('[data-tab="mesh"]').click()
+    page.evaluate("() => window.__network.fit({animation: false})")
+    page.wait_for_timeout(500)
+    position = page.evaluate("""() => {
+        const network = window.__network;
+        const node = network.body.data.nodes.get("Platform_30");
+        const point = network.canvasToDOM(network.getPositions([node.id])[node.id]);
+        const box = document.querySelector("#graph").getBoundingClientRect();
+        return {x: box.x + point.x, y: box.y + point.y};
+    }""")
+    page.mouse.click(position["x"], position["y"], button="right")
+    page.locator("#ctx-menu summary", has_text="Requested topics").click()
+    page.locator("#ctx-menu label", has_text="PlatformStatus").wait_for()
+    page.locator("#ctx-menu label", has_text="PlatformStatus").get_by_text(
+        "WAN filter verified on", exact=True).wait_for(timeout=45000)
+    assert page.locator("#ctx-menu input:disabled").count() > 0
+    page.mouse.click(15, 15)
+    page.mouse.click(position["x"], position["y"])
+    section = page.locator('#detail [data-section-key="Platform_30:platform-data"]')
+    section.wait_for()
+    if section.locator("button").first.get_attribute("aria-expanded") == "false":
+        section.locator("button").first.click()
+    wait_for(page, lambda: "WAN receive profile" in page.locator("#detail").inner_text())
+    assert "dynamic" in page.locator("#detail").inner_text()
+    page.locator("#detail .detail-close").click()
+    page.locator('[data-tab="mission"]').click()
     assert not get(page, "/api/mission_inventory")["scenario_targets"][0]["revealed"]
     assert not get(page, "/api/mission_inventory")["scenario_targets"][1]["revealed"]
     assert page.locator(".mission-target").count() == 0
@@ -446,37 +443,15 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
 
     assign_team(page, [node], "Alpha", "TEAM_A")
     command(page, {"operation": "route", "targets": [node], "waypoints": [[32.74, -117.38]]})
-    wait_for(page, lambda: mode(node) == ("all" if always_on else "mission"))
-    if always_on:
-        wait_for(page, lambda: reports_observed(page, node, "Mission") and all(
-            reports_observed(page, p, "Idle") for p in platforms if p != node))
-    assert all(mode(platform) == default_mode for platform in platforms if platform != node)
+    wait_for(page, lambda: reports_observed(page, node, "Mission") and all(
+        reports_observed(page, p, "Idle") for p in platforms if p != node))
     command(page, {"operation": "cancel", "targets": [node]})
     wait_for(page, lambda: phase("CANCELLED"))
-    wait_for(page, lambda: mode(node) == default_mode)
-    assert phase("CANCELLED"), "Final mission status must survive return to Init"
+    assert phase("CANCELLED"), "Final mission status must survive cancellation"
     command(page, {"operation": "return_to_base", "targets": [node]})
     wait_for(page, lambda: phase("COMPLETE"))
-    wait_for(page, lambda: mode(node) == default_mode)
-
-    if always_on:
-        response = page.request.post("/api/status_resolution", data={"platform_node": node, "mode": "init"})
-        assert response.status == 400
-        assert "always on" in response.text()
-        wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
-        assert all(mode(platform) == "all" for platform in platforms)
-        assert not errors and not external
-        return
-
-    set_mode("debug")
-    wait_for(page, lambda: mode(node) == "debug")
-    command(page, {"operation": "route", "targets": [node], "waypoints": [[32.74, -117.38]]})
-    command(page, {"operation": "cancel", "targets": [node]})
-    wait_for(page, lambda: phase("CANCELLED"))
-    page.wait_for_timeout(4500)
-    assert mode(node) == "debug"
-    set_mode("init")
-    wait_for(page, lambda: mode(node) == "init")
+    wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
+    assert all(mode(platform) == "all" for platform in platforms)
     assert not errors and not external
 
 
@@ -574,7 +549,12 @@ def test_drag_team_validate_go_and_cross_tab_dds(live_mission_dashboard):
         get(page, "/api/mission_inventory")["platforms"]) + 1
     assert page.evaluate("__network.getPositions()") == graph_positions
     page.locator('[data-tab="delivery"]').click()
-    assert page.locator("#delivery-filter-node").input_value() == "mission"
+    assert page.locator("#delivery-mission-filter").is_checked()
+    assert page.locator("#delivery-select-link option").count() > 0
+    assert all(
+        "Platform_30" in option or "Platform_31" in option
+        for option in page.locator("#delivery-select-link option").all_text_contents()
+    )
     wait_for(page, lambda: any(row["topic"] == wan_topic("Mission") and row["source"] == "Control_20" and
                               row["recipient"] in ("Platform_30", "Platform_31") and
                               row["sent"] > 0 and row["received"] > 0 for row in get(page, "/api/delivery_stats")["rows"]))
@@ -582,6 +562,7 @@ def test_drag_team_validate_go_and_cross_tab_dds(live_mission_dashboard):
                               row["source"] in ("Platform_30", "Platform_31") and
                               row["sent"] > 0 and row["received"] > 0 for row in get(page, "/api/delivery_stats")["rows"]))
     page.locator('[data-tab="experiment"]').click()
+    page.locator("#advanced-controls summary").click()
     assert page.locator("#experiment-source").input_value() in ("Platform_30", "Platform_31")
     page.wait_for_function("document.querySelector('#experiment-source option:checked').textContent.includes('Alpha')")
     assert "Alpha" in page.locator("#experiment-source option:checked").inner_text()
@@ -641,7 +622,7 @@ def test_drag_team_validate_go_and_cross_tab_dds(live_mission_dashboard):
     assert not errors
     assert not external
     assert page.locator("#mission-go").is_hidden()
-    document = (Path(__file__).resolve().parents[2] / "gui/mesh_dashboard/static/index.html").read_text()
+    document = (Path(__file__).resolve().parents[1] / "static/index.html").read_text()
     for source in page.locator('script[src*="mission"]').evaluate_all(
             "scripts => scripts.map(script=>script.getAttribute('src'))"):
         assert f'src="{source}"' in document
@@ -690,10 +671,9 @@ def test_multiple_teams_boats_and_missions_at_demo_speed(live_mission_dashboard)
     assert {command["target"] for command in bravo_commands} == set(bravo)
     bravo_ids = {command["command_id"] for command in bravo_commands}
     wait_for(page, lambda: all(boat["mission"]["phase"] == "ORBIT" for boat in get(page, "/api/mission_inventory")["platforms"]), timeout=180)
-    if os.environ.get("MISSION_ROUTER_BACKEND") == "routing_service":
-        wait_for(page, lambda: all(boat["receive_profile"] == "ActiveMission"
-                                  and not boat["receive_filter_error"]
-                                  for boat in get(page, "/api/mission_inventory")["platforms"]))
+    wait_for(page, lambda: all(boat["receive_profile"] == "dynamic"
+                              and not boat["receive_filter_error"]
+                              for boat in get(page, "/api/mission_inventory")["platforms"]))
     verify_fleet_motion(page)
     capture(page, "08-two-teams-orbiting-fleet")
     assert page.locator(".mission-route").evaluate_all(

@@ -103,53 +103,6 @@ class SystemConfigurationTests(unittest.TestCase):
         self.assertEqual(rows["routes"][0][4], "Yes")
         self.assertGreater(result["loaded_at_ms"], 0)
 
-    def test_three_topic_reports_contacts_separately(self):
-        config = configuration()
-        config["router"]["wan_contract"] = "three_topic_union"
-        config["qos_profiles"]["wan_contacts"] = "Test::Contacts"
-        result = self.load(config)
-        sections = {section["id"]: section for section in result["sections"]}
-        rows = sections["wan-qos"]["rows"]
-        self.assertEqual({row[0] for row in rows}, {"Event", "State", "Telemetry"})
-        self.assertEqual(len(rows), 6)
-        self.assertEqual(sections["system"]["rows"][0][1], "Three-topic union")
-        self.assertIn("State and Telemetry", sections["system"]["rows"][0][2])
-        presence = {row[0]: row[1] for row in sections["presence"]["rows"]}
-        self.assertEqual(presence["Recovery to ALIVE"], "Any valid received Telemetry")
-        self.assertIn("Last Telemetry to DEAD", presence)
-        self.assertNotIn("Last Status to DEAD", presence)
-
-    def test_legacy_presence_and_disabled_presence_do_not_claim_shared_countdown(self):
-        config = configuration()
-        config["router"]["wan_contract"] = "legacy"
-        result = self.load(config, fake_provider(deadline=8))
-        presence = next(s for s in result["sections"] if s["id"] == "presence")
-        self.assertIn(["Writer liveliness loss to DEAD", "Infinite (no expiry)",
-                       "ACT_QOS_LIB::router_health: reader liveliness lease; legacy presence behavior."],
-                      presence["rows"])
-        self.assertNotIn("Last Status to DEAD", [row[0] for row in presence["rows"]])
-        config["router"]["presence_participant"] = {}
-        result = self.load(config)
-        presence = next(s for s in result["sections"] if s["id"] == "presence")
-        self.assertEqual(presence["rows"][0][1], "Disabled")
-        self.assertNotIn("ALIVE to STALE", [row[0] for row in presence["rows"]])
-
-    def test_partial_shared_and_legacy_route_profiles_preserve_optional_configuration(self):
-        config = configuration()
-        config["router"]["presence_participant"] = {}
-        del config["qos_profiles"]["wan_periodic"]
-        result = self.load(config)
-        rows = next(s for s in result["sections"] if s["id"] == "wan-qos")["rows"]
-        self.assertEqual({row[0] for row in rows}, {"Event"})
-        config["router"]["wan_contract"] = "legacy"
-        config["routes"][0]["source_side"]["output"] = {
-            "participant": "wan", "writer_qos": "wan_event"}
-        config["routes"][0]["destination_side"] = {"input": {"participant": "wan"}}
-        result = self.load(config)
-        rows = next(s for s in result["sections"] if s["id"] == "wan-qos")["rows"]
-        self.assertEqual(rows[0][:3], ["Example", "Writer", "Test::Event"])
-        self.assertEqual(rows[1][:3], ["Example", "Reader", "Automatic QoS"])
-
     def test_invalid_inputs_fail_explicitly_and_absent_configuration_is_unavailable(self):
         self.assertFalse(load_system_config(None, None, None)["available"])
         for value in ("0", "-1", "invalid", "1.5", None, "\u0661"):
@@ -170,38 +123,6 @@ class SystemConfigurationTests(unittest.TestCase):
         self.assertEqual(duration(0.15), "0.15 s")
         self.assertEqual(duration(300), "5 min (300 s)")
         self.assertEqual(duration(None), "Infinite (no expiry)")
-
-
-class NativeSystemConfigurationTests(unittest.TestCase):
-    def test_installed_provider_for_shared_and_legacy_configuration(self):
-        try:
-            import rti.connextdds as dds
-        except ModuleNotFoundError as exc:
-            if exc.name not in ("rti", "rti.connextdds"):
-                raise
-            self.skipTest("Installed Connext binding required; no DDS entities created")
-        import yaml
-
-        config = yaml.safe_load((ROOT / "custom_router/config/control-platform.yaml").read_text())
-        config["router"]["wan_contract"] = "two_topic_union"
-        config["qos_profiles"]["wan_periodic"] = "ACT_QOS_LIB::wan_union_periodic"
-        with tempfile.TemporaryDirectory(prefix="native-system-config-") as directory:
-            path = Path(directory) / "router.yaml"
-            path.write_text(yaml.safe_dump(config))
-            result = load_system_config(path, dds.QosProvider, dds.Duration.infinite)
-        presence = next(s for s in result["sections"] if s["id"] == "presence")
-        values = {r[0]: r[1] for r in presence["rows"]}
-        self.assertEqual(values["ALIVE to STALE"], "10 s")
-        self.assertEqual(values["Last Status to DEAD"], "5 min (300 s)")
-        self.assertEqual(values["DDS endpoint liveliness lease"], "Infinite (no expiry)")
-        legacy = load_system_config(ROOT / "custom_router/config/control-platform.yaml",
-                                    dds.QosProvider, dds.Duration.infinite)
-        presence = next(s for s in legacy["sections"] if s["id"] == "presence")
-        values = {r[0]: r[1] for r in presence["rows"]}
-        self.assertEqual(values["ALIVE to STALE"], "10 s")
-        self.assertEqual(values["DDS endpoint liveliness lease"], "15 s")
-        qos_rows = next(s for s in legacy["sections"] if s["id"] == "wan-qos")["rows"]
-        self.assertTrue(any(row[0] == "Mission" and row[3] == "Reliable" for row in qos_rows))
 
 
 class SystemConfigurationApiTests(unittest.IsolatedAsyncioTestCase):
@@ -252,6 +173,8 @@ class SystemConfigurationBrowserTests(unittest.TestCase):
                         route.fulfill(json={"available": False, "reason": "No router config supplied", "sections": []})
                     else:
                         route.fulfill(json=snapshot)
+                elif "/dashboard.css" in route.request.url:
+                    route.fulfill(content_type="text/css", path=str(STATIC / "dashboard.css"))
                 elif "/api/" in route.request.url:
                     route.fulfill(json={})
                 else:
@@ -263,6 +186,7 @@ class SystemConfigurationBrowserTests(unittest.TestCase):
             page.add_script_tag(path=str(STATIC / "operator_tabs.js"))
             page.add_script_tag(path=str(STATIC / "config_tab.js"))
             page.locator('[data-tab="config"]').click()
+            page.locator(".gw-ref-details summary").click()
             page.wait_for_selector("#config-sections table")
             self.assertTrue(page.locator("#config-panel").is_visible())
             self.assertFalse(page.locator("#graph").is_visible())
@@ -271,7 +195,7 @@ class SystemConfigurationBrowserTests(unittest.TestCase):
             self.assertIn("not per-node runtime introspection", page.locator("#config-status").inner_text())
             self.assertIn("Unsafe text", page.locator("#config-sections").inner_text())
             self.assertEqual(page.locator("#config-panel img").count(), 0)
-            self.assertEqual(page.locator("#config-panel input, #config-panel select, #config-panel textarea").count(), 0)
+            self.assertEqual(page.locator(".gw-ref-details input, .gw-ref-details select, .gw-ref-details textarea").count(), 0)
             self.assertEqual(page.locator("#config-sections table").count(), 5)
             presence = next(s for s in snapshot["sections"] if s["id"] == "presence")
             timeout_row = next(row for row in presence["rows"] if row[0] == "Last Status to DEAD")

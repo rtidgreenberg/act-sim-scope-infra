@@ -66,6 +66,8 @@ class WanFilterDashboardTests(unittest.TestCase):
                 url = route.request.url
                 if "/mesh_graph.js" in url:
                     route.fulfill(content_type="text/javascript", path=str(STATIC / "mesh_graph.js"))
+                elif "/dashboard.css" in url:
+                    route.fulfill(content_type="text/css", path=str(STATIC / "dashboard.css"))
                 elif "/api/" in url:
                     payload = [{"data": mesh, "telemetry_age_ms": cache_age_ms}] \
                         if "mesh_status" in url else {"rows": []}
