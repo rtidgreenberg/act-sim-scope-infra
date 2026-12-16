@@ -33,7 +33,10 @@ class PassiveRttJsonTests(unittest.TestCase):
                              if isinstance(node, ast.FunctionDef) and node.name in
                              {"_expected_recipients", "_team_names_for_node",
                               "_receive_profile_for_node", "_receive_policy_at"}]
-        namespace = {"FIXED_CONTROL_RECIPIENT_TOPICS": {"PlatformMissionStatus", "ContactReport"}}
+        namespace = {
+            "EmaneControllerMixin": object,
+            "FIXED_CONTROL_RECIPIENT_TOPICS": {"PlatformMissionStatus", "ContactReport"},
+        }
         exec(compile(ast.Module(body=[bridge_class], type_ignores=[]), str(path), "exec"),
              namespace)
         bridge = namespace["DdsBridge"]()
@@ -121,7 +124,7 @@ class PassiveRttJsonTests(unittest.TestCase):
                              {"_poll_loop", "snapshot", "link_stats_snapshot"}]
         clock = Mock(wraps=time)
         clock.monotonic.return_value = 100
-        namespace = {"json": json, "time": clock, "uuid": uuid}
+        namespace = {"EmaneControllerMixin": object, "json": json, "time": clock, "uuid": uuid}
         exec(compile(ast.Module(body=[bridge_class], type_ignores=[]), str(path), "exec"),
              namespace)
         bridge = namespace["DdsBridge"]()

@@ -94,7 +94,10 @@ def _render_static_gateway_xml(norm, plugin_so):
         if not b.get("enabled", True):
             continue
         topic_name = b["topic_name"]
-        family, priority = _parse_channel(b.get("channel"), topic_name)
+        family = b.get("family")
+        priority = b.get("priority")
+        if family not in VALID_FAMILIES or priority not in VALID_PRIORITIES:
+            family, priority = _parse_channel(b.get("channel"), topic_name)
         var_name = f"{priority.upper()}_{family.upper()}_TOPICS"
         channel_topics[var_name].add(topic_name)
     overrides = {
@@ -298,40 +301,19 @@ def draft_from_router_xml(xml_path, role=None):
             if val and val not in peers:
                 peers.append(val)
 
-    groups = {}
-    for key, value in props.items():
-        if key.startswith("binding."):
-            parts = key.split(".", 3)
-            if len(parts) == 4:
-                groups.setdefault(parts[2], {})[parts[3]] = value
-
-    bindings = []
-    for bid, spec in sorted(groups.items()):
-        topic_name = spec.get("topic_name", "")
-        if not topic_name:
-            continue
-        has_tx = "tx.port" in spec
-        has_rx = "rx.port" in spec
-        direction = "both" if (has_tx and has_rx) else ("tx" if has_tx else "rx")
-        audience = spec.get("tx.recipients") or spec.get("rx.recipients") or "global"
-        if audience not in VALID_AUDIENCES:
-            audience = "global"
-        enabled = (spec.get("tx.enabled", "true") == "true" if has_tx else False) or (
-            spec.get("rx.enabled", "true") == "true" if has_rx else False
-        )
-        family, priority = _parse_channel(spec.get("channel", ""), topic_name)
-        bindings.append({
-            "id": bid,
-            "topic_name": topic_name,
-            "type": spec.get("type", ""),
-            "branch": spec.get("branch", ""),
-            "instance_id": spec.get("instance_id", ""),
-            "family": family,
-            "priority": priority,
-            "direction": direction,
-            "audience": audience,
-            "enabled": enabled,
-        })
+    effective_role = props.get("role", role or "platform")
+    bindings = _default_draft_for_role(effective_role)["bindings"]
+    channel_overrides = {}
+    for prio in ("high", "low"):
+        for fam in ("event", "state", "periodic"):
+            raw_list = cfg_vars.get(f"{prio.upper()}_{fam.upper()}_TOPICS", "")
+            for item in raw_list.split(","):
+                name = item.strip()
+                if name and "*" not in name and "?" not in name:
+                    channel_overrides[name] = (fam, prio)
+    for b in bindings:
+        if b["topic_name"] in channel_overrides:
+            b["family"], b["priority"] = channel_overrides[b["topic_name"]]
 
     teams = [t.strip() for t in props.get("teams", "").split(",") if t.strip()]
     return {
@@ -339,7 +321,7 @@ def draft_from_router_xml(xml_path, role=None):
         "presets": RADIO_PRESETS,
         "preset": _infer_preset(bw, timeout_sec, hb_sec),
         "node_name": props.get("node", "Node_30"),
-        "node_role": props.get("role", "platform"),
+        "node_role": effective_role,
         "router_name": props.get("router", "gateway"),
         "lan_domain": int(props.get("lan_domain", "30")),
         "wan_domain": int(props.get("wan_domain", "200")),

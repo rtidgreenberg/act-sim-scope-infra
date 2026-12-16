@@ -119,6 +119,34 @@ class TestMissionOrchestratorPolicy(unittest.TestCase):
         self.assertIn("PlatformDebugStatus", subs)
         self.assertEqual(subs["PlatformDebugStatus"]["source_nodes"], ["Platform_30"])
 
+    def test_c2_retries_rx_discovery_after_empty_or_partial_bootstrap(self):
+        tracker = C2MissionTracker(self.policy)
+        self.assertTrue(tracker.needs_rx_discovery())
+
+        # Empty initial GW_GET_TOPICS must keep needs_rx_discovery() True
+        tracker.set_available_rx_topics([])
+        self.assertTrue(tracker.needs_rx_discovery())
+        self.assertEqual(tracker.desired_source_subscriptions(), [])
+
+        # Partial discovery missing PlatformStatus still needs discovery
+        tracker.set_available_rx_topics(["PlatformCommandAck"])
+        self.assertTrue(tracker.needs_rx_discovery())
+
+        # Once always-subscribed topics appear, idle state is satisfied
+        tracker.set_available_rx_topics(["PlatformCommandAck", "PlatformStatus"])
+        self.assertFalse(tracker.needs_rx_discovery())
+
+        # Entering active mission requires active topics to be discovered
+        tracker.observe_report(
+            topic="PlatformStatus", source="Platform_30", run_id="r1",
+            mission_id="m1", mission_phase="TRANSIT", timestamp=100, sequence=1,
+        )
+        self.assertTrue(tracker.needs_rx_discovery())
+        tracker.set_available_rx_topics(
+            ["PlatformCommandAck", "PlatformStatus", *self.policy.control_active_topics]
+        )
+        self.assertFalse(tracker.needs_rx_discovery())
+
 
 if __name__ == "__main__":
     unittest.main()

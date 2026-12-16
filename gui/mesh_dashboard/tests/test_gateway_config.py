@@ -74,16 +74,24 @@ class GatewayConfigValidationTests(unittest.TestCase):
         self.assertNotIn("builtin.udpv6://", bundled_env)
 
     def test_draft_from_router_xml_expands_configuration_variables(self):
+        import rti.connextdds as dds
         from gui.mesh_dashboard.server.gateway_config import (
             DEFAULT_GATEWAY_XML,
             draft_from_router_xml,
         )
-        draft = draft_from_router_xml(DEFAULT_GATEWAY_XML)
-        self.assertIsInstance(draft["lan_domain"], int)
-        self.assertIsInstance(draft["wan_domain"], int)
-        self.assertEqual(draft["lan_domain"], 30)
-        self.assertEqual(draft["wan_domain"], 200)
-        self.assertEqual(draft["node_name"], "Platform_30")
+        for role in ("platform", "control"):
+            draft = draft_from_router_xml(DEFAULT_GATEWAY_XML, role=role)
+            self.assertIsInstance(draft["lan_domain"], int)
+            self.assertIsInstance(draft["wan_domain"], int)
+            self.assertEqual(draft["wan_domain"], 200)
+            self.assertGreater(len(draft["bindings"]), 0, role)
+            res = validate_draft(draft, qos_provider_cls=dds.QosProvider)
+            self.assertTrue(res["valid"], f"{role}: {res['errors']}")
+            self.assertIn("<name>HIGH_EVENT_TOPICS</name>\n        <value>Mission,Team</value>",
+                          res["xml_preview"])
+            filename, raw = export_bundle_tar_gz(draft, qos_provider_cls=dds.QosProvider)
+            self.assertTrue(filename.endswith("-bundle.tar.gz"))
+            self.assertGreater(len(raw), 0)
 
     def test_invalid_draft_returns_structured_errors(self):
         draft = default_draft()

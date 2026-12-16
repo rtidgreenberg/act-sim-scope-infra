@@ -137,6 +137,21 @@ class C2MissionTracker:
     def set_available_rx_topics(self, topics: Sequence[str]) -> None:
         self.available_rx_topics = set(topics)
 
+    def needs_rx_discovery(self) -> bool:
+        """Return True when C2 has not yet discovered all required or active RX topics."""
+        if self.available_rx_topics is None:
+            return True
+        if not set(self.policy.control_always_subscribed).issubset(self.available_rx_topics):
+            return True
+        needed_active: Set[str] = set()
+        if any(peer.selected for peer in self._peers.values()):
+            needed_active.update(self.policy.control_active_topics)
+        for topic_map in self._overrides.values():
+            for topic, enabled in topic_map.items():
+                if enabled:
+                    needed_active.add(topic)
+        return not needed_active.issubset(self.available_rx_topics)
+
     def peer_selected(self, source: str) -> Optional[bool]:
         peer = self._peers.get(source)
         return None if peer is None else bool(peer.selected)
