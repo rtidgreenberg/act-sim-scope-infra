@@ -87,8 +87,6 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     "HIGH_STATE_TOPICS": "LateJoinState",
                     "HIGH_PERIODIC_TOPICS": "CustomSensorTelemetry",
                     "PERIODIC_MIN_SEPARATION_MS": "0",
-                    "LOG_FILE": str(tmp / f"{router_name}.connext.log"),
-                    "LOG_PRINT_FORMAT": "TIMESTAMPED",
                 }
                 proc = subprocess.Popen(
                     [
@@ -98,7 +96,11 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                         "-cfgName",
                         "ACTGateway",
                         "-verbosity",
-                        "1",
+                        "LOCAL:ERROR",
+                        "-logFormat",
+                        "TIMESTAMPED",
+                        "-logFile",
+                        str(tmp / f"{router_name}.connext.log"),
                     ],
                     env=env,
                     stdout=log_file,
@@ -432,7 +434,7 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                     "Control_20 did not transition both SIGKILLed peers to PRESENCE_STALE",
                 )
 
-                # Verify LOG_FILE received Connext Logger output and
+                # Verify -logFile received Connext Routing Service logger output and
                 # HIGH_PERIODIC_TOPICS=CustomSensorTelemetry mapped to High_Periodic.
                 ctrl_topics = ctrl_rpc.get_topics()
                 self.assertIsNotNone(ctrl_topics)

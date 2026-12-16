@@ -118,7 +118,7 @@ void validate_lan_participant(
     if (found == model.config.participants.end()
         || participant.domain_id() != found->domain || !name.is_set()
         || name.get() != identity) {
-        rti::config::Logger::instance().error(
+        rti::routing::Logger::instance().error(
                 ("rs.gateway.endpoint_rejected port=" + port
                  + " expected_identity=" + identity
                  + " actual_identity=" + (name.is_set() ? name.get() : "")
@@ -129,105 +129,6 @@ void validate_lan_participant(
 }
 
 /// Return true if at least one `Binding` for a topic is currently enabled.
-rti::config::Verbosity parse_log_verbosity(const std::string &v)
-{
-    if (v == "SILENT")
-        return rti::config::Verbosity::SILENT;
-    if (v == "EXCEPTION" || v == "ERROR")
-        return rti::config::Verbosity::EXCEPTION;
-    if (v == "WARNING" || v == "WARN")
-        return rti::config::Verbosity::WARNING;
-    if (v == "STATUS_LOCAL" || v == "LOCAL" || v == "INFO")
-        return rti::config::Verbosity::STATUS_LOCAL;
-    if (v == "STATUS_REMOTE" || v == "REMOTE")
-        return rti::config::Verbosity::STATUS_REMOTE;
-    if (v == "STATUS_ALL" || v == "ALL" || v == "DEBUG")
-        return rti::config::Verbosity::STATUS_ALL;
-    throw std::runtime_error("unsupported Connext log verbosity: " + v);
-}
-
-rti::config::LogCategory parse_log_category(const std::string &c)
-{
-    if (c == "platform")
-        return rti::config::LogCategory::platform;
-    if (c == "communication")
-        return rti::config::LogCategory::communication;
-    if (c == "database")
-        return rti::config::LogCategory::database;
-    if (c == "entities")
-        return rti::config::LogCategory::entities;
-    if (c == "api")
-        return rti::config::LogCategory::api;
-    if (c == "discovery")
-        return rti::config::LogCategory::discovery;
-    if (c == "security")
-        return rti::config::LogCategory::security;
-    if (c == "user")
-        return rti::config::LogCategory::user;
-    if (c == "all_categories" || c == "all")
-        return rti::config::LogCategory::all_categories;
-    throw std::runtime_error("unsupported Connext log category: " + c);
-}
-
-rti::config::PrintFormat parse_log_print_format(const std::string &f)
-{
-    if (f == "DEFAULT")
-        return rti::config::PrintFormat::DEFAULT;
-    if (f == "TIMESTAMPED")
-        return rti::config::PrintFormat::TIMESTAMPED;
-    if (f == "VERBOSE")
-        return rti::config::PrintFormat::VERBOSE;
-    if (f == "VERBOSE_TIMESTAMPED")
-        return rti::config::PrintFormat::VERBOSE_TIMESTAMPED;
-    if (f == "DEBUG")
-        return rti::config::PrintFormat::DEBUG;
-    if (f == "MINIMAL")
-        return rti::config::PrintFormat::MINIMAL;
-    if (f == "MAXIMAL")
-        return rti::config::PrintFormat::MAXIMAL;
-    throw std::runtime_error("unsupported Connext log print_format: " + f);
-}
-
-void apply_logging_config(const GatewayModel::LoggingConfig &cfg)
-{
-    auto &logger = rti::config::Logger::instance();
-    if (!cfg.file.empty()) {
-        if (cfg.max_bytes > 0) {
-            logger.output_file_set(
-                    cfg.file.c_str(),
-                    cfg.file_suffix.c_str(),
-                    static_cast<int32_t>(cfg.max_bytes),
-                    static_cast<int32_t>(cfg.max_files));
-        } else {
-            logger.output_file(cfg.file.c_str());
-        }
-    } else {
-        // Line-buffer stdout so redirected log files flush immediately.
-        std::setvbuf(stdout, nullptr, _IOLBF, 0);
-    }
-    if (!cfg.print_format.empty()) {
-        logger.print_format(parse_log_print_format(cfg.print_format));
-    }
-    if (!cfg.service_verbosity.empty()) {
-        rti::routing::Logger::instance().service_verbosity(
-                parse_log_verbosity(cfg.service_verbosity));
-    }
-    if (!cfg.dds_verbosity.empty()) {
-        logger.verbosity(parse_log_verbosity(cfg.dds_verbosity));
-    }
-    if (cfg.categories.empty()) {
-        logger.verbosity_by_category(
-                rti::config::LogCategory::user,
-                rti::config::Verbosity::STATUS_LOCAL);
-    } else {
-        for (const auto &kv : cfg.categories) {
-            logger.verbosity_by_category(
-                    parse_log_category(kv.first),
-                    parse_log_verbosity(kv.second));
-        }
-    }
-}
-
 bool enabled(const std::vector<Binding> &bindings)
 {
     return std::any_of(
@@ -250,7 +151,7 @@ bool lifecycle_handle(
         const dds::sub::SampleInfo &info)
 {
     if (handle == dds::core::null) {
-        rti::config::Logger::instance().warning(
+        rti::routing::Logger::instance().warn(
                 ("rs.lifecycle.unmaterialized type=" + type_name).c_str());
         return false;
     }
@@ -352,7 +253,7 @@ public:
         }
         if (monitor_)
             monitor_->policy_changed();
-        rti::config::Logger::instance().informational(
+        rti::routing::Logger::instance().local(
                 ("rs.gateway.lan_active direction=" + role + " topic=" + topic)
                         .c_str());
     }
@@ -390,8 +291,9 @@ public:
         if (!model_.config.presence_participant.empty()) {
             monitor_.reset(new GatewayMonitor(route, model_, codec_, &ports));
         }
-        apply_logging_config(model_.logging);
-        rti::config::Logger::instance().informational(
+        // Line-buffer stdout so redirected container log files flush promptly.
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+        rti::routing::Logger::instance().warn(
                 ("event=rs.gateway.started node=" + model_.config.node_name
                  + " mode=" + std::string(monitor_ ? "mesh" : "data_plane_only")
                  + " auto_discover="
@@ -438,7 +340,7 @@ public:
         }
         ports.inputs.emplace(topic, reader);
         needs_filter_refresh_ = true;
-        rti::config::Logger::instance().informational(
+        rti::routing::Logger::instance().local(
                 ("rs.gateway.auto_discover.tx node=" + model_.config.node_name
                  + " topic=" + topic + " type=" + type_name
                  + " channel=" + std::string(model_.transport_mapping(topic).family))
@@ -482,7 +384,7 @@ public:
         lan_types_.emplace(topic, dyn_type);
         ports.outputs.emplace(topic, writer);
         needs_filter_refresh_ = true;
-        rti::config::Logger::instance().informational(
+        rti::routing::Logger::instance().local(
                 ("rs.gateway.auto_discover.rx node=" + model_.config.node_name
                  + " topic=" + topic + " type=" + type_name
                  + " channel=" + std::string(model_.transport_mapping(topic).family))
@@ -521,7 +423,7 @@ private:
                 if (sample.info().valid())
                     forward(sample.data(), sample.info(), true);
             } catch (const std::exception &error) {
-                rti::config::Logger::instance().error(
+                rti::routing::Logger::instance().error(
                         ("rs.sample.error topic=" + topic
                          + " error=" + error.what())
                                 .c_str());
@@ -546,7 +448,7 @@ private:
                 }
                 forward(key, info, false);
             } catch (const std::exception &error) {
-                rti::config::Logger::instance().error(
+                rti::routing::Logger::instance().error(
                         ("rs.lifecycle.error topic=" + topic
                          + " error=" + error.what())
                                 .c_str());
@@ -662,7 +564,7 @@ private:
             const auto now = std::chrono::steady_clock::now();
             auto &reported = replaceable_loss_reported_[family];
             if (now - reported >= std::chrono::seconds(1)) {
-                rti::config::Logger::instance().warning(
+                rti::routing::Logger::instance().warn(
                         (std::string(
                                  best_effort ? "rs.gateway.best_effort_loss"
                                              : "rs.gateway.latest_state_loss")
@@ -677,7 +579,7 @@ private:
                 + std::to_string(rejected) + " lost=" + std::to_string(lost)
                 + " last_loss_reason="
                 + std::to_string(lost_status->last_reason().to_ulong());
-        rti::config::Logger::instance().error(
+        rti::routing::Logger::instance().error(
                 ("rs.gateway.history_error family=" + family
                  + " error=" + message)
                         .c_str());
@@ -707,7 +609,7 @@ private:
                 if (monitor_)
                     monitor_->policy_changed();
             } catch (const std::exception &error) {
-                rti::config::Logger::instance().error(
+                rti::routing::Logger::instance().error(
                         ("rs.gateway.auto_discover.apply_error error="
                          + std::string(error.what()))
                                 .c_str());
@@ -717,7 +619,7 @@ private:
             try {
                 monitor_->tick();
             } catch (const std::exception &error) {
-                rti::config::Logger::instance().error(
+                rti::routing::Logger::instance().error(
                         ("rs.monitor.error error=" + std::string(error.what()))
                                 .c_str());
             }
@@ -842,7 +744,7 @@ private:
                                         sample.info());
                             }
                         } catch (const std::exception &error) {
-                            rti::config::Logger::instance().error(
+                            rti::routing::Logger::instance().error(
                                     ("rs.sample.error input=wan_in_" + family
                                      + " error=" + error.what())
                                             .c_str());
@@ -1011,7 +913,7 @@ public:
             tx_topic_ = owner_->attach_auto_tx(input);
             tx_active_ = !tx_topic_.empty();
         } catch (const std::exception &error) {
-            rti::config::Logger::instance().warning(
+            rti::routing::Logger::instance().warn(
                     ("rs.gateway.auto_discover.tx_error error="
                      + std::string(error.what()))
                             .c_str());
@@ -1040,7 +942,7 @@ public:
             rx_topic_ = owner_->attach_auto_rx(output);
             rx_active_ = !rx_topic_.empty();
         } catch (const std::exception &error) {
-            rti::config::Logger::instance().warning(
+            rti::routing::Logger::instance().warn(
                     ("rs.gateway.auto_discover.rx_error error="
                      + std::string(error.what()))
                             .c_str());

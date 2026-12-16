@@ -69,7 +69,8 @@ dds_worker() {
                 export NDDS_QOS_PROFILES="${WORKSPACE}/example/qos/act_qos_profiles.xml"
                 exec "${NDDSHOME}/bin/rtiroutingservice" \
                     -cfgFile "${TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
-                    -verbosity "${ROUTER_VERBOSITY:-1}"
+                    -verbosity "${ROUTER_VERBOSITY:-WARN:ERROR}" \
+                    -logFormat "${ROUTER_LOG_FORMAT:-TIMESTAMPED}"
             fi
             exec -a "${NODE_NAME}-router-main" "$ROUTER_BINARY" --config "$CONFIG_PATH" \
                 --role "$NODE_ROLE" --node-name "$NODE_NAME" --admin-participant "${NODE_ROLE}_lan"

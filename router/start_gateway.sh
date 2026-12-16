@@ -67,11 +67,10 @@ export LOW_PERIODIC_TOPICS="${LOW_PERIODIC_TOPICS:-PlatformMissionStatus,Platfor
 # Applies only to High_Periodic / Low_Periodic; use runtime RPC for per-topic caps.
 export PERIODIC_MIN_SEPARATION_MS="${PERIODIC_MIN_SEPARATION_MS:-1000}"
 
-# ── Connext logging (optional) ──────────────────────────────────────────────
-export LOG_SERVICE_VERBOSITY="${LOG_SERVICE_VERBOSITY:-WARN}"
-export LOG_DDS_VERBOSITY="${LOG_DDS_VERBOSITY:-EXCEPTION}"
-export LOG_CATEGORIES="${LOG_CATEGORIES:-user=STATUS_LOCAL}"
-export LOG_PRINT_FORMAT="${LOG_PRINT_FORMAT:-TIMESTAMPED}"
+# ── Connext Routing Service CLI logging ─────────────────────────────────────
+# Syntax: <service_level>[:<dds_level>] (SILENT|ERROR|WARN|LOCAL|REMOTE|ALL)
+export ROUTER_VERBOSITY="${ROUTER_VERBOSITY:-WARN:ERROR}"
+export ROUTER_LOG_FORMAT="${ROUTER_LOG_FORMAT:-TIMESTAMPED}"
 
 [[ -s "${PLUGIN_LIB}" ]] || {
     echo "Missing gateway plugin library: ${PLUGIN_LIB} (build router/build first)" >&2
@@ -81,5 +80,6 @@ export LOG_PRINT_FORMAT="${LOG_PRINT_FORMAT:-TIMESTAMPED}"
 exec "${NDDSHOME}/bin/rtiroutingservice" \
     -cfgFile "${TYPES_XML};${GATEWAY_XML}" \
     -cfgName ACTGateway \
-    -verbosity "${LOG_SERVICE_VERBOSITY}" \
+    -verbosity "${ROUTER_VERBOSITY}" \
+    -logFormat "${ROUTER_LOG_FORMAT}" \
     "$@"

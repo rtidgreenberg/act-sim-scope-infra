@@ -399,20 +399,13 @@ int main(int argc, char **argv)
                   && rx_filter.parameters[1] == "'TEAM_A'"
                   && rx_filter.parameters[2] == "'Platform_31'");
 
-            // Startup topics.<Channel> (exact + wildcard), global periodic_min_separation_ms
-            // (Periodic only), and log.*
+            // Startup topics.<Channel> (exact + wildcard) and global periodic_min_separation_ms (Periodic only)
             auto ch_props = auto_props;
             ch_props["topics.High_Event"] = "DeviceCommands";
             ch_props["topics.High_State"] = "DeviceConfig";
             ch_props["topics.High_Periodic"] = "DeviceUpdates";
             ch_props["topics.Low_Periodic"] = "Sensor*Status";
             ch_props["periodic_min_separation_ms"] = "1000";
-            ch_props["log.dds_verbosity"] = "WARNING";
-            ch_props["log.categories"] = "user=STATUS_LOCAL,discovery=WARNING";
-            ch_props["log.print_format"] = "TIMESTAMPED";
-            ch_props["log.file"] = "/tmp/gw_test";
-            ch_props["log.max_bytes"] = "1048576";
-            ch_props["log.max_files"] = "3";
             act_rs::GatewayModel ch_model(ch_props);
             check(ch_model.register_discovered_topic(
                     "DeviceCommands", "DeviceCommand", "Event", "normal", true, "global", true));
@@ -430,12 +423,6 @@ int main(int argc, char **argv)
             check(ch_model.tx_min_separation_ms("DeviceUpdates") == 1000u);
             check(std::string(ch_model.transport_mapping("SensorPowerStatus").family) == "Low_Periodic");
             check(ch_model.tx_min_separation_ms("SensorPowerStatus") == 1000u);
-            check(ch_model.logging.dds_verbosity == "WARNING"
-                  && ch_model.logging.print_format == "TIMESTAMPED"
-                  && ch_model.logging.file == "/tmp/gw_test"
-                  && ch_model.logging.max_bytes == 1048576u
-                  && ch_model.logging.max_files == 3u
-                  && ch_model.logging.categories.size() == 2);
             // Whitespace around commas (RS does not trim) and duplicate channel assignments must be rejected.
             rejected([&] {
                 auto bad = auto_props;

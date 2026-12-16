@@ -203,70 +203,6 @@ to use the software.
         <name>EXCLUDED_LAN_TOPICS</name>
         <value>GwStatus,GatewayControlRequest,GatewayControlReply,GwLinkThresholds,DCPS*</value>
       </element>
-
-      <!-- ── Connext built-in logger (configured at startup, no runtime RPC) ── -->
-
-      <!-- Routing Service CLI verbosity hint (also usable with -verbosity).
-           Allowed: empty (default) | SILENT | EXCEPTION | WARN | WARNING |
-                    STATUS_LOCAL | STATUS_REMOTE | STATUS_ALL -->
-      <element>
-        <name>LOG_SERVICE_VERBOSITY</name>
-        <value></value>
-      </element>
-
-      <!-- Global Connext DDS logger baseline verbosity across all categories.
-           Allowed: empty (unchanged) | SILENT | EXCEPTION | WARNING |
-                    STATUS_LOCAL | STATUS_REMOTE | STATUS_ALL -->
-      <element>
-        <name>LOG_DDS_VERBOSITY</name>
-        <value></value>
-      </element>
-
-      <!-- Per-category Connext logger verbosity overrides (comma-separated).
-           Allowed: empty or category=VERBOSITY[,...] where category is one of
-           user | platform | communication | database | entities | api | discovery |
-           security | all, and VERBOSITY is SILENT..STATUS_ALL. -->
-      <element>
-        <name>LOG_CATEGORIES</name>
-        <value>user=STATUS_LOCAL</value>
-      </element>
-
-      <!-- Connext logger line formatting preset.
-           Allowed: empty (default) | DEFAULT | TIMESTAMPED | VERBOSE |
-                    VERBOSE_TIMESTAMPED | DEBUG | MINIMAL | MAXIMAL -->
-      <element>
-        <name>LOG_PRINT_FORMAT</name>
-        <value></value>
-      </element>
-
-      <!-- Optional log output file path (or filename prefix when LOG_MAX_BYTES > 0).
-           Allowed: empty (log to stdout) or writable filesystem path. -->
-      <element>
-        <name>LOG_FILE</name>
-        <value></value>
-      </element>
-
-      <!-- Filename suffix appended when rotating log files (LOG_MAX_BYTES > 0).
-           Allowed: non-empty string (default: .log). -->
-      <element>
-        <name>LOG_FILE_SUFFIX</name>
-        <value>.log</value>
-      </element>
-
-      <!-- Maximum bytes per log file before rotation.
-           Allowed: integer 0..1073741824 (0 = single file / no rotation; >0 enables
-           Connext output_file_set rotation). -->
-      <element>
-        <name>LOG_MAX_BYTES</name>
-        <value>0</value>
-      </element>
-
-      <!-- Maximum number of rotated log files to retain when LOG_MAX_BYTES > 0.
-           Allowed: integer 1..1000 (default: 5). -->
-      <element>
-        <name>LOG_MAX_FILES</name>
-        <value>5</value>
-      </element>
     </value>
   </configuration_variables>
 
@@ -352,14 +288,6 @@ to use the software.
                 <element><name>topics.High_Periodic</name><value>$(HIGH_PERIODIC_TOPICS)</value></element>
                 <element><name>topics.Low_Periodic</name><value>$(LOW_PERIODIC_TOPICS)</value></element>
                 <element><name>periodic_min_separation_ms</name><value>$(PERIODIC_MIN_SEPARATION_MS)</value></element>
-                <element><name>log.service_verbosity</name><value>$(LOG_SERVICE_VERBOSITY)</value></element>
-                <element><name>log.dds_verbosity</name><value>$(LOG_DDS_VERBOSITY)</value></element>
-                <element><name>log.categories</name><value>$(LOG_CATEGORIES)</value></element>
-                <element><name>log.print_format</name><value>$(LOG_PRINT_FORMAT)</value></element>
-                <element><name>log.file</name><value>$(LOG_FILE)</value></element>
-                <element><name>log.file_suffix</name><value>$(LOG_FILE_SUFFIX)</value></element>
-                <element><name>log.max_bytes</name><value>$(LOG_MAX_BYTES)</value></element>
-                <element><name>log.max_files</name><value>$(LOG_MAX_FILES)</value></element>
               </value>
             </property>
           </processor>

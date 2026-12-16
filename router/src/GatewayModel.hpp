@@ -289,21 +289,6 @@ public:
     /// Global LAN TX TimeBasedFilter separation (ms) applied to Periodic topics only.
     uint32_t periodic_min_separation_ms = 0;
 
-    /// Startup Connext logger configuration parsed from `log.*` properties.
-    struct LoggingConfig {
-        std::string service_verbosity;  ///< Optional Routing Service verbosity (`SILENT`..`STATUS_ALL`).
-        std::string dds_verbosity;  ///< Optional global baseline (`SILENT`..`STATUS_ALL`).
-        std::vector<std::pair<std::string, std::string>> categories;  ///< `(category, verbosity)` overrides.
-        std::string print_format;   ///< Optional `DEFAULT`, `TIMESTAMPED`, `VERBOSE`, etc.
-        std::string file;           ///< Optional output file path (or prefix when `max_bytes > 0`).
-        std::string file_suffix = ".log";
-        uint32_t max_bytes = 0;     ///< `> 0` enables `output_file_set` rotation.
-        uint32_t max_files = 5;
-    };
-
-    /// Startup logging settings parsed from `log.*` properties.
-    LoggingConfig logging;
-
 private:
     bool explicit_ = false;
     std::map<std::string, TopicChannelSpec> configured_channels_;

@@ -22,7 +22,7 @@
 
 #include "GatewayMonitor.hpp"
 
-#include <rti/config/Logger.hpp>
+#include <rti/routing/Logger.hpp>
 #include "core/WanWriterObservations.hpp"
 
 #include <dds_c/dds_c_domain.h>
@@ -684,7 +684,7 @@ void GatewayMonitor::control_request(
         reply.accepted = true;
     } catch (const std::exception &error) {
         reply.message = diagnostic_message(error.what());
-        rti::config::Logger::instance().warning(
+        rti::routing::Logger::instance().warn(
                 ("rs.control.rejected request_id=" + request.request_id
                  + " error=" + error.what())
                         .c_str());

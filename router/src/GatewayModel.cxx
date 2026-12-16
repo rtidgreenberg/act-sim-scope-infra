@@ -72,7 +72,7 @@ std::string join(const std::vector<std::string> &values)
     return result;
 }
 
-/// Split comma-delimited lists (e.g. `log.categories`), skipping empty items.
+/// Split comma-delimited lists, skipping empty items.
 std::vector<std::string> split_csv(const std::string &text)
 {
     std::vector<std::string> out;
@@ -338,15 +338,7 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                                           "topics.Low_State",
                                           "topics.High_Periodic",
                                           "topics.Low_Periodic",
-                                          "periodic_min_separation_ms",
-                                          "log.service_verbosity",
-                                          "log.dds_verbosity",
-                                          "log.categories",
-                                          "log.print_format",
-                                          "log.file",
-                                          "log.file_suffix",
-                                          "log.max_bytes",
-                                          "log.max_files" };
+                                          "periodic_min_separation_ms" };
     // 2. Partition global `act.*` settings from optional static `binding.<id>.*` groups,
     //    rejecting any unexpanded `$(...)` or `${...}` XML variables.
     std::map<std::string, Properties> groups;
@@ -643,42 +635,6 @@ GatewayModel::GatewayModel(const Properties &properties) : explicit_(true)
                 "periodic_min_separation_ms",
                 0,
                 86400000));
-    }
-
-    // Parse optional startup Connext logger configuration (`log.*`).
-    const auto log_opt = [&](const char *key) -> std::string {
-        const auto found = properties.find(key);
-        return found == properties.end() ? std::string() : found->second;
-    };
-    logging.service_verbosity = log_opt("log.service_verbosity");
-    logging.dds_verbosity = log_opt("log.dds_verbosity");
-    logging.print_format = log_opt("log.print_format");
-    logging.file = log_opt("log.file");
-    const std::string suffix = log_opt("log.file_suffix");
-    if (!suffix.empty())
-        logging.file_suffix = suffix;
-    const std::string max_bytes_str = log_opt("log.max_bytes");
-    if (!max_bytes_str.empty()) {
-        logging.max_bytes = static_cast<uint32_t>(
-                integer(max_bytes_str, "log.max_bytes", 0, 1073741824));
-    }
-    const std::string max_files_str = log_opt("log.max_files");
-    if (!max_files_str.empty()) {
-        logging.max_files = static_cast<uint32_t>(
-                integer(max_files_str, "log.max_files", 1, 1000));
-    }
-    const std::string cats = log_opt("log.categories");
-    if (!cats.empty()) {
-        for (const auto &entry : split_csv(cats)) {
-            const auto eq = entry.find('=');
-            if (eq == std::string::npos || eq == 0 || eq + 1 >= entry.size()) {
-                throw std::runtime_error(
-                        "invalid log.categories entry (expected category=VERBOSITY): "
-                        + entry);
-            }
-            logging.categories.emplace_back(
-                    entry.substr(0, eq), entry.substr(eq + 1));
-        }
     }
 
     router::WanCodec codec { dds::core::QosProvider(config.types_xml_path),

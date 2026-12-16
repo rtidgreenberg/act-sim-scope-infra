@@ -31,7 +31,7 @@
 #include "ActTypes.hpp"
 #include "WanStatsPoll.hpp"
 
-#include <rti/config/Logger.hpp>
+#include <rti/routing/Logger.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -68,7 +68,7 @@ inline RouterWriterFilterObservation observe_wan_writer(
                 observation.truncated = true;
                 observation.poll_ok = false;
                 observation.last_error = "matched reader filter observations exceed capacity";
-                rti::config::Logger::instance().warning(
+                rti::routing::Logger::instance().warn(
                         ("wan_filter_observations_truncated topic=" + observation.topic_name
                          + " matched_readers=" + std::to_string(readers.size())).c_str());
                 break;
@@ -107,7 +107,7 @@ inline RouterWriterFilterObservation observe_wan_writer(
             } catch (const std::exception& error) {
                 reader.last_error = "Reader discovery query failed; see router log.";
                 observation.poll_ok = false;
-                rti::config::Logger::instance().warning(
+                rti::routing::Logger::instance().warn(
                         ("wan_reader_filter_poll_failed topic=" + observation.topic_name
                          + " reader=" + reader.reader_id + " error=" + error.what()).c_str());
             }
@@ -116,7 +116,7 @@ inline RouterWriterFilterObservation observe_wan_writer(
     } catch (const std::exception& error) {
         observation.poll_ok = false;
         observation.last_error = "Writer discovery query failed; see router log.";
-        rti::config::Logger::instance().warning(
+        rti::routing::Logger::instance().warn(
                 ("wan_writer_filter_poll_failed topic=" + observation.topic_name
                  + " error=" + error.what()).c_str());
     }
