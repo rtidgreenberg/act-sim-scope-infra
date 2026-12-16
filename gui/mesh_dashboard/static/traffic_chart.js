@@ -12,7 +12,7 @@
 
 // traffic_chart.js — WAN DDS traffic time-series sparklines (domain 200).
 // Subscribes to "traffic_stats" WebSocket messages from mesh_bridge.py (which reads
-// DomainTrafficStats published by debug/scripts/domain_traffic_monitor.py). Renders small canvas
+// DomainTrafficStats published by example/scripts/monitors/domain_traffic_monitor.py). Renders small canvas
 // DDS/RTPS Ethernet frame rates when Infrastructure stats is enabled.
 // The entire panel is hidden by default.
 

@@ -180,6 +180,7 @@ PY
 }
 
 render_config() {
+    [[ "$ROUTER_BACKEND" == custom ]] || return 0
     local id="$1" output="$2"
     sed -e "s/Platform_30/Platform_${id}/g" \
         -e "s/platform-30-control-platform/platform-${id}-control-platform/g" \
@@ -192,15 +193,18 @@ render_config() {
 }
 
 render_control_config() {
+    [[ "$ROUTER_BACKEND" == custom ]] || return 0
     local output=$1
     cp "$REPO_ROOT/custom_router/config/control-platform.yaml" "$output"
     if [[ "$EMANE_ENABLED" == 1 ]]; then
         sed -i 's/qos: wan_participant\b/qos: wan_participant_emane/' "$output"
     fi
     apply_wan_contract "$output"
-    if [[ "$ROUTER_BACKEND" == routing_service ]]; then
-        sed -i 's/admin_participant: platform_lan/admin_participant: control_lan/' "$output"
-    fi
+}
+
+node_config_mount_yaml() {
+    [[ "$ROUTER_BACKEND" == custom ]] || return 0
+    printf '      - %s/control-platform-%s.yaml:/run/node-config.yaml:ro\n' "$WORKDIR" "$1"
 }
 
 emane_runtime_yaml() {
@@ -361,7 +365,7 @@ $(traffic_monitor_environment_yaml)
     volumes:
       - ${REPO_ROOT}:/workspace:ro
       - ${CONNEXT_SHARED_DIR:?Set CONNEXT_SHARED_DIR to the license directory}:/shared:ro
-      - ${WORKDIR}/control-platform-20.yaml:/run/node-config.yaml:ro
+$(node_config_mount_yaml 20)
       - ${WORKDIR}:/run/mesh-config:ro
       - ${REPO_ROOT}/debug/control_20_debug:/node-debug
 $(dashboard_port_yaml)
@@ -413,7 +417,7 @@ $(traffic_monitor_environment_yaml)
     volumes:
       - ${REPO_ROOT}:/workspace:ro
       - ${CONNEXT_SHARED_DIR:?Set CONNEXT_SHARED_DIR to the license directory}:/shared:ro
-      - ${WORKDIR}/control-platform-${id}.yaml:/run/node-config.yaml:ro
+$(node_config_mount_yaml "$id")
       - ${WORKDIR}:/run/mesh-config:ro
       - ${REPO_ROOT}/debug/platform_${id}_debug:/node-debug
 $(emane_network_yaml "${EMANE_CONTROL_IP[platform_${id}]}")
@@ -533,6 +537,24 @@ up() {
         exit 1
     fi
     : "${CONNEXT_SHARED_DIR:?Set CONNEXT_SHARED_DIR to the license directory}"
+    [[ -f "$CONNEXT_SHARED_DIR/rti_license.dat" ]] || {
+        echo "Missing $CONNEXT_SHARED_DIR/rti_license.dat (set CONNEXT_SHARED_DIR to the directory containing your RTI license)" >&2
+        exit 1
+    }
+    if ! docker image inspect connext:7.7.0 >/dev/null 2>&1; then
+        echo "[run_mesh] Building connext:7.7.0 container image (first run)..."
+        docker compose -f "$REPO_ROOT/docker/connext-7.7/compose.yaml" build
+    fi
+    if [[ "$ROUTER_BACKEND" == routing_service && ! -s "$REPO_ROOT/router/build/libact_gateway_processor.so" ]]; then
+        echo "[run_mesh] Building router/build/libact_gateway_processor.so inside connext:7.7.0 (first run)..."
+        docker run --rm \
+            -v "$REPO_ROOT":/workspace \
+            -v "$CONNEXT_SHARED_DIR":/shared:ro \
+            -w /workspace \
+            -e NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0 \
+            -e RTI_LICENSE_FILE=/shared/rti_license.dat \
+            connext:7.7.0 sh -lc 'cmake -S router -B router/build && cmake --build router/build -j4'
+    fi
     if [[ "$ROUTER_BACKEND" == custom ]]; then
         [[ -x "$REPO_ROOT/custom_router/build/router_main" ]] || {
             echo "Build custom_router/build/router_main before launching the custom router backend" >&2; exit 1; }

@@ -67,6 +67,13 @@ dds_worker() {
         router)
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
                 export NDDS_QOS_PROFILES="${WORKSPACE}/example/qos/act_qos_profiles.xml"
+                if [[ "${EMANE_ENABLED:-0}" == "1" && -n "${EMANE_IPV6:-}" ]]; then
+                    ip -6 addr show dev emane0 2>/dev/null | grep -q "${EMANE_IPV6}" \
+                        || ip -6 addr replace "${EMANE_IPV6}/64" dev emane0 nodad
+                fi
+                # Skip rticommon.sh's first-run copy of SDK examples into $HOME/rti_workspace.
+                mkdir -p "${HOME:-/root}/rti_workspace/7.7.0/examples" \
+                         "${HOME:-/root}/rti_workspace/7.7.0/user_config"
                 exec "${NDDSHOME}/bin/rtiroutingservice" \
                     -cfgFile "${TYPES_XML};${CONFIG_PATH}" -cfgName ACTGateway \
                     -verbosity "${ROUTER_VERBOSITY:-WARN:ERROR}" \
@@ -78,7 +85,7 @@ dds_worker() {
         journal_subscriber)
             export ACT_PARTICIPANT_NAME="${NODE_NAME}/router_journal_subscriber"
             export ACT_PARTICIPANT_ROLE="act.journal_subscriber"
-            exec -a "${NODE_NAME}-journal-subscriber" python3 "$WORKSPACE/debug/scripts/router_journal_subscriber.py" \
+            exec -a "${NODE_NAME}-journal-subscriber" python3 "$WORKSPACE/example/scripts/monitors/router_journal_subscriber.py" \
                 --domain "$NODE_ID" --node-name "$NODE_NAME" --participant-name "$ACT_PARTICIPANT_NAME" \
                 --participant-role "$ACT_PARTICIPANT_ROLE" --output "$NODE_DEBUG_DIR/journal.jsonl"
             ;;
@@ -184,10 +191,16 @@ EOF
         emane -l 3 "$config_dir/platform.xml" > "$LOG_DIR/emane.log" 2>&1 &
         PIDS+=("$!")
         for _ in {1..30}; do
-                if ip -4 addr show dev emane0 2>/dev/null | grep -q "$EMANE_IP"; then
+                if ip -4 addr show dev emane0 up 2>/dev/null | grep -q "$EMANE_IP"; then
                         if [[ -n "${EMANE_IPV6:-}" ]]; then
                                 ip -6 addr replace "${EMANE_IPV6}/64" dev emane0 nodad
-                                sleep 0.5
+                                for _ in {1..30}; do
+                                        if ip -6 addr show dev emane0 up 2>/dev/null | grep -q "${EMANE_IPV6}" \
+                                           && ! ip -6 addr show dev emane0 tentative 2>/dev/null | grep -q inet6; then
+                                                break
+                                        fi
+                                        sleep 0.1
+                                done
                         fi
                         return 0
                 fi
@@ -221,7 +234,7 @@ stop_children() {
 trap stop_children TERM INT EXIT
 
 if [[ "${EMANE_TRAFFIC_MONITOR:-0}" == "1" ]]; then
-    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/debug/scripts/domain_traffic_monitor.py" --domains 200 \
+    ACT_RUN_ID="$RUN_ID" python3 "$WORKSPACE/example/scripts/monitors/domain_traffic_monitor.py" --domains 200 \
         --interface emane0 --observer "$NODE_NAME" \
         --emane-nem-id "${EMANE_NEM_ID:?EMANE_NEM_ID is required for EMANE monitoring}" \
         --dashboard-url "${MESH_DASHBOARD_URL:?MESH_DASHBOARD_URL is required}" \

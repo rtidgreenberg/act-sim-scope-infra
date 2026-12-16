@@ -11,8 +11,6 @@
 FROM ubuntu:22.04
 
 ARG CONNEXT_VERSION=7.7.0
-ARG ACT_REPO_URL=https://github.com/rtidgreenberg/act-sim-scope-infra.git
-ARG ACT_REPO_REF=
 ARG EMANE_VERSION=1.5.3
 ARG EMANE_RELEASE=1
 ARG EMANE_BUNDLE_SHA256=451f513d6dbfe80bbd7b9f5d9ca3ac66046edd593fd2251b8a2d6934a27ab26e
@@ -77,14 +75,7 @@ RUN printf '%s\n' \
     'export PATH="$NDDSHOME/bin:$PATH"' \
     > /etc/profile.d/connext.sh
 
-RUN if [ -n "$ACT_REPO_REF" ]; then \
-        git clone --depth 1 --branch "$ACT_REPO_REF" "$ACT_REPO_URL" /opt/act-sim-scope-infra; \
-    else \
-        git clone --depth 1 "$ACT_REPO_URL" /opt/act-sim-scope-infra; \
-    fi \
-    && rm -rf /opt/act-sim-scope-infra/.git
-
-WORKDIR /opt/act-sim-scope-infra
+WORKDIR /workspace
 VOLUME ["/shared", "/workspace"]
 
 CMD ["sleep", "infinity"]

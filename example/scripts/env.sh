@@ -39,5 +39,5 @@ for _wan_peer_index in $(seq 2 11); do
 done
 unset _wan_peer_index _wan_peer_name
 
-: "${NDDSHOME:=/home/rti/rti_connext_dds-7.7.0}"; export NDDSHOME
+: "${NDDSHOME:=/opt/rti.com/rti_connext_dds-7.7.0}"; export NDDSHOME
 : "${RTI_LICENSE_FILE:=${NDDSHOME}/rti_license.dat}"; export RTI_LICENSE_FILE

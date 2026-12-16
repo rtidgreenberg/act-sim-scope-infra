@@ -137,7 +137,7 @@ do_up() {
         exit 1
     fi
 
-    export NDDSHOME="${NDDSHOME:-/home/rti/rti_connext_dds-7.7.0}"
+    export NDDSHOME="${NDDSHOME:-/opt/rti.com/rti_connext_dds-7.7.0}"
     export RTI_LICENSE_FILE="${RTI_LICENSE_FILE:-$NDDSHOME/rti_license.dat}"
     # WAN_PEER seeds discovery on domain 200 (platform_wan +
     # control_wan -- team_wan retired, its role folded into platform_wan, D103), which
@@ -222,12 +222,12 @@ do_up() {
 
     # Capture each node's controller journal and status streams as flushed JSONL for
     # postmortem debugging without requiring a live DDS reader.
-    nohup python3 "$REPO_ROOT/debug/scripts/router_journal_subscriber.py" \
+    nohup python3 "$REPO_ROOT/example/scripts/monitors/router_journal_subscriber.py" \
         --domain 20 --output "$JOURNAL_ROOT/control.jsonl" \
         > "$LOG_ROOT/control_journal.log" 2>&1 &
     echo "control_journal $!" >> "$WORKDIR/pids.txt"
     for ID in $(seq 30 "$LAST_ID"); do
-        nohup python3 "$REPO_ROOT/debug/scripts/router_journal_subscriber.py" \
+        nohup python3 "$REPO_ROOT/example/scripts/monitors/router_journal_subscriber.py" \
             --domain "$ID" --output "$JOURNAL_ROOT/platform${ID}.jsonl" \
             > "$LOG_ROOT/platform${ID}_journal.log" 2>&1 &
         echo "platform${ID}_journal $!" >> "$WORKDIR/pids.txt"
@@ -238,7 +238,7 @@ do_up() {
         echo "[run_mesh up] launching dashboard (c2_gw_control.py) on port $DASHBOARD_PORT..."
         nohup python3 "$REPO_ROOT/gui/mesh_dashboard/server/c2_gw_control.py" \
             --domain 20 --port "$DASHBOARD_PORT" \
-            --router-config "$REPO_ROOT/custom_router/config/control-platform.yaml" \
+            --router-config "$REPO_ROOT/router/config/gateway.xml" \
             > "$LOG_ROOT/c2_gw_control.log" 2>&1 &
         echo "c2_gw_control $!" >> "$WORKDIR/pids.txt"
         echo "[run_mesh up] dashboard: http://localhost:${DASHBOARD_PORT}/"
@@ -247,7 +247,7 @@ do_up() {
         # into discovery versus user-data for the dashboard and diagnostic JSONL output.
         MONITOR_DOMAINS="200"
         echo "[run_mesh up] launching traffic monitor (domains: $MONITOR_DOMAINS)..."
-        nohup python3 "$REPO_ROOT/debug/scripts/domain_traffic_monitor.py" \
+        nohup python3 "$REPO_ROOT/example/scripts/monitors/domain_traffic_monitor.py" \
             --domains "$MONITOR_DOMAINS" --dashboard-url "http://localhost:${DASHBOARD_PORT}" \
             --interval 0.1 \
             > "$LOG_ROOT/traffic_monitor.log" 2>&1 &

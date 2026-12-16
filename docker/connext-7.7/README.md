@@ -1,8 +1,8 @@
 # Connext DDS 7.7 and EMANE container
 
 This example builds an Ubuntu 22.04 image from RTI's public Debian repository
-and clones `https://github.com/rtidgreenberg/act-sim-scope-infra.git` into
-`/opt/act-sim-scope-infra`. The build installs the full
+and clones `https://github.com/rticommunity/rticonnextdds-usecases-act.git` into
+`/opt/connext-act`. The build installs the full
 `rti-connext-dds-7.7.0` SDK, matching `rti.connext` Python binding, and checksum-pinned
 EMANE 1.5.3 Ubuntu 22.04 bundle. The
 Connext license is not copied into the image; it is mounted only when the
@@ -50,7 +50,7 @@ verifies the EMANE bundle checksum before installing it. The build requires netw
 `packages.rti.com`, PyPI, and `adjacentlink.com`; it does not require a host Connext or EMANE
 installation. Allocate at least 60 GiB free on Docker's active data root before building.
 
-The container starts in `/opt/act-sim-scope-infra`. To build a specific branch
+The container starts in `/opt/connext-act`. To build a specific branch
 or tag:
 
 ```bash

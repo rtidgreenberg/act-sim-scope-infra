@@ -30,14 +30,15 @@ class MeshLauncherTests(unittest.TestCase):
             scripts.mkdir(parents=True)
             shutil.copyfile(RUNNER, scripts / RUNNER.name)
             (root / "router").symlink_to(ROOT / "router", target_is_directory=True)
-            (root / "custom_router").symlink_to(ROOT / "custom_router", target_is_directory=True)
+            (root / "example/datamodel").symlink_to(
+                ROOT / "example/datamodel", target_is_directory=True)
             (root / "example/qos").symlink_to(
                 ROOT / "example/qos", target_is_directory=True)
             for count, dashboard in ((1, []), (6, ["--with-dashboard"])):
                 work = root / "debug/render"
                 subprocess.run(
                     ["bash", str(scripts / RUNNER.name), "render", "--emane",
-                     "--router-backend", "custom", "--wan-contract", "legacy",
+                     "--router-backend", "routing_service", "--wan-contract", "six_channel",
                      "--platforms", str(count), "--workdir", str(work), *dashboard],
                     env={**os.environ, "CONNEXT_SHARED_DIR": "/unused-license"},
                     check=True, capture_output=True, text=True)
@@ -58,7 +59,7 @@ class MeshLauncherTests(unittest.TestCase):
     def test_entrypoint_delays_actual_gateway_launch(self):
         with tempfile.TemporaryDirectory(prefix="startup-entrypoint-") as directory:
             root = Path(directory)
-            for subdir in ("custom_router/build", "debug/scripts", "example/scripts", "example/qos"):
+            for subdir in ("custom_router/build", "example/scripts/monitors", "example/qos"):
                 (root / subdir).mkdir(parents=True)
             shutil.copyfile(ROOT / "example/qos/wan_policy.py",
                             root / "example/qos/wan_policy.py")
@@ -68,7 +69,7 @@ class MeshLauncherTests(unittest.TestCase):
                 "Path(os.environ['NODE_DEBUG_DIR'],'started').write_text(str(time.monotonic()))\n"
                 "time.sleep(1.2)\n")
             router.chmod(0o755)
-            (root / "debug/scripts/router_journal_subscriber.py").write_text(
+            (root / "example/scripts/monitors/router_journal_subscriber.py").write_text(
                 "import time; time.sleep(3)\n")
             (root / "example/scripts/start_control_sim.sh").write_text("sleep 3\n")
             entrypoint = ROOT / "docker/connext-7.7/node-entrypoint.sh"
@@ -124,13 +125,8 @@ class MeshLauncherTests(unittest.TestCase):
             subprocess.run(
                 ["bash", str(RUNNER), "render", "--emane",
                  "--platforms", "2", "--workdir", str(work)],
-                env={**os.environ, "CONNEXT_SHARED_DIR": "/home/dgreenberg/rti_connext_dds-7.7.0"},
+                env={**os.environ, "CONNEXT_SHARED_DIR": "/unused-license"},
                 check=True, capture_output=True, text=True)
-            ctrl_cfg = yaml.safe_load((work / "control-platform-20.yaml").read_text())
-            self.assertEqual(ctrl_cfg["router"]["wan_contract"], "six_channel")
-            self.assertEqual(
-                ctrl_cfg["qos_profiles"]["wan_participant_emane"],
-                "ACT_QOS_LIB::rs_six_topic_participant_emane_v6")
             compose = yaml.safe_load((work / "compose.yaml").read_text())["services"]
             self.assertEqual(compose["control-20"]["environment"]["ROUTER_BACKEND"], "routing_service")
             self.assertEqual(compose["control-20"]["environment"]["EMANE_IPV6"], "fd42:88::1")

@@ -2432,7 +2432,7 @@ def main():
                         help="active router YAML used for the read-only Config tab and WAN QoS sidebar")
     args = parser.parse_args()
 
-    os.environ.setdefault("NDDSHOME", "/home/rti/rti_connext_dds-7.7.0")
+    os.environ.setdefault("NDDSHOME", "/opt/rti.com/rti_connext_dds-7.7.0")
     os.environ.setdefault("RTI_LICENSE_FILE",
                            os.path.join(os.environ["NDDSHOME"], "rti_license.dat"))
 

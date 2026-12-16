@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+# (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+# RTI grants Licensee a license to use, modify, compile, and create derivative
+# works of the software solely for use with RTI Connext DDS. Licensee may
+# redistribute copies of the software provided that all such copies are subject
+# to this license. The software is provided "as is", with no warranty of any
+# type, including any warranty for fitness for any purpose. RTI is under no
+# obligation to maintain or support the software. RTI shall not be liable for
+# any incidental or consequential damages arising out of the use or inability
+# to use the software.
+
 """Capture router status and controller-journal DDS samples as JSON lines."""
 
 import argparse
@@ -9,34 +19,30 @@ import sys
 import time
 from pathlib import Path
 
-os.environ.setdefault("NDDSHOME", "/home/rti/rti_connext_dds-7.7.0")
+os.environ.setdefault("NDDSHOME", "/opt/rti.com/rti_connext_dds-7.7.0")
 os.environ.setdefault(
     "RTI_LICENSE_FILE", os.path.join(os.environ["NDDSHOME"], "rti_license.dat"))
 
 import rti.connextdds as dds  # noqa: E402
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[3]
 TYPES_XML = REPO_ROOT / "example" / "datamodel" / "gen" / "ActTypes.xml"
 QOS_XML = REPO_ROOT / "example" / "qos" / "act_qos_profiles.xml"
-LEGACY_QOS_XML = REPO_ROOT / "custom_router" / "qos" / "legacy_qos_profiles.xml"
 DEFAULT_OUTPUT = REPO_ROOT / "debug" / "logs" / "journal" / "router_journal.jsonl"
 TOPICS = (
-    ("ActRouterControllerJournal", "ControllerJournalRecord", "router_controller_journal"),
     ("GwStatus", "RouterStatus", "router_admin_status"),
-    ("GwLinkStats", "RouterLinkStats", "router_link_stats"),
+    ("GwLinkStats", "RouterLinkStats", "lan_status"),
 )
 
 
 def _qos_provider():
-    params = dds.QosProviderParams()
-    params.url_profile = [str(QOS_XML), str(LEGACY_QOS_XML)]
-    return dds.QosProvider(params)
+    return dds.QosProvider(str(QOS_XML))
 
 
-def journal_participant_qos():
-    return _qos_provider().participant_qos_from_profile(
-        "ACT_QOS_LIB::router_journal_participant")
+def journal_participant_qos(domain=20):
+    profile = "lan_control_participant" if domain == 20 else "lan_platform_participant"
+    return _qos_provider().participant_qos_from_profile("ACT_QOS_LIB::" + profile)
 
 
 def reader_qos(profile):
@@ -65,7 +71,7 @@ def main():
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     provider = dds.QosProvider(str(TYPES_XML))
-    participant_qos = journal_participant_qos()
+    participant_qos = journal_participant_qos(args.domain)
     if args.participant_name or args.participant_role:
         entity_name = participant_qos.participant_name
         if args.participant_name:

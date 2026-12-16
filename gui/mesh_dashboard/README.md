@@ -585,7 +585,7 @@ application-level protocol on top of the real WS upgrade).
 
 ```bash
 # from the repo root
-export NDDSHOME=/home/rti/rti_connext_dds-7.7.0
+export NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0
 
 # 1. Have (or already have running) a router_main mesh whose control-role process uses
 #    control_lan as its admin participant (control-platform.yaml's default for --role

@@ -1,4 +1,14 @@
 #!/usr/bin/env python3
+# (c) Copyright, Real-Time Innovations, 2026.  All rights reserved.
+# RTI grants Licensee a license to use, modify, compile, and create derivative
+# works of the software solely for use with RTI Connext DDS. Licensee may
+# redistribute copies of the software provided that all such copies are subject
+# to this license. The software is provided "as is", with no warranty of any
+# type, including any warranty for fitness for any purpose. RTI is under no
+# obligation to maintain or support the software. RTI shall not be liable for
+# any incidental or consequential damages arising out of the use or inability
+# to use the software.
+
 """Continuous DDS domain-traffic monitor using tshark on a selected interface.
 
 Captures UDPv4/UDPv6 RTPS and constituent IP fragments on the selected interface,
@@ -28,8 +38,8 @@ Entity-ID classification (last byte = entity kind):
 Requires: tshark and dumpcap (unprivileged on this VM via cap_net_raw on dumpcap).
 
 Usage:
-    python3 debug/scripts/domain_traffic_monitor.py [--domains 200] [--interval 2]
-    python3 debug/scripts/domain_traffic_monitor.py --help
+    python3 example/scripts/monitors/domain_traffic_monitor.py [--domains 200] [--interval 2]
+    python3 example/scripts/monitors/domain_traffic_monitor.py --help
 
 When launched by the mesh harness, its log is written to debug/logs/mesh/traffic_monitor.log.
 Traffic samples are also appended to debug/logs/network_monitor/traffic_stats.jsonl.
@@ -72,7 +82,7 @@ DISCOVERY_ENTITY_KINDS = {0xc2, 0xc7, 0xc3, 0xc4}   # builtin writers/readers
 DATA_ENTITY_KINDS = {0x02, 0x03, 0x04, 0x07}          # user-defined writers/readers
 DISCOVERY_WRITER_ENTITY_KINDS = {0xc2, 0xc3}
 RELIABILITY_SUBMESSAGE_IDS = {0x06, 0x07, 0x08, 0x12, 0x13}
-DEFAULT_OUTPUT = (Path(__file__).resolve().parents[2] / "debug" / "logs"
+DEFAULT_OUTPUT = (Path(__file__).resolve().parents[3] / "debug" / "logs"
                   / "network_monitor" / "traffic_stats.jsonl")
 CAPTURE_BATCH_SECONDS = 1
 CAPTURE_BATCH_PACKETS = 2048

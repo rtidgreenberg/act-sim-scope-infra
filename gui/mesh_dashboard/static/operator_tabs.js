@@ -677,9 +677,7 @@
       emaneWidgetPill.dataset.state = "unavailable";
       emaneWidgetPill.textContent = "EMANE unavailable";
       emaneWidgetQuickReset.hidden = true;
-      emaneWidgetActiveList.textContent = experimentState.textContent;
-      experimentCurrentPath.textContent = "Unknown";
-      experimentCurrentNetwork.textContent = experimentCurrentPathloss.textContent = experimentCurrentUpdated.textContent = "—";
+      emaneWidgetActiveList.textContent = unavailableReason || "Controller unavailable";
       deliveryImpairmentPill.hidden = true;
       emaneHistory.clear();
       previousConditions = null;
