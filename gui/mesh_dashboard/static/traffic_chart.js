@@ -35,10 +35,10 @@
   const statusbarEl = document.getElementById("statusbar");
   const infraToggle = document.getElementById("toggle-infrastructure-stats");
   const chartSelect = document.getElementById("bottom-chart-select");
-  let showInfrastructure = false;
-  let activeChartMode = "none"; // "none" | "delivery" | "recovery" | "traffic"
+  let showInfrastructure = true;
+  let activeChartMode = "traffic"; // "none" | "delivery" | "recovery" | "traffic"
   if (!panel) return;
-  panel.hidden = true;
+  panel.hidden = false;
 
   const CHANNEL_SPECS = [
     { key: "High_Event", label: "High_Event", color: "#f97316", dashed: false, reliable: true },
@@ -49,22 +49,8 @@
     { key: "Low_Periodic", label: "Low_Periodic", color: "#818cf8", dashed: true, reliable: false },
   ];
 
-  // Shared top toolbar inside #traffic-panel
-  const toolbar = document.createElement("div");
-  toolbar.className = "tp-toolbar";
-  toolbar.innerHTML =
-    `<div class="tp-mode-tabs" role="tablist" aria-label="Bottom chart mode">` +
-      `<button type="button" class="tp-mode-tab" data-mode="delivery" role="tab" aria-selected="false">Channel Delivery (%)</button>` +
-      `<button type="button" class="tp-mode-tab" data-mode="recovery" role="tab" aria-selected="false">Recovery Time (ms)</button>` +
-      `<button type="button" class="tp-mode-tab" data-mode="traffic" role="tab" aria-selected="false">WAN Traffic (kbps)</button>` +
-    `</div>` +
-    `<div class="tp-toolbar-right">` +
-      `<select class="tp-scope-select" aria-label="Filter chart by link"><option value="all">All links</option></select>` +
-      `<button type="button" class="tp-close" title="Hide chart" aria-label="Hide chart">×</button>` +
-    `</div>`;
-  panel.appendChild(toolbar);
-
-  const modeButtons = Array.from(toolbar.querySelectorAll(".tp-mode-tab"));
+  // Persistent bottom chart selector toolbar inside #traffic-panel
+  const toolbar = panel.querySelector(".tp-toolbar");
   const scopeSelect = toolbar.querySelector(".tp-scope-select");
   const closeBtn = toolbar.querySelector(".tp-close");
 
@@ -601,9 +587,9 @@
       infraToggle.dispatchEvent(new Event("change"));
     }
     if (chartSelect && chartSelect.value !== activeChartMode) chartSelect.value = activeChartMode;
-    panel.hidden = activeChartMode === "none";
-    modeButtons.forEach(btn => btn.setAttribute("aria-selected", String(btn.dataset.mode === activeChartMode)));
-    scopeSelect.hidden = activeChartMode === "traffic";
+    panel.hidden = false;
+    closeBtn.hidden = activeChartMode === "none";
+    scopeSelect.hidden = !(activeChartMode === "delivery" || activeChartMode === "recovery");
     channelView.hidden = !(activeChartMode === "delivery" || activeChartMode === "recovery");
     domains.forEach(entry => {
       entry.el.hidden = activeChartMode !== "traffic";
@@ -615,7 +601,6 @@
     syncGraphBottomToPanel();
   }
 
-  modeButtons.forEach(btn => btn.addEventListener("click", () => setChartMode(btn.dataset.mode)));
   closeBtn.addEventListener("click", () => setChartMode("none"));
   if (chartSelect) {
     chartSelect.addEventListener("change", () => setChartMode(chartSelect.value));
@@ -808,16 +793,26 @@
   }
 
   new ResizeObserver(syncGraphBottomToPanel).observe(panel);
+  window.addEventListener("act-workspace-change", ({detail}) => {
+    if (detail.name === "mesh") {
+      requestAnimationFrame(() => {
+        syncGraphBottomToPanel();
+        if (activeChartMode === "traffic") domains.forEach(redraw);
+        else if (activeChartMode === "delivery" || activeChartMode === "recovery") drawChannelChart();
+      });
+    }
+  });
   window.addEventListener("resize", () => {
     if (activeChartMode === "delivery" || activeChartMode === "recovery") drawChannelChart();
     syncGraphBottomToPanel();
   });
   if (infraToggle) {
-    infraToggle.checked = false;
+    infraToggle.checked = true;
     infraToggle.addEventListener("change", () => {
       setChartMode(infraToggle.checked ? "traffic" : "none");
     });
   }
+  setChartMode("traffic");
   refreshDeliveryHistory();
   setInterval(() => {
     refreshTraffic();

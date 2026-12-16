@@ -2279,6 +2279,7 @@
     }
   }
 
+  let graphFittedOnce = false;
   setInterval(() => syncTopicViews(true), 1500);
   window.addEventListener("act-workspace-change", ({detail}) => {
     if (detail.name !== "mesh") {
@@ -2286,6 +2287,13 @@
       hideEdgeDetail();
     } else {
       syncTopicViews(true);
+      requestAnimationFrame(() => {
+        network.redraw();
+        if (!graphFittedOnce && nodes.length > 0) {
+          network.fit({ animation: false });
+          graphFittedOnce = true;
+        }
+      });
     }
   });
   document.addEventListener("keydown", event => {

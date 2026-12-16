@@ -140,15 +140,14 @@
   #topology-controls label { display: inline-flex; align-items: center; gap: 6px; color: #d5d9df; }
   #topology-controls input { margin: 0; accent-color: #3aa655; }
   #topology-controls select { background: #14181f; color: #e2e8f0; border: 1px solid #3a4a61; border-radius: 4px; padding: 3px 7px; font: 600 12px inherit; cursor: pointer; }
-  #traffic-panel .tp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; border-bottom: 1px solid #2c3542; background: #161c25; flex-wrap: wrap; }
-  #traffic-panel .tp-mode-tabs { display: inline-flex; gap: 4px; }
-  #traffic-panel .tp-mode-tab { background: transparent; color: #94a3b8; border: 1px solid #334155; border-radius: 4px; padding: 4px 10px; font-size: 11px; font-weight: 600; cursor: pointer; }
-  #traffic-panel .tp-mode-tab:hover { color: #f8fafc; border-color: #64748b; }
-  #traffic-panel .tp-mode-tab[aria-selected="true"] { background: #0369a1; color: #ffffff; border-color: #38bdf8; }
+  #traffic-panel .tp-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 12px; border-bottom: 1px solid #2c3542; background: #161c25; flex-wrap: wrap; }
+  #traffic-panel .tp-chart-picker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: #cbd5e1; }
+  #traffic-panel .tp-chart-picker select { background: #111824; color: #e2e8f0; border: 1px solid #3a4a61; border-radius: 4px; padding: 3px 8px; font-size: 11px; }
   #traffic-panel .tp-toolbar-right { display: inline-flex; align-items: center; gap: 8px; }
   #traffic-panel .tp-scope-select { background: #111824; color: #e2e8f0; border: 1px solid #3a4a61; border-radius: 4px; padding: 3px 8px; font-size: 11px; }
   #traffic-panel .tp-close { background: transparent; color: #94a3b8; border: 0; font-size: 16px; cursor: pointer; padding: 0 4px; line-height: 1; }
   #traffic-panel .tp-close:hover { color: #ffffff; }
+  #traffic-panel .tp-close[hidden], #traffic-panel .tp-scope-select[hidden] { display: none; }
   #traffic-panel .tp-channel-view { padding: 6px 12px; display: flex; flex-direction: column; gap: 4px; }
   #traffic-panel .tp-channel-view[hidden], #traffic-panel .tp-domain[hidden] { display: none; }
   /* Fixed team legend entries are clickable filters. */
@@ -235,14 +234,10 @@
   body[data-active-tab="delivery"] #graph, body[data-active-tab="delivery"] #traffic-panel,
   body[data-active-tab="delivery"] #detail, body[data-active-tab="delivery"] #topology-controls,
   body[data-active-tab="delivery"] #right-panel, body[data-active-tab="delivery"] #edge-detail-panel,
-  body[data-active-tab="experiment"] #graph, body[data-active-tab="experiment"] #traffic-panel,
-  body[data-active-tab="experiment"] #detail, body[data-active-tab="experiment"] #topology-controls,
-  body[data-active-tab="experiment"] #right-panel, body[data-active-tab="experiment"] #edge-detail-panel,
   body[data-active-tab="config"] #graph, body[data-active-tab="config"] #traffic-panel,
   body[data-active-tab="config"] #detail, body[data-active-tab="config"] #topology-controls,
   body[data-active-tab="config"] #right-panel, body[data-active-tab="config"] #edge-detail-panel { display: none; }
   body[data-active-tab="delivery"] #delivery-panel,
-  body[data-active-tab="experiment"] #experiment-panel,
   body[data-active-tab="mission"] #mission-panel,
   body[data-active-tab="config"] #config-panel { display: block; }
   .config-content {
@@ -580,11 +575,17 @@
                            margin: 0; font-size: 12px; }
   .experiment-current dt { color: #8a94a6; }
   .experiment-current dd { margin: 0; color: #e6e8eb; }
-  .experiment-config { margin-bottom: 16px; }
+  .radio-config-popover { position: fixed; left: 16px; top: calc(var(--workspace-top, 92px) + 6px);
+                          width: min(620px, calc(100vw - 32px)); max-height: min(70vh, 560px);
+                          overflow: auto; background: #141922; border: 1px solid #33465d;
+                          border-radius: 8px; padding: 14px 16px; box-sizing: border-box;
+                          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); z-index: 60; }
+  .radio-config-popover[hidden] { display: none; }
+  .experiment-config { margin-bottom: 0; }
   .experiment-config h2 { margin: 0 0 8px; font-size: 14px; }
-  .experiment-config p { color: #a7b0c0; font-size: 12px; line-height: 1.5; }
+  .experiment-config p { color: #a7b0c0; font-size: 12px; line-height: 1.5; margin: 8px 0; }
   .experiment-config-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-                            gap: 12px 20px; margin: 16px 0; font-size: 12px; }
+                            gap: 10px 16px; margin: 12px 0; font-size: 12px; }
   .experiment-config-grid dt { color: #8a94a6; margin-bottom: 5px; }
   .experiment-config-grid dd { margin: 0; color: #e6e8eb; overflow-wrap: anywhere; }
   .experiment-config-grid[hidden] { display: none; }
@@ -618,9 +619,6 @@
   #edge-detail-panel, #detail { top: calc(var(--workspace-top, 52px) + 8px);
     max-height: calc(100vh - var(--workspace-top, 52px) - var(--mesh-bottom-inset, 27px) - 24px); }
   .delivery-sidebar { max-height: calc(100vh - var(--workspace-top, 52px) - 48px); }
-  #experiment-panel .experiment-card { margin-bottom: 12px; }
-  #experiment-panel summary { cursor: pointer; font-weight: 600; }
-  #experiment-history { max-height: 140px; overflow: auto; line-height: 1.7; }
   @media (max-width: 850px) {
     .network-summary { flex-wrap: wrap; gap: 5px; }
     #emane-widget-pill { max-width: 100%; }

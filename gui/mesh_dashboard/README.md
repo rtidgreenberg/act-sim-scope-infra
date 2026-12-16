@@ -157,8 +157,11 @@ values rather than claiming fleet-wide runtime introspection. Compiled router
 timers absent from the configuration/telemetry (heartbeat publication cadence
 and dead-peer roster retention) explicitly show **Not reported**, not guessed
 defaults. Missing configuration and request errors are visible in the tab.
-**Network conditions** stays visible on Graph, Mission, Delivery and Network Lab.
-On Graph, the same toolbar includes the chart, health legend and team filters.
+**Network conditions** stays visible on Graph, Mission, and Delivery, with a
+**Radio config** popup showing the read-only EMANE runtime radio parameters.
+On Graph, the same toolbar includes the health legend and team filters, while
+the chart selector stays docked at the bottom of the graph (defaulting to WAN
+Traffic).
 The solid and dashed lines beside Direct and Relayed are the link-style key.
 Select an edge, a single boat (boat to control), or a Delivery link. Expand
 **Adjust**, check direction, choose a preset, then **Apply changes**. Presets
@@ -171,7 +174,6 @@ WAN delivery, not application delivery. On the Delivery link chart, amber
 and green markers indicate changes and restorations observed by this browser.
 Legend arrows compare the last reading before the latest change with the latest
 available reading. Rolling windows can include traffic from both conditions.
-Network Lab lists the last 100 observed changes since page load.
 
 For a multi-platform walkthrough, start with the direct peer count in the
 header. In Delivery, **By Channel** starts with High_Periodic and puts the
@@ -181,7 +183,7 @@ idle channels** to see inactive channels. Selecting boats in Mission enables
 **Mission selection** in Delivery, limiting links to those boats; clear it to
 compare the entire fleet. Mission counts current positions
 separately from router presence: a reachable router may have no position data.
-Network Lab models effects such as loss, not the source of interference.
+EMANE CommEffect models link effects such as loss and delay, not the source of interference.
 
 ### WAN Wire Delivery
 
@@ -262,7 +264,7 @@ as though they had already been deployed. `GET /api/delivery_config` exposes thi
 startup configuration snapshot. Capture diagnostics remain fleet-wide and are
 labeled separately from the filtered table.
 
-The **Network Lab** tab includes a read-only **Advanced radio configuration** panel.
+The **Network conditions** bar includes a read-only **Radio config** popup.
 `GET /api/emane_configuration` runs a local `emanesh ... get config <nem> all`
 query, with a three-second timeout and a five-second cache, off the HTTP event
 loop. It shows the dashboard observer's NEM explicitly; other nodes may differ.

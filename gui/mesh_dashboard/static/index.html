@@ -16,15 +16,14 @@ to use the software.
 <head>
 <meta charset="utf-8">
 <title>Connext ACT</title>
-<link rel="stylesheet" href="dashboard.css?v=20261215-fleet-2">
+<link rel="stylesheet" href="dashboard.css?v=20261216-radio-popup">
 </head>
 <body>
 <div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh">ACT</span></div>
 <nav id="app-tabs" aria-label="Operator workspace">
-  <button type="button" data-tab="mesh" aria-selected="true">Graph</button>
-  <button type="button" data-tab="mission" aria-selected="false">Mission</button>
+  <button type="button" data-tab="mission" aria-selected="true">Mission</button>
+  <button type="button" data-tab="mesh" aria-selected="false">Graph</button>
   <button type="button" data-tab="delivery" aria-selected="false">Delivery</button>
-  <button type="button" data-tab="experiment" aria-selected="false">Network Lab</button>
   <button type="button" data-tab="config" aria-selected="false">Config</button>
   <span id="peer-summary" title="Last reported router presence, not application delivery"></span>
   <span id="transport-badge" data-state="connecting">Connecting…</span>
@@ -33,19 +32,12 @@ to use the software.
     <div class="network-summary">
       <strong>Network conditions</strong>
       <button type="button" id="emane-widget-pill" class="emane-widget-pill" data-state="unavailable" aria-expanded="false" aria-controls="emane-widget-popover">Checking EMANE…</button>
+      <button type="button" id="radio-config-btn" class="emane-widget-btn" aria-expanded="false" aria-controls="radio-config-popover" title="View read-only EMANE radio configuration">Radio config</button>
       <span id="network-focus"></span>
       <button type="button" id="emane-widget-quick-reset" class="emane-widget-quick-reset" hidden>Restore link</button>
       <div id="topology-controls">
         <label><input id="toggle-direct-links" type="checkbox" checked><span class="legend-line" style="background:#8a94a6"></span>Direct</label>
         <label><input id="toggle-relayed-links" type="checkbox" checked><span class="legend-line dashed" style="border-color:#8a94a6"></span>Relayed</label>
-        <label>Chart
-          <select id="bottom-chart-select" aria-label="Bottom chart view">
-            <option value="none" selected>Hidden</option>
-            <option value="delivery">Channel Delivery (%)</option>
-            <option value="recovery">Recovery Time (ms)</option>
-            <option value="traffic">WAN Traffic (kbps)</option>
-          </select>
-        </label>
         <div id="legend">
           <span><i style="background:#75c991"></i> Healthy</span>
           <span><i style="background:#e0b84d"></i> Low degradation</span>
@@ -94,6 +86,23 @@ to use the software.
         <div id="emane-widget-active-list" class="emane-widget-active-list"></div>
       </div>
     </div>
+    <div id="radio-config-popover" class="radio-config-popover experiment-config" role="dialog" aria-label="Advanced radio configuration (read-only)" hidden>
+      <div class="emane-widget-header">
+        <strong>Advanced radio configuration (read-only)</strong>
+        <button type="button" id="radio-config-close" class="emane-widget-btn" aria-label="Close radio configuration">×</button>
+      </div>
+      <p id="experiment-config-status" role="status">Reading runtime configuration...</p>
+      <dl id="experiment-config-values" class="experiment-config-grid" hidden></dl>
+      <p>Rates are configured per radio/NEM, not a shared whole-mesh cap or measured application goodput.
+        RF channel width (MHz) is separate from data rate (Mbps). The RF Pipe/CommEffect rig is a
+        simplified constrained link, not a calibrated Silvus/Persistent MIMO, contention, or multi-hop model.
+        Commanded path impairments are shown separately in the bar above.</p>
+      <details id="experiment-config-details" hidden>
+        <summary>All runtime parameters (native EMANE units)</summary>
+        <table><thead><tr><th>Component</th><th>Parameter</th><th>Value</th></tr></thead>
+          <tbody id="experiment-config-parameters"></tbody></table>
+      </details>
+    </div>
   </div>
 <div id="statusbar" role="status" aria-live="polite"><span id="status-text">connecting…</span></div>
 <div id="detail"></div>
@@ -112,7 +121,22 @@ to use the software.
     <div id="activity-log"><div class="activity-empty">Click a link to inspect its activity.</div></div>
   </div>
 </section>
-<div id="traffic-panel" hidden></div>
+<div id="traffic-panel">
+  <div class="tp-toolbar">
+    <label class="tp-chart-picker">Chart
+      <select id="bottom-chart-select" aria-label="Bottom chart view">
+        <option value="traffic" selected>WAN Traffic (kbps)</option>
+        <option value="delivery">Channel Delivery (%)</option>
+        <option value="recovery">Recovery Time (ms)</option>
+        <option value="none">Hidden</option>
+      </select>
+    </label>
+    <div class="tp-toolbar-right">
+      <select class="tp-scope-select" aria-label="Filter chart by link" hidden><option value="all">All links</option></select>
+      <button type="button" class="tp-close" title="Hide chart" aria-label="Hide chart">×</button>
+    </div>
+  </div>
+</div>
 <div id="graph"></div>
 <main id="config-panel" class="workspace-panel" aria-labelledby="config-title">
   <div class="config-content">
@@ -318,82 +342,6 @@ to use the software.
   </div>
   </div>
 </main>
-<main id="experiment-panel" class="workspace-panel">
-  <div class="experiment-heading"><h1>Network Lab · EMANE</h1><span id="experiment-state" class="experiment-state">Checking controller…</span></div>
-  <section class="experiment-card experiment-current">
-    <h2>What changes when one link loses packets?</h2>
-    <p><strong>1. Baseline</strong> · In Delivery, compare High_Periodic across platforms. Pick a direction with traffic.</p>
-    <p><strong>2. Change one path</strong> · Adjust → Lossy → Apply changes. This simulates packet loss, not its cause. Compare the selected direction with the others.</p>
-    <p><strong>3. Check recovery</strong> · Compare Reliable and Best Effort on that link, then restore it. Allow the 30-second window to roll forward. Check Mission for fresh positions.</p>
-    <dl>
-      <dt>Commanded path</dt><dd id="experiment-current-path">Checking…</dd>
-      <dt>Applied impairment</dt><dd id="experiment-current-pathloss">-</dd>
-      <dt>Last active command</dt><dd id="experiment-current-updated">-</dd>
-      <dt>Observed network</dt><dd id="experiment-current-network">Waiting for EMANE counters</dd>
-    </dl>
-    <h3>Changes observed in this session</h3>
-    <div id="experiment-history">No changes observed yet.</div>
-  </section>
-  <details class="experiment-card experiment-config">
-    <summary>Advanced radio configuration (read-only)</summary>
-    <p id="experiment-config-status" role="status">Reading runtime configuration...</p>
-    <dl id="experiment-config-values" class="experiment-config-grid" hidden></dl>
-    <p>Rates are configured per radio/NEM, not a shared whole-mesh cap or measured application goodput.
-      RF channel width (MHz) is separate from data rate (Mbps). The RF Pipe/CommEffect rig is a
-      simplified constrained link, not a calibrated Silvus/Persistent MIMO, contention, or multi-hop model.
-      Commanded path impairments are shown separately above.</p>
-    <details id="experiment-config-details" hidden>
-      <summary>All runtime parameters (native EMANE units)</summary>
-      <table><thead><tr><th>Component</th><th>Parameter</th><th>Value</th></tr></thead>
-        <tbody id="experiment-config-parameters"></tbody></table>
-    </details>
-  </details>
-  <details id="advanced-controls" class="experiment-card">
-    <summary>Advanced controls · CommEffect and RF pathloss</summary>
-    <div class="experiment-grid">
-      <label class="experiment-field">Source node
-        <select id="experiment-source"><option>Platform_30</option></select>
-      </label>
-      <label class="experiment-field">Destination node
-        <select id="experiment-destination"><option>Control_20</option></select>
-      </label>
-      <label class="experiment-field">Direction
-        <select id="experiment-direction"><option value="bidirectional">Both directions</option><option value="forward">Source to destination</option><option value="reverse">Destination to source</option></select>
-      </label>
-      <label class="experiment-field">Impairment
-        <select id="experiment-kind"><option value="commeffect">CommEffect</option><option value="pathloss">Pathloss</option></select>
-      </label>
-      <label class="experiment-field experiment-pathloss-field">Pathloss dB
-        <input id="experiment-pathloss" type="number" value="100" min="0" max="200">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Latency ms
-        <input id="experiment-latency" type="number" value="0" min="0" max="60000">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Jitter ms
-        <input id="experiment-jitter" type="number" value="0" min="0" max="60000">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Unicast bps
-        <input id="experiment-unicast" type="number" value="0" min="0" max="1000000000">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Broadcast bps
-        <input id="experiment-broadcast" type="number" value="0" min="0" max="1000000000">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Loss %
-        <input id="experiment-loss" type="number" value="0" min="0" max="100" step="0.1">
-      </label>
-      <label class="experiment-field experiment-commeffect-field">Duplicate %
-        <input id="experiment-duplicate" type="number" value="0" min="0" max="100" step="0.1">
-      </label>
-      <label class="experiment-field">Duration
-        <input disabled value="Until reset">
-      </label>
-    </div>
-    <div class="experiment-actions">
-      <button id="experiment-apply" type="button" disabled>Apply impairment</button>
-      <button id="experiment-reset" type="button" disabled>Restore all links</button>
-    </div>
-  </details>
-</main>
 <main id="mission-panel" class="workspace-panel">
   <section class="mission-scenario-bar" aria-label="Scenario controller">
     <strong>Scenario</strong>
@@ -443,9 +391,9 @@ to use the software.
 <script src="vendor/vis-network.min.js"></script>
 <script src="traffic_rates.js?v=20261214-license"></script>
 <script src="platform_restart.js?v=20261214-license"></script>
-  <script src="mesh_graph.js?v=20261215-fleet"></script>
-<script src="traffic_chart.js?v=20261215-fleet"></script>
-  <script src="operator_tabs.js?v=20261215-fleet-2"></script>
+  <script src="mesh_graph.js?v=20261216-mission-first"></script>
+<script src="traffic_chart.js?v=20261216-mission-first"></script>
+  <script src="operator_tabs.js?v=20261216-mission-first"></script>
 <script src="config_tab.js?v=20261214-license"></script>
 <script src="mission_map.js?v=20261214-license"></script>
   <script src="mission.js?v=20261215-fleet"></script>

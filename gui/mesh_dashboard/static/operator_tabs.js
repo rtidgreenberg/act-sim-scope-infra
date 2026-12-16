@@ -55,26 +55,11 @@
   const deliveryUrl = `${location.protocol}//${location.host}/api/delivery_stats`;
   const websocketUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
   const DELIVERY_REFRESH_MS = 1000;
-  const experimentState = document.getElementById("experiment-state");
-  const experimentSource = document.getElementById("experiment-source");
-  const experimentDestination = document.getElementById("experiment-destination");
-  const experimentDirection = document.getElementById("experiment-direction");
-  const experimentKind = document.getElementById("experiment-kind");
-  const experimentPathloss = document.getElementById("experiment-pathloss");
-  const experimentLatency = document.getElementById("experiment-latency");
-  const experimentJitter = document.getElementById("experiment-jitter");
-  const experimentUnicast = document.getElementById("experiment-unicast");
-  const experimentBroadcast = document.getElementById("experiment-broadcast");
-  const experimentLoss = document.getElementById("experiment-loss");
-  const experimentDuplicate = document.getElementById("experiment-duplicate");
-  const experimentApply = document.getElementById("experiment-apply");
-  const experimentReset = document.getElementById("experiment-reset");
-  const experimentCurrentPath = document.getElementById("experiment-current-path");
-  const experimentCurrentPathloss = document.getElementById("experiment-current-pathloss");
-  const experimentCurrentUpdated = document.getElementById("experiment-current-updated");
-  const experimentCurrentNetwork = document.getElementById("experiment-current-network");
   const emaneWidget = document.getElementById("emane-widget");
   const emaneWidgetPill = document.getElementById("emane-widget-pill");
+  const radioConfigBtn = document.getElementById("radio-config-btn");
+  const radioConfigPopover = document.getElementById("radio-config-popover");
+  const radioConfigClose = document.getElementById("radio-config-close");
   const emaneWidgetQuickReset = document.getElementById("emane-widget-quick-reset");
   const emaneWidgetPopover = document.getElementById("emane-widget-popover");
   const emaneWidgetClose = document.getElementById("emane-widget-close");
@@ -96,7 +81,6 @@
   const configurationDetails = document.getElementById("experiment-config-details");
   const configurationParameters = document.getElementById("experiment-config-parameters");
   let configurationRequestVersion = 0;
-  const EXPERIMENT_REFRESH_MS = 2000;
   let experimentRequestVersion = 0;
   let writing = false;
   let selectedPath = "";
@@ -110,15 +94,8 @@
   let missionContext = { selected: [], platforms: [], team: null };
   let missionSelectionKey = "";
   const teamNames = { TEAM_A: "Alpha", TEAM_B: "Bravo", TEAM_C: "Reserve", "": "Unassigned" };
-  const experimentMissionLabel = document.createElement("span");
-  experimentMissionLabel.className = "mission-instructions";
-  experimentSource.parentElement.parentElement.appendChild(experimentMissionLabel);
   window.addEventListener("act-mission-state", (event) => {
     missionContext = event.detail;
-    const label = missionContext.selected.length
-      ? `Mission selection: ${teamNames[missionContext.team] || "Boats"} · ${missionContext.selected.join(", ")}`
-      : "";
-    experimentMissionLabel.textContent = label;
     const key = `${missionContext.team}|${[...missionContext.selected].sort().join(",")}`;
     if (key !== missionSelectionKey) {
       missionSelectionKey = key;
@@ -682,7 +659,6 @@
       refreshDelivery();
       refreshExperimentController();
     }
-    if (name === "experiment") refreshExperimentController();
     window.dispatchEvent(new CustomEvent("act-workspace-change", { detail: { name } }));
   }
 
@@ -694,21 +670,6 @@
   }
 
   function setExperimentEnabled(enabled, unavailableReason) {
-    experimentApply.disabled = !enabled;
-    experimentReset.disabled = !enabled;
-    experimentSource.disabled = !enabled;
-    experimentDestination.disabled = !enabled;
-    experimentDirection.disabled = !enabled;
-    experimentKind.disabled = !enabled;
-    experimentPathloss.disabled = !enabled;
-    experimentLatency.disabled = !enabled;
-    experimentJitter.disabled = !enabled;
-    experimentUnicast.disabled = !enabled;
-    experimentBroadcast.disabled = !enabled;
-    experimentLoss.disabled = !enabled;
-    experimentDuplicate.disabled = !enabled;
-    experimentState.textContent = enabled ? "Controller ready" : (unavailableReason || "Controller unavailable");
-    experimentState.classList.toggle("ready", enabled);
     emaneControllerAvailable = enabled;
     emaneWidgetApply.disabled = !enabled || !draft || emaneWidgetSrc.value === emaneWidgetDst.value;
     emaneWidgetResetAll.disabled = !enabled;
@@ -837,7 +798,7 @@
       }
     }
     const sorted = [...nodes].sort();
-    for (const select of [experimentSource, experimentDestination, emaneWidgetSrc, emaneWidgetDst]) {
+    for (const select of [emaneWidgetSrc, emaneWidgetDst]) {
       const prev = select.value;
       select.replaceChildren();
       for (const node of sorted) {
@@ -861,12 +822,11 @@
       return;
     }
     selectedPath = linkKey(src, dst);
-    for (const [select, node] of [[emaneWidgetSrc, src], [experimentSource, src],
-      [emaneWidgetDst, dst], [experimentDestination, dst]]) {
+    for (const [select, node] of [[emaneWidgetSrc, src], [emaneWidgetDst, dst]]) {
       if (![...select.options].some(option => option.value === node)) select.add(new Option(node, node));
       select.value = node;
     }
-    emaneWidgetDir.value = experimentDirection.value = direction;
+    emaneWidgetDir.value = direction;
     networkFocus.textContent = `Selected: ${src} ${direction === "forward" ? "→" : "↔"} ${dst}`;
     draft = false;
     emaneWidgetApply.disabled = true;
@@ -959,7 +919,7 @@
     writing = true;
     ++experimentRequestVersion;
     emaneWidgetPopover.inert = true;
-    emaneWidgetQuickReset.disabled = experimentApply.disabled = experimentReset.disabled = true;
+    emaneWidgetQuickReset.disabled = true;
     emaneWidgetStatus.textContent = "Applying…";
     try {
       const resp = await fetch(controllerUrl, {
@@ -977,10 +937,8 @@
         renderDelivery(latestSnapshot);
       }
       emaneWidgetStatus.textContent = okMessage;
-      experimentState.textContent = okMessage;
     } catch (err) {
       emaneWidgetStatus.textContent = `Error: ${err.message}`;
-      experimentState.textContent = emaneWidgetStatus.textContent;
       showEditor(true);
       setExperimentEnabled(emaneControllerAvailable, err.message);
     } finally {
@@ -1003,11 +961,6 @@
         changes.unshift({ path, t: Date.now(), action: conditions.has(path) ? "Applied" : "Restored", values: conditions.get(path) });
       }
       changes.splice(100);
-      if (changes.length) document.getElementById("experiment-history").replaceChildren(...changes.map(change => {
-        const row = document.createElement("div");
-        row.textContent = `${new Date(change.t).toLocaleTimeString()} · ${change.action} · ${change.path.replace(" -> ", " → ")} ${change.values || ""}`;
-        return row;
-      }));
     }
     previousConditions = conditions;
     window.dispatchEvent(new CustomEvent("act-network-state", { detail: conditions }));
@@ -1017,67 +970,7 @@
       recordEmaneHistory(latestSnapshot?.rows || [], Date.now());
       renderImpairmentPill(deliveryLinkSelect.value);
     }
-    if (impairments.length > 0) {
-      experimentCurrentPath.textContent = impairments
-        .map((impairment) => `${impairment.source} -> ${impairment.destination}`)
-        .join("; ");
-      experimentCurrentPathloss.textContent = impairments
-        .map((impairment) => impairment.kind === "commeffect"
-          ? `${impairment.source} -> ${impairment.destination}: latency ${Number(impairment.latency_ms).toFixed(1)} ms, jitter ${Number(impairment.jitter_ms).toFixed(1)} ms, unicast ${impairment.unicast_bps} bps, broadcast ${impairment.broadcast_bps} bps, loss ${Number(impairment.loss_percent).toFixed(1)}%, duplicate ${Number(impairment.duplicate_percent).toFixed(1)}%`
-          : `${impairment.source} -> ${impairment.destination}: ${Number(impairment.pathloss_db).toFixed(1)} dB`)
-        .join("; ");
-      experimentCurrentUpdated.textContent = new Date(Math.max(...impairments.map((impairment) => impairment.updated_at || 0))).toLocaleTimeString();
-    } else {
-      experimentCurrentPath.textContent = "No impairment command recorded";
-      experimentCurrentPathloss.textContent = "-";
-      experimentCurrentUpdated.textContent = "-";
-    }
-    const observed = status.observed_network;
-    experimentCurrentNetwork.textContent = observed && !observed.stale
-      ? `MAC, ${observed.contributors.length} nodes${observed.complete ? "" : " (partial)"}: TX ${observed.mac_tx_packets_per_second.toFixed(1)} pkt/s, RX ${observed.mac_rx_packets_per_second.toFixed(1)} pkt/s, drops ${(observed.mac_rx_drops_per_second + observed.mac_tx_drops_per_second).toFixed(1)}/s`
-      : "Waiting for EMANE counters";
   }
-
-  function sendExperiment(pathlossDb) {
-    const kind = experimentKind.value;
-    const source = experimentSource.value;
-    const destination = experimentDestination.value;
-    const body = {
-      kind,
-      source,
-      destination,
-      direction: experimentDirection.value,
-      pathloss_db: pathlossDb,
-      latency_ms: Number(experimentLatency.value),
-      jitter_ms: Number(experimentJitter.value),
-      unicast_bps: Number(experimentUnicast.value),
-      broadcast_bps: Number(experimentBroadcast.value),
-      loss_percent: Number(experimentLoss.value),
-      duplicate_percent: Number(experimentDuplicate.value),
-    };
-    if (source === destination) {
-      experimentState.textContent = "Choose two different nodes.";
-      return;
-    }
-    if (body.direction === "reverse") selectPath(destination, source);
-    else selectPath(source, destination, body.direction);
-    postWidgetImpairment(body, "Advanced settings submitted.");
-  }
-
-  function updateExperimentKindFields() {
-    const isCommEffect = experimentKind.value === "commeffect";
-    for (const element of document.querySelectorAll(".experiment-commeffect-field")) {
-      element.hidden = !isCommEffect;
-    }
-    for (const element of document.querySelectorAll(".experiment-pathloss-field")) {
-      element.hidden = isCommEffect;
-    }
-  }
-
-  experimentApply.addEventListener("click", () => {
-    sendExperiment(Number(experimentPathloss.value));
-  });
-  experimentKind.addEventListener("change", updateExperimentKindFields);
 
   for (const tab of tabs) {
     tab.addEventListener("click", () => selectTab(tab.dataset.tab));
@@ -1107,12 +1000,29 @@
     if (document.body.dataset.activeTab === "delivery") renderDelivery(latestSnapshot);
   });
   function showEditor(opening) {
+    if (opening) showRadioConfig(false);
     emaneWidgetPopover.hidden = !opening;
     emaneWidgetPill.setAttribute("aria-expanded", String(opening));
     if (opening) refreshExperimentController();
   }
+  function showRadioConfig(opening) {
+    if (!radioConfigPopover || !radioConfigBtn) return;
+    if (opening && !emaneWidgetPopover.hidden) {
+      emaneWidgetPopover.hidden = true;
+      emaneWidgetPill.setAttribute("aria-expanded", "false");
+    }
+    radioConfigPopover.hidden = !opening;
+    radioConfigBtn.setAttribute("aria-expanded", String(opening));
+    if (opening) refreshExperimentConfiguration();
+  }
   emaneWidgetPill.addEventListener("click", () => showEditor(emaneWidgetPopover.hidden));
   emaneWidgetClose.addEventListener("click", () => showEditor(false));
+  if (radioConfigBtn) {
+    radioConfigBtn.addEventListener("click", () => showRadioConfig(radioConfigPopover.hidden));
+  }
+  if (radioConfigClose) {
+    radioConfigClose.addEventListener("click", () => showRadioConfig(false));
+  }
   window.addEventListener("act-select-link", ({detail}) => {
     selectPath(detail.source, detail.destination);
     if (detail.edit) showEditor(true);
@@ -1126,19 +1036,22 @@
     });
   }
   emaneWidgetDir.addEventListener("change", () => {
-    experimentDirection.value = emaneWidgetDir.value;
     networkFocus.textContent = `Selected: ${emaneWidgetSrc.value} ${emaneWidgetDir.value === "forward" ? "→" : "↔"} ${emaneWidgetDst.value}`;
     renderEmaneWidget(latestImpairments);
   });
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !emaneWidgetPopover.hidden) {
-      showEditor(false);
-      emaneWidgetPill.focus();
+    if (event.key === "Escape") {
+      if (!emaneWidgetPopover.hidden) {
+        showEditor(false);
+        emaneWidgetPill.focus();
+      } else if (radioConfigPopover && !radioConfigPopover.hidden) {
+        showRadioConfig(false);
+        radioConfigBtn.focus();
+      }
     }
   });
   const handleResetAll = () => postWidgetImpairment({ reset_all: true }, "All configured impairments removed.");
   emaneWidgetResetAll.addEventListener("click", handleResetAll);
-  experimentReset.addEventListener("click", handleResetAll);
   function applyProfile(loss, latency, kbps) {
     const isClean = loss === 0 && latency === 0 && kbps === 0;
     postWidgetImpairment({
@@ -1185,8 +1098,7 @@
     });
   }
 
-  selectTab("mesh");
-  updateExperimentKindFields();
+  selectTab("mission");
   refreshExperimentController();
 
   function connectDeliverySocket() {
