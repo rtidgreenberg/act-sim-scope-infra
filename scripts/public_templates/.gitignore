@@ -1,0 +1,23 @@
+# Build outputs
+router/build/
+build/
+*.o
+*.so
+*.a
+
+# Python caches & test state
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Runtime logs, captures, and generated EMANE workdirs
+debug/
+
+# Local RTI license files (never commit)
+rti_license.dat
+*.lic
+
+# OS / Editor
+.DS_Store
+*.swp
+.vscode/

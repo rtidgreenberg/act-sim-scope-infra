@@ -1,0 +1,93 @@
+# RTI Connext ACT — Autonomous Collaborative Teaming Reference Architecture
+
+A runnable reference implementation of **RTI Connext DDS 7.7** + **RTI Routing Service**
+operating a multi-platform autonomous fleet over constrained, lossy **EMANE** RF mesh links.
+
+## What Is Included
+
+| Directory | Purpose |
+| --- | --- |
+| [`router/`](router/) | Zero-schema C++11 RTI Routing Service processor plugin (`libact_gateway_processor.so`), single static [`gateway.xml`](router/config/gateway.xml), and tests |
+| [`example/`](example/) | Reference ACT datamodel (`ActTypes.idl`), externalized QoS (`act_qos_profiles.xml`), platform/C2 simulators, local gateway orchestrators, EMANE mesh launcher, and tests |
+| [`gui/mesh_dashboard/`](gui/mesh_dashboard/) | Live 4-tab operator dashboard (**Mission · Graph · Delivery · Config**) with persistent EMANE link controls and passive RTPS wire delivery accounting |
+| [`docker/connext-7.7/`](docker/connext-7.7/) | Ubuntu 22.04 container image with RTI Connext DDS 7.7.0, `rti.connext==7.7.0`, and EMANE |
+| [`docs/slides/`](docs/slides/) | Connext ACT overview presentation (`connext-act-overview.{md,pdf,pptx}`) |
+
+## Architecture Highlights
+
+- **Zero-schema WAN gateway:** Routing Service `<auto_topic_route>` discovers local LAN DDS topics automatically and multiplexes them onto 6 shared ZLIB-compressed IPv6 WAN channels (`High`/`Low` × `Event`/`State`/`Periodic`).
+- **Dynamic LAN control:** Local C2 and platform orchestrators adjust team partitions, topic priorities, and per-source subscriptions at runtime via the LAN-only `GatewayControl` Request-Reply RPC service.
+- **Native Routing Service CLI logging:** Controlled directly via `rtiroutingservice -verbosity <service>[:<dds>]`, `-logFormat`, and `-logFile` (`ROUTER_VERBOSITY`, default `WARN:ERROR`).
+- **Live degraded-link experimentation:** Apply directional CommEffect packet loss, latency, and bandwidth caps through EMANE and observe Connext Reliable recovery vs. Best Effort behavior across all 4 dashboard tabs.
+
+---
+
+## Quickstart: Launch a 6-Platform EMANE Mesh + Dashboard
+
+### Prerequisites
+- Linux host with **Docker** (`docker compose`)
+- An **RTI Connext DDS 7.7.0 license file** (`rti_license.dat`) in any local directory
+
+No host Connext SDK, CMake, C++ compiler, or Python packages are required — everything builds and runs inside containers.
+
+### Launch (builds automatically on first run)
+```bash
+# 1. Point to the directory containing your rti_license.dat
+export CONNEXT_SHARED_DIR=/path/to/dir/containing/rti_license.dat
+
+# 2. Launch 6 platforms over EMANE + the live dashboard
+bash example/scripts/run_mesh.sh up --emane --platforms 6 --with-dashboard
+```
+
+On first run, `run_mesh.sh` automatically builds the `connext:7.7.0` Docker image and compiles `router/build/libact_gateway_processor.so` inside the container, then starts `Control_20` + `Platform_30`–`Platform_35`.
+
+Open **`http://localhost:8080/`** in your browser:
+- **Mission** (default tab) — assign boats (`Platform_30`–`Platform_35`) to teams, reveal targets, validate water routes, launch/RTB/cancel missions, and compare router reachability vs. position freshness.
+- **Graph** — inspect live mesh topology, link degradation health, per-node requested topics, and the bottom-docked **WAN Traffic / Delivery / Recovery** chart.
+- **Delivery** — compare **By Link** and **By Channel** passive RTPS delivery rates and Reliable recovery times across the 6 WAN channels.
+- **Config** — inspect/edit topic-to-channel mappings, validate XML & QoS, publish link degradation thresholds, and export runnable gateway bundles.
+- **Network conditions bar** (persistent on Mission, Graph, Delivery) — inject directional EMANE CommEffect loss/latency/bandwidth limits on any link and inspect read-only runtime radio parameters via **Radio config**.
+
+### Tear down
+```bash
+bash example/scripts/run_mesh.sh down --emane
+```
+
+*(Optional: to rebuild the container image or C++ gateway plugin manually later, run `docker compose -f docker/connext-7.7/compose.yaml build` or `rm -rf router/build` before launching.)*
+
+---
+
+## Running the Test Suite
+
+### C++ gateway unit tests + Python backend & Routing Service E2E tests
+```bash
+docker run --rm --network host \
+  -v "$PWD":/workspace:ro \
+  -v "$PWD/debug":/workspace/debug \
+  -v "$CONNEXT_SHARED_DIR":/shared:ro \
+  -w /workspace \
+  -e NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0 \
+  -e RTI_LICENSE_FILE=/shared/rti_license.dat \
+  -e PYTHONDONTWRITEBYTECODE=1 \
+  connext:7.7.0 sh -lc '
+    (cd router/build && ctest --output-on-failure) &&
+    python3 -m unittest discover -s router/tests -v &&
+    python3 -m unittest discover -s example/tests -v &&
+    python3 -m unittest discover -s gui/mesh_dashboard/tests -v
+  '
+```
+
+### Live browser UI & Mission E2E tests (against a running 5- or 6-platform mesh)
+```bash
+ACT_UI_E2E=1 python3 -m unittest -v gui.mesh_dashboard.tests.test_ui_e2e
+MISSION_DASHBOARD_URL=http://127.0.0.1:8080 MISSION_PLATFORM_COUNT=6 \
+  python3 -m pytest -v -p no:cacheprovider gui/mesh_dashboard/tests/test_mission_workflow.py
+```
+
+## Standalone Gateway Usage
+
+See [`router/README.md`](router/README.md) for running the zero-schema gateway standalone against your own LAN DDS topics without EMANE or the example simulators.
+
+## License
+
+Copyright (c) 2026 Real-Time Innovations, Inc. See [`LICENSE`](LICENSE) for license terms and third-party notices.
