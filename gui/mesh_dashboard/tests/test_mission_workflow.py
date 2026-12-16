@@ -307,17 +307,15 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
         row["source"] == node and row["recipient"] == "Control_20"
         and row["coverage_complete"] and row["percentage_ready"]
         for row in get(page, "/api/delivery_stats")["rows"]), timeout=45)
-    page.locator('[data-tab="experiment"]').click()
-    page.locator("#advanced-controls summary").click()
-    wait_for(page, lambda: not page.locator("#experiment-apply").is_disabled())
-    page.locator("#experiment-source").select_option(node)
-    page.locator("#experiment-destination").select_option("Control_20")
-    page.locator("#experiment-direction").select_option("forward")
-    page.locator("#experiment-kind").select_option("commeffect")
-    page.locator("#experiment-latency").fill("0")
-    page.locator("#experiment-loss").fill("100")
+    if page.locator("#emane-widget-popover").is_hidden():
+        page.locator("#emane-widget-pill").click()
+    page.locator("#emane-widget-src").select_option(node)
+    page.locator("#emane-widget-dst").select_option("Control_20")
+    page.locator("#emane-widget-dir").select_option("forward")
+    page.locator("#emane-widget-latency").fill("0")
+    page.locator("#emane-widget-loss").fill("100")
     try:
-        page.locator("#experiment-apply").click()
+        page.locator("#emane-widget-apply").click()
         wait_for(page, lambda: bool(get(page, "/api/emane_controller")["impairments"]))
         # Reverse-path cancellation arrives, but its ack and terminal reports cannot return.
         response = page.request.post("/api/mission_commands", data={
@@ -339,11 +337,13 @@ def test_wire_blackout_and_init_terminal_recovery(live_mission_dashboard):
                    and row["topic"] == wan_topic("PlatformStatus") and row["percentage_ready"]
                    and row["lost"] == 0 for row in snapshot["rows"])
         assert topic_sample(page, node, "PlatformMissionStatus").get("mission_phase") != "CANCELLED"
-        page.locator("#experiment-reset").click()
+        page.locator("#emane-widget-reset-all").click()
         wait_for(page, lambda: not get(page, "/api/emane_controller")["impairments"])
     finally:
         response = page.request.post("/api/emane_controller", data={"reset_all": True})
         assert response.ok, response.text()
+        if page.locator("#emane-widget-popover").is_visible():
+            page.locator("#emane-widget-close").click()
     recovered = wait_for(page, lambda: (
         status if (status := topic_sample(page, node, "PlatformStatus"))
         .get("mission_phase") == "CANCELLED" and status.get("mission_id") == mission_id else None))
@@ -396,7 +396,7 @@ def test_automatic_reporting_and_independent_target_toggles(live_mission_dashboa
                 })
                 assert response.ok, response.text()
     wait_for(page, lambda: all(reports_observed(page, p, "Idle") for p in platforms))
-    assert page.locator('script[src="mesh_graph.js?v=20261215-fleet"]').count() == 1
+    assert page.locator('script[src="mesh_graph.js?v=20261216-mission-first"]').count() == 1
     assert get(page, "/api/system_config")["format"] == "routing_service_xml"
     page.locator('[data-tab="config"]').click()
     page.wait_for_function(
@@ -561,18 +561,18 @@ def test_drag_team_validate_go_and_cross_tab_dds(live_mission_dashboard):
     wait_for(page, lambda: any(row["topic"] == wan_topic("PlatformCommandAck") and row["recipient"] == "Control_20" and
                               row["source"] in ("Platform_30", "Platform_31") and
                               row["sent"] > 0 and row["received"] > 0 for row in get(page, "/api/delivery_stats")["rows"]))
-    page.locator('[data-tab="experiment"]').click()
-    page.locator("#advanced-controls summary").click()
-    assert page.locator("#experiment-source").input_value() in ("Platform_30", "Platform_31")
-    page.wait_for_function("document.querySelector('#experiment-source option:checked').textContent.includes('Alpha')")
-    assert "Alpha" in page.locator("#experiment-source option:checked").inner_text()
-    page.locator("#experiment-kind").select_option("commeffect")
-    page.locator("#experiment-latency").fill("50")
-    page.locator("#experiment-loss").fill("0")
-    page.locator("#experiment-apply").click()
+    if page.locator("#emane-widget-popover").is_hidden():
+        page.locator("#emane-widget-pill").click()
+    assert page.locator("#emane-widget-src").input_value() in ("Platform_30", "Platform_31")
+    page.wait_for_function("document.querySelector('#emane-widget-src option:checked').textContent.includes('Alpha')")
+    assert "Alpha" in page.locator("#emane-widget-src option:checked").inner_text()
+    page.locator("#emane-widget-latency").fill("50")
+    page.locator("#emane-widget-loss").fill("0")
+    page.locator("#emane-widget-apply").click()
     wait_for(page, lambda: len(get(page, "/api/emane_controller")["impairments"]) > 0)
     observed = wait_for(page, lambda: get(page, "/api/emane_controller").get("observed_network"))
     assert observed["mac_rx_packets"] > 0
+    page.locator("#emane-widget-close").click()
     page.locator('[data-tab="mission"]').click()
     new_draft(page); click_point(page, 500, 370); validate(page)
     assert all(entry["operation"] == "replace_route" for entry in go(page))
@@ -585,9 +585,10 @@ def test_drag_team_validate_go_and_cross_tab_dds(live_mission_dashboard):
                                   for row in get(page, "/api/delivery_stats")["rows"]))
     wait_for(page, lambda: all(peer["presence"] == "PRESENCE_ALIVE" for sample in get(page, "/api/mesh_status")
                               for peer in sample["data"]["peers"]))
-    page.locator('[data-tab="experiment"]').click()
-    page.locator("#experiment-reset").click()
+    page.locator("#emane-widget-pill").click()
+    page.locator("#emane-widget-reset-all").click()
     wait_for(page, lambda: not get(page, "/api/emane_controller")["impairments"])
+    page.locator("#emane-widget-close").click()
     wait_for(page, lambda: all(peer["presence"] == "PRESENCE_ALIVE" for sample in get(page, "/api/mesh_status")
                               for peer in sample["data"]["peers"]))
 

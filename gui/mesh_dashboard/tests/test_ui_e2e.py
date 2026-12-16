@@ -164,8 +164,9 @@ class DashboardUiE2ETests(unittest.TestCase):
             self.page.wait_for_timeout(150)
             self.assertTrue(cb.is_checked())
 
-        # Bottom chart selector: cycle through every option and verify #traffic-panel visibility
+        # Bottom chart selector: defaults to WAN Traffic and stays docked at bottom of #graph
         chart_select = self.page.locator("#bottom-chart-select")
+        self.assertEqual(chart_select.input_value(), "traffic")
         option_values = chart_select.locator("option").evaluate_all(
             "els => els.map(e => e.value)"
         )
@@ -173,15 +174,14 @@ class DashboardUiE2ETests(unittest.TestCase):
         for val in option_values:
             chart_select.select_option(val)
             self.page.wait_for_timeout(300)
-            if val and val != "none" and val != "off":
-                self.assertFalse(
-                    self.page.locator("#traffic-panel").is_hidden(),
-                    f"#traffic-panel stayed hidden for chart option {val}",
-                )
-                graph = self.page.locator("#graph").bounding_box()
-                chart = self.page.locator("#traffic-panel").bounding_box()
-                self.assertAlmostEqual(graph["y"] + graph["height"], chart["y"], delta=1)
-        chart_select.select_option(option_values[0])
+            self.assertFalse(
+                self.page.locator("#traffic-panel").is_hidden(),
+                f"#traffic-panel should remain docked for chart option {val}",
+            )
+            graph = self.page.locator("#graph").bounding_box()
+            chart = self.page.locator("#traffic-panel").bounding_box()
+            self.assertAlmostEqual(graph["y"] + graph["height"], chart["y"], delta=1)
+        chart_select.select_option("traffic")
         self.page.wait_for_timeout(200)
 
         # Click a node and verify right-panel / detail interaction
@@ -489,9 +489,17 @@ class DashboardUiE2ETests(unittest.TestCase):
         page.route("**/api/emane_controller", controller)
         page.goto(f"{DASHBOARD_URL}/")
         page.evaluate("document.documentElement.requestFullscreen()")
+        # Default landing tab is Mission, leftmost in #app-tabs
+        self.assertEqual(
+            page.locator("#app-tabs [data-tab]").evaluate_all("els => els.map(e => e.textContent.trim())"),
+            ["Mission", "Graph", "Delivery", "Config"],
+        )
+        self.assertEqual(page.locator('[data-tab="mission"]').get_attribute("aria-selected"), "true")
+        self.assertTrue(page.locator("#mission-panel").is_visible())
+        page.locator('[data-tab="mesh"]').click()
         def check_graph_toolbar():
             previous = page.locator("#emane-widget-pill").bounding_box()
-            for selector in ("#bottom-chart-select", "#legend", "#restart-all-platforms"):
+            for selector in ("#toggle-direct-links", "#legend", "#restart-all-platforms"):
                 current = page.locator(selector).bounding_box()
                 self.assertLessEqual(previous["x"] + previous["width"], current["x"])
                 self.assertAlmostEqual(previous["y"] + previous["height"] / 2,
@@ -499,11 +507,14 @@ class DashboardUiE2ETests(unittest.TestCase):
                 previous = current
             for selector in ("#bottom-chart-select", "#restart-all-platforms"):
                 page.locator(selector).click(trial=True, timeout=2000)
+            graph = page.locator("#graph").bounding_box()
+            chart = page.locator("#traffic-panel").bounding_box()
+            self.assertAlmostEqual(graph["y"] + graph["height"], chart["y"], delta=1)
 
         check_graph_toolbar()
         page.locator('#emane-widget-pill[data-state="nominal"]').click()
         for tab, content in (("mission", "#mission-map"), ("delivery", "#delivery-panel"),
-                             ("experiment", "#experiment-panel"), ("mesh", "#graph canvas")):
+                             ("mesh", "#graph canvas")):
             page.locator(f'[data-tab="{tab}"]').click()
             if tab == "mission":
                 page.locator('.mission-row[data-platform="Platform_30"]').click()
@@ -528,34 +539,32 @@ class DashboardUiE2ETests(unittest.TestCase):
         self.assertEqual(posts[0]["unicast_bps"], 64000)
 
     def test_05_emane_experiment_tab_apply_and_reset(self):
-        self._switch_tab("experiment")
-        self.page.locator("#advanced-controls summary").click()
-        self.page.wait_for_timeout(800)
+        self._switch_tab("mesh")
+        # Open the read-only Radio config popup from the Network conditions bar
+        self.page.locator("#radio-config-btn").click()
+        self.page.wait_for_timeout(400)
+        self.assertTrue(self.page.locator("#radio-config-popover").is_visible())
+        self.page.locator("#radio-config-close").click()
+        self.assertTrue(self.page.locator("#radio-config-popover").is_hidden())
 
-        reset_btn = self.page.locator("#experiment-reset")
-        apply_btn = self.page.locator("#experiment-apply")
-        self.assertTrue(apply_btn.is_enabled(), "EMANE controller apply button is disabled")
+        # Open the EMANE controller popover
+        if self.page.locator("#emane-widget-popover").is_hidden():
+            self.page.locator("#emane-widget-pill").click()
+        self.page.wait_for_timeout(400)
 
         # Precondition: Reset scenario & verify clean impairments list
-        reset_btn.click()
-        self.page.wait_for_timeout(1200)
+        _api_post("/api/emane_controller", {"reset_all": True})
+        self.page.wait_for_timeout(600)
         state = _api_get("/api/emane_controller")
         self.assertEqual(state.get("impairments") or [], [], f"Expected clean reset, got {state}")
 
-        # Toggle kind pathloss <-> commeffect
-        kind_sel = self.page.locator("#experiment-kind")
-        kind_sel.select_option("pathloss")
-        self.page.wait_for_timeout(150)
-        kind_sel.select_option("commeffect")
-        self.page.wait_for_timeout(150)
-
         # Apply 10% loss + 50 ms latency on Platform_30 <-> Control_20
-        self.page.locator("#experiment-source").select_option("Platform_30")
-        self.page.locator("#experiment-destination").select_option("Control_20")
-        self.page.locator("#experiment-direction").select_option("bidirectional")
-        self.page.locator("#experiment-loss").fill("10")
-        self.page.locator("#experiment-latency").fill("50")
-        apply_btn.click()
+        self.page.locator("#emane-widget-src").select_option("Platform_30")
+        self.page.locator("#emane-widget-dst").select_option("Control_20")
+        self.page.locator("#emane-widget-dir").select_option("bidirectional")
+        self.page.locator("#emane-widget-loss").fill("10")
+        self.page.locator("#emane-widget-latency").fill("50")
+        self.page.locator("#emane-widget-apply").click()
         self.page.wait_for_timeout(1500)
 
         after_apply = _api_get("/api/emane_controller")
@@ -565,11 +574,12 @@ class DashboardUiE2ETests(unittest.TestCase):
             f"Expected active CommEffect impairment after Apply, got {after_apply}",
         )
 
-        # Postcondition: Reset scenario and confirm clean
-        reset_btn.click()
+        # Postcondition: Reset scenario via Restore all links and confirm clean
+        self.page.locator("#emane-widget-reset-all").click()
         self.page.wait_for_timeout(1200)
         after_reset = _api_get("/api/emane_controller")
         self.assertEqual(after_reset.get("impairments") or [], [])
+        self.page.locator("#emane-widget-close").click()
 
     def test_06_config_tab_discover_validate_apply_live_thresholds_and_export(self):
         self._switch_tab("config")
