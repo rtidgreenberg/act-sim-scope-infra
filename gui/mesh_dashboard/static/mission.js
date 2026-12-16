@@ -34,6 +34,10 @@
     { id: "", name: "Unassigned", color: style.unassignedColor },
   ];
   const rows = new Map(), boats = new Map(), teamButtons = new Map();
+  let configuredLinks = null;
+  window.addEventListener("act-network-state", event => {
+    configuredLinks = event.detail;
+  });
   const commandPushVersions = new Map();
   let watchedCommands = [];
   let menuState = null;
@@ -181,7 +185,14 @@
     layoutWaypointMarkers();
   }
 
+  function hasCurrentPosition(boat) {
+    return Number.isFinite(boat.position_age_ms) && boat.stale === false;
+  }
+
   function render() {
+    document.getElementById("mission-freshness").textContent = inventory.length
+      ? `${inventory.filter(hasCurrentPosition).length}/${inventory.length} platforms with current positions`
+      : "Waiting for position reports…";
     for (const target of scenarioTargets) {
       const button = document.getElementById(target.id === "target_1" ? "mission-target-1" : "mission-target-2");
       button.textContent = `${target.label}: ${target.revealed ? "On" : "Off"}`;
@@ -232,9 +243,15 @@
         root.addEventListener("keydown", (event) => {
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
         });
-        info.append(name, details, ack); root.append(info); inventoryEl.appendChild(root);
-        row = { root, name, details, ack }; rows.set(boat.platform, row);
+        const freshness = document.createElement("small");
+        info.append(name, details, freshness, ack); root.append(info); inventoryEl.appendChild(root);
+        row = { root, name, details, freshness, ack }; rows.set(boat.platform, row);
       }
+      const age = Number.isFinite(boat.position_age_ms) ? `${(boat.position_age_ms / 1000).toFixed(1)} s ago` : "unavailable";
+      const path = configuredLinks?.get(`${boat.platform} -> Control_20`);
+      row.freshness.dataset.current = String(hasCurrentPosition(boat));
+      row.freshness.textContent = `Position: ${age}${boat.stale && Number.isFinite(boat.position_age_ms) ? " · stale" : ""}` +
+        (path ? ` · EMANE to control: ${path}` : "");
       const mission = boat.mission || {}, last = commands.find((entry) => entry.target === boat.platform);
       const battery = Number.isFinite(boat.battery_pct) ? `${Math.round(boat.battery_pct)}% battery` : "Battery unknown";
       const etaSeconds = ["TRANSIT", "RTB"].includes(mission.phase) && Number.isFinite(mission.distance_to_waypoint_m) &&
@@ -245,10 +262,11 @@
       const destination = scenarioTargets.find((target) => target.id === mission.target_id)?.label;
       const navigation = { BUFFER_HOLD: "300 ft buffer hold", WAITING_PEERS: "Waiting for shared boat locations",
         STALE_PEERS: "Holding: shared locations stale" }[mission.navigation_state];
-      row.details.textContent = `${mission.phase || "IDLE"}${navigation ? ` · ${navigation}` : ""}${destination ? ` · ${destination}` : ""}${mission.loiter_radius_m ? ` · ${mission.loiter_radius_m / 1000} km loiter` : ""} · ${mission.waypoint_index || 0}/${mission.waypoints_total || 0}${eta} · ${battery} · ${boat.available ? "Connected" : "Stale/offline"}`;
+      const progress = mission.waypoints_total ? ` · ${mission.waypoint_index || 0}/${mission.waypoints_total}` : "";
+      row.details.textContent = `${mission.phase || "IDLE"}${navigation ? ` · ${navigation}` : ""}${destination ? ` · ${destination}` : ""}${mission.loiter_radius_m ? ` · ${mission.loiter_radius_m / 1000} km loiter` : ""}${progress}${eta}${Number.isFinite(boat.battery_pct) ? ` · ${battery}` : ""} · ${boat.connected ? "Router connected" : "Router not connected"}`;
       row.ack.textContent = boat.inheritance_error ? `Mission inheritance: ${boat.inheritance_error}` :
         pendingAssignments.has(boat.platform) ? "Team change pending DDS confirmation" :
-        (last ? `Command ${last.state}${last.late_ack ? " (late acknowledgement)" : ""}${last.state === "timed_out" ? ": No acknowledgement within 15s" : ""}${last.ack?.message ? `: ${last.ack.message}` : ""}${last.error ? `: ${last.error}` : ""}` : boat.health);
+        (last ? `Command ${last.state}${last.late_ack ? " (late acknowledgement)" : ""}${last.state === "timed_out" ? ": No acknowledgement within 15s" : ""}${last.ack?.message ? `: ${last.ack.message}` : ""}${last.error ? `: ${last.error}` : ""}` : "");
       row.root.classList.toggle("selected", selected.has(boat.platform));
       row.root.setAttribute("aria-selected", String(selected.has(boat.platform)));
       row.root.setAttribute("aria-disabled", String(busy));

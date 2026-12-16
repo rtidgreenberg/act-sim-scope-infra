@@ -131,7 +131,11 @@ Selected mission boats have a white outer ring with a dark outline and a heavier
 white hull outline. Team colors and stale/offline colors remain unchanged; the
 selection ring follows both map and fleet-list selection, including multi-select.
 
-### Read-only Config tab
+### Config tab
+
+In the gateway builder, the orange top border marks High channels and the
+light blue border marks Low channels. The channel names also show priority.
+The reference tables below the builder are read-only.
 
 **Config** provides human-readable tables for the supplied router configuration:
 WAN contract, configuration fingerprint, presence deadlines and the final
@@ -153,7 +157,31 @@ values rather than claiming fleet-wide runtime introspection. Compiled router
 timers absent from the configuration/telemetry (heartbeat publication cadence
 and dead-peer roster retention) explicitly show **Not reported**, not guessed
 defaults. Missing configuration and request errors are visible in the tab.
-Existing EMANE runtime parameters remain available in the EMANE tab.
+**Network conditions** stays visible on Graph, Mission, Delivery and Network Lab.
+On Graph, the same toolbar includes the chart, health legend and team filters.
+The solid and dashed lines beside Direct and Relayed are the link-style key.
+Select an edge, a single boat (boat to control), or a Delivery link. Expand
+**Adjust**, check direction, choose a preset, then **Apply changes**. Presets
+only prepare edits. Applying replaces that direction's CommEffect profile;
+zero unicast kbps means unlimited. Restore individual profiles from the list
+or use **Restore all links** to clear the entire experiment, including pathloss.
+
+Compare configured loss with observed graph health, Mission position age and
+WAN delivery, not application delivery. On the Delivery link chart, amber
+and green markers indicate changes and restorations observed by this browser.
+Legend arrows compare the last reading before the latest change with the latest
+available reading. Rolling windows can include traffic from both conditions.
+Network Lab lists the last 100 observed changes since page load.
+
+For a multi-platform walkthrough, start with the direct peer count in the
+header. In Delivery, **By Channel** starts with High_Periodic and puts the
+selected direction first when present. Compare its WAN receipt with other
+directions, then switch to **By Link** for recovery counts. Enable **Show
+idle channels** to see inactive channels. Selecting boats in Mission enables
+**Mission selection** in Delivery, limiting links to those boats; clear it to
+compare the entire fleet. Mission counts current positions
+separately from router presence: a reachable router may have no position data.
+Network Lab models effects such as loss, not the source of interference.
 
 ### WAN Wire Delivery
 
@@ -234,7 +262,7 @@ as though they had already been deployed. `GET /api/delivery_config` exposes thi
 startup configuration snapshot. Capture diagnostics remain fleet-wide and are
 labeled separately from the filtered table.
 
-The **EMANE** tab includes a read-only **Current radio configuration** panel.
+The **Network Lab** tab includes a read-only **Advanced radio configuration** panel.
 `GET /api/emane_configuration` runs a local `emanesh ... get config <nem> all`
 query, with a three-second timeout and a five-second cache, off the HTTP event
 loop. It shows the dashboard observer's NEM explicitly; other nodes may differ.

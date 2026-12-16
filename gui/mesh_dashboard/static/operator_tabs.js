@@ -17,22 +17,40 @@
   const deliveryTable = document.getElementById("delivery-table");
   const deliveryBody = deliveryTable.querySelector("tbody");
   const deliveryEmpty = document.getElementById("delivery-empty");
-  const deliveryReliableSummary = document.getElementById("delivery-reliable-summary");
-  const deliveryPeriodicSummary = document.getElementById("delivery-periodic-summary");
   const deliveryWindow = document.getElementById("delivery-window");
-  const deliveryNodeFilter = document.getElementById("delivery-filter-node");
-  const deliveryResolutionFilter = document.getElementById("delivery-filter-resolution");
-  const deliverySourceFilter = document.getElementById("delivery-filter-source");
-  const deliveryDestinationFilter = document.getElementById("delivery-filter-destination");
-  const deliveryTopicOptions = document.getElementById("delivery-topic-options");
-  const deliveryConfigStatus = document.getElementById("delivery-config-status");
-  const deliveryConfigTopics = document.getElementById("delivery-config-topics");
-  let selectedTopics = null;
-  let topicOptionsKey = "";
-  let configRenderKey = "";
-  let deliveryConfig = null;
-  let configRequest = null;
+  const deliveryModeLinkBtn = document.getElementById("delivery-mode-link");
+  const deliveryModeChannelBtn = document.getElementById("delivery-mode-channel");
+  const deliveryLinkPicker = document.getElementById("delivery-link-picker");
+  const deliveryLinkSelect = document.getElementById("delivery-select-link");
+  const deliverySwapBtn = document.getElementById("delivery-swap-link");
+  const deliveryChannelPicker = document.getElementById("delivery-channel-picker");
+  const deliveryChannelSelect = document.getElementById("delivery-select-channel");
+  const deliveryShowIdle = document.getElementById("delivery-show-idle");
+  const deliveryMissionFilter = document.getElementById("delivery-mission-filter");
+  const deliveryMissionFilterLabel = document.getElementById("delivery-mission-filter-label");
+  const deliveryImpairmentPill = document.getElementById("delivery-impairment-pill");
+  const deliveryChartCanvas = document.getElementById("delivery-chart-canvas");
+  const deliveryChartTitle = document.getElementById("delivery-chart-title");
+  const deliveryChartLegend = document.getElementById("delivery-chart-legend");
+  const deliveryColPrimary = document.getElementById("delivery-col-primary");
+  let deliveryViewMode = "link"; // "link" | "channel"
+  let latestImpairments = [];
   const deliveryVersions = new Map();
+  // Rolling 2-minute delivery history: key -> Array<{t: ms, pct: number}>
+  const deliveryHistory = new Map();
+  // Rolling 2-minute per-link EMANE RF state: "src -> dst" -> Array<{t, survivalPct, lossPct, latencyMs, unicastBps}>
+  const emaneHistory = new Map();
+  const DELIVERY_HISTORY_MS = 120_000;
+  const CHANNEL_META = [
+    { name: "High_Event",    reliability: "reliable",    badge: "Reliable · High",    color: "#34d399" },
+    { name: "High_State",    reliability: "reliable",    badge: "Reliable · High",    color: "#38bdf8" },
+    { name: "High_Periodic", reliability: "best_effort", badge: "Best Effort · High", color: "#2dd4bf" },
+    { name: "Low_Event",     reliability: "reliable",    badge: "Reliable · Low",     color: "#fbbf24" },
+    { name: "Low_State",     reliability: "reliable",    badge: "Reliable · Low",     color: "#a78bfa" },
+    { name: "Low_Periodic",  reliability: "best_effort", badge: "Best Effort · Low",  color: "#fb7185" },
+  ];
+  const CHANNEL_META_BY_NAME = new Map(CHANNEL_META.map((c, idx) => [c.name, { ...c, order: idx }]));
+  const LINK_PALETTE = ["#34d399", "#38bdf8", "#fbbf24", "#fb7185", "#a78bfa", "#2dd4bf", "#f97316", "#c084fc"];
   let latestSnapshot = { rows: [], node_modes: {}, window_ms: 30_000 };
   const deliveryUrl = `${location.protocol}//${location.host}/api/delivery_stats`;
   const websocketUrl = `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/ws`;
@@ -55,6 +73,22 @@
   const experimentCurrentPathloss = document.getElementById("experiment-current-pathloss");
   const experimentCurrentUpdated = document.getElementById("experiment-current-updated");
   const experimentCurrentNetwork = document.getElementById("experiment-current-network");
+  const emaneWidget = document.getElementById("emane-widget");
+  const emaneWidgetPill = document.getElementById("emane-widget-pill");
+  const emaneWidgetQuickReset = document.getElementById("emane-widget-quick-reset");
+  const emaneWidgetPopover = document.getElementById("emane-widget-popover");
+  const emaneWidgetClose = document.getElementById("emane-widget-close");
+  const emaneWidgetResetAll = document.getElementById("emane-widget-reset-all");
+  const emaneWidgetActiveList = document.getElementById("emane-widget-active-list");
+  const emaneWidgetSrc = document.getElementById("emane-widget-src");
+  const emaneWidgetDst = document.getElementById("emane-widget-dst");
+  const emaneWidgetDir = document.getElementById("emane-widget-dir");
+  const emaneWidgetLoss = document.getElementById("emane-widget-loss");
+  const emaneWidgetLatency = document.getElementById("emane-widget-latency");
+  const emaneWidgetKbps = document.getElementById("emane-widget-kbps");
+  const emaneWidgetApply = document.getElementById("emane-widget-apply");
+  const emaneWidgetStatus = document.getElementById("emane-widget-status");
+  let emaneControllerAvailable = false;
   const controllerUrl = `${location.protocol}//${location.host}/api/emane_controller`;
   const configurationUrl = `${location.protocol}//${location.host}/api/emane_configuration`;
   const configurationStatus = document.getElementById("experiment-config-status");
@@ -64,259 +98,377 @@
   let configurationRequestVersion = 0;
   const EXPERIMENT_REFRESH_MS = 2000;
   let experimentRequestVersion = 0;
+  let writing = false;
+  let selectedPath = "";
+  let draft = false;
+  let previousConditions = null;
+  const networkFocus = document.getElementById("network-focus");
+  const changes = [];
+  new ResizeObserver(() => {
+    document.body.style.setProperty("--workspace-top", `${52 + emaneWidget.offsetHeight}px`);
+  }).observe(emaneWidget);
   let missionContext = { selected: [], platforms: [], team: null };
   let missionSelectionKey = "";
   const teamNames = { TEAM_A: "Alpha", TEAM_B: "Bravo", TEAM_C: "Reserve", "": "Unassigned" };
-  const deliveryMissionLabel = document.createElement("span");
   const experimentMissionLabel = document.createElement("span");
-  deliveryMissionLabel.className = experimentMissionLabel.className = "mission-instructions";
-  deliveryNodeFilter.parentElement.parentElement.appendChild(deliveryMissionLabel);
+  experimentMissionLabel.className = "mission-instructions";
   experimentSource.parentElement.parentElement.appendChild(experimentMissionLabel);
   window.addEventListener("act-mission-state", (event) => {
     missionContext = event.detail;
     const label = missionContext.selected.length
       ? `Mission selection: ${teamNames[missionContext.team] || "Boats"} · ${missionContext.selected.join(", ")}`
       : "";
-    deliveryMissionLabel.textContent = experimentMissionLabel.textContent = label;
+    experimentMissionLabel.textContent = label;
     const key = `${missionContext.team}|${[...missionContext.selected].sort().join(",")}`;
     if (key !== missionSelectionKey) {
       missionSelectionKey = key;
-      if (missionContext.selected.length) {
-        renderDelivery(latestSnapshot);
-        deliveryNodeFilter.value = "mission";
-        renderDelivery(latestSnapshot);
-        if ([...experimentSource.options].some((option) => option.value === missionContext.selected[0])) {
-          experimentSource.value = missionContext.selected[0];
-          experimentDestination.value = "Control_20";
-        }
-      } else if (deliveryNodeFilter.value === "mission") {
-        deliveryNodeFilter.value = "all"; renderDelivery(latestSnapshot);
+      deliveryMissionFilter.checked = missionContext.selected.length > 0;
+      deliveryMissionFilterLabel.hidden = !missionContext.selected.length;
+      if (missionContext.selected.length && document.body.dataset.activeTab === "mission") {
+        selectPath(missionContext.selected[0], "Control_20");
       }
+      renderDelivery(latestSnapshot);
     }
   });
 
-  const MISSION_TOPICS = new Set(["PlatformDetailStatus", "PlatformMissionStatus", "PlatformWaypointStatus"]);
-  const DEBUG_TOPICS = new Set(["PlatformDebugStatus", "PlatformThrusterStatus", "PlatformPowerStatus", "GwDiagnostics"]);
-
-  function rowMatchesNodeFilter(row, node) {
-    if (!node || node === "all") return true;
-    if (node === "mission") return missionContext.selected.some((id) => row.source === id || row.recipient === id);
-    const recipient = row.recipient || "Control_20";
-    return row.source === node || recipient === node;
+  function linkKey(source, recipient) {
+    return `${source || "Unknown"} -> ${recipient || "Unknown"}`;
   }
 
-  function rowMatchesResolutionFilter(row, resolution) {
-    if (!resolution || resolution === "all") return true;
-    if (resolution === "init") return !MISSION_TOPICS.has(row.topic) && !DEBUG_TOPICS.has(row.topic);
-    if (resolution === "mission") return !DEBUG_TOPICS.has(row.topic);
-    if (resolution === "debug") return true;
-    return true;
-  }
-
-  function rebuildNodeFilterOptions(rows) {
-    const previous = deliveryNodeFilter.value || "all";
-    const nodes = new Set(["Control_20"]);
+  function rebuildLinkOptions(rows) {
+    const previous = selectedPath || deliveryLinkSelect.value;
+    const links = new Set();
+    if (selectedPath && (!deliveryMissionFilter.checked ||
+        selectedPath.split(" -> ").some(node => missionContext.selected.includes(node)))) {
+      links.add(selectedPath);
+    }
     for (const row of rows) {
-      if (row.source) nodes.add(row.source);
-      nodes.add(row.recipient || "Control_20");
+      if (row.source && row.recipient) links.add(linkKey(row.source, row.recipient));
     }
-    const sorted = [...nodes].sort();
-    deliveryNodeFilter.replaceChildren();
-    const allOption = document.createElement("option");
-    allOption.value = "all";
-    allOption.textContent = "All nodes";
-    deliveryNodeFilter.appendChild(allOption);
-    if (missionContext.selected.length) {
-      const option = document.createElement("option");
-      option.value = "mission";
-      option.textContent = `Mission: ${teamNames[missionContext.team] || "selected boats"}`;
-      deliveryNodeFilter.appendChild(option);
-    }
-    for (const node of sorted) {
-      const option = document.createElement("option");
-      option.value = node;
-      option.textContent = node;
-      deliveryNodeFilter.appendChild(option);
-    }
-    deliveryNodeFilter.value = sorted.includes(previous) || previous === "all" ||
-      (previous === "mission" && missionContext.selected.length) ? previous : "all";
-  }
-
-  function rebuildEndpointFilter(select, names, allLabel) {
-    const previous = select.value || "all";
-    if (previous !== "all") names.add(previous);
-    const sorted = ["all", ...[...names].sort()];
-    if (JSON.stringify([...select.options].map(option => option.value)) !== JSON.stringify(sorted)) {
-      select.replaceChildren(...sorted.map(name => {
-        const option = document.createElement("option");
-        option.value = name;
-        option.textContent = name === "all" ? allLabel : name;
-        return option;
-      }));
-      select.value = previous;
-    }
-  }
-
-  function rebuildTopicFilter(rows) {
-    const topics = [...new Set([...rows.map(row => row.topic),
-      ...Object.keys(deliveryConfig?.topics || {}), ...(selectedTopics || [])])].sort();
-    const key = JSON.stringify(topics);
-    if (key !== topicOptionsKey) {
-      topicOptionsKey = key;
-      deliveryTopicOptions.replaceChildren(...topics.map(topic => {
-        const label = document.createElement("label");
-        const input = document.createElement("input");
-        input.type = "checkbox";
-        input.value = topic;
-        input.addEventListener("change", () => {
-          if (selectedTopics === null) selectedTopics = new Set(topics);
-          if (input.checked) selectedTopics.add(topic);
-          else selectedTopics.delete(topic);
-          renderDelivery(latestSnapshot);
-        });
-        label.append(input, document.createTextNode(topic));
-        return label;
+    const sorted = [...links].sort((a, b) => {
+      const aCtrl = a.startsWith("Control_20 -> ") ? 0 : a.endsWith(" -> Control_20") ? 1 : 2;
+      const bCtrl = b.startsWith("Control_20 -> ") ? 0 : b.endsWith(" -> Control_20") ? 1 : 2;
+      return aCtrl - bCtrl || a.localeCompare(b);
+    });
+    const currentOpts = [...deliveryLinkSelect.options].map((o) => o.value);
+    if (JSON.stringify(currentOpts) !== JSON.stringify(sorted)) {
+      deliveryLinkSelect.replaceChildren(...sorted.map((lk) => {
+        const opt = document.createElement("option");
+        opt.value = lk;
+        opt.textContent = lk.replace(" -> ", " → ");
+        return opt;
       }));
     }
-    for (const input of deliveryTopicOptions.querySelectorAll("input")) {
-      input.checked = selectedTopics === null || selectedTopics.has(input.value);
-    }
-    const label = document.getElementById("delivery-topic-filter-label");
-    label.textContent = selectedTopics === null ? "Topics: All" : `Topics: ${selectedTopics.size} selected`;
-    label.title = selectedTopics === null ? "All topics" : [...selectedTopics].join(", ");
-  }
-
-  function renderConfiguredQos() {
-    if (!deliveryConfig) return;
-    const topics = (selectedTopics === null ? Object.keys(deliveryConfig.topics || {})
-      : [...selectedTopics]).sort();
-    const key = JSON.stringify([deliveryConfig, topics, selectedTopics === null]);
-    if (!deliveryConfig.available) {
-      deliveryConfigStatus.textContent = deliveryConfig.reason || "Active router configuration unavailable.";
-      deliveryConfigStatus.removeAttribute("title");
-    } else {
-      deliveryConfigStatus.textContent = topics.length
-        ? `Config: ${deliveryConfig.config_file.split("/").pop()}` : "No topics selected.";
-      deliveryConfigStatus.title = `${deliveryConfig.config_file}\n${deliveryConfig.qos_libraries.join("\n")}`;
-    }
-    if (key === configRenderKey) return;
-    configRenderKey = key;
-    deliveryConfigTopics.replaceChildren();
-    if (!deliveryConfig.available) return;
-    const duration = value => value === null ? "Infinite" : `${value} s`;
-    const wanChannels = new Set(["High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"]);
-    const groups = [
-      ["WAN Channels (6)", topics.filter(t => wanChannels.has(t))],
-      ["Mapped LAN Topics", topics.filter(t => !wanChannels.has(t))],
-    ].filter(([, list]) => list.length > 0);
-    for (const [heading, groupTopics] of groups) {
-      const h = document.createElement("div");
-      h.className = "delivery-config-group";
-      h.textContent = heading;
-      deliveryConfigTopics.appendChild(h);
-      for (const topic of groupTopics) {
-      const details = document.createElement("details");
-      details.open = selectedTopics !== null && topics.length <= 2;
-      const summary = document.createElement("summary");
-      summary.textContent = topic;
-      details.appendChild(summary);
-      const entries = deliveryConfig.topics[topic] || [];
-      if (!entries.length) {
-        const message = document.createElement("p");
-        message.textContent = "No WAN QoS entry in the supplied router configuration.";
-        details.appendChild(message);
-      }
-      const profiles = new Map();
-      for (const entry of entries) {
-        const key = JSON.stringify([entry.profile, entry.settings, entry.domain_id, entry.enabled]);
-        if (!profiles.has(key)) {
-          profiles.set(key, { ...entry, participants: new Set(), endpoints: new Set(), routes: [] });
-        }
-        const profile = profiles.get(key);
-        profile.participants.add(entry.participant);
-        profile.endpoints.add(entry.endpoint);
-        profile.routes = [...new Set([...profile.routes, ...entry.routes])];
-      }
-      for (const entry of profiles.values()) {
-        const section = document.createElement("div");
-        section.className = "delivery-config-endpoint";
-        const heading = document.createElement("strong");
-        const endpoints = ["writer", "reader"].filter(kind => entry.endpoints.has(kind))
-          .map(kind => kind === "writer" ? "Writer" : "Reader").join(" / ");
-        heading.textContent = `${endpoints} · ${[...entry.participants].sort().join(", ")} · domain ${entry.domain_id}`;
-        section.appendChild(heading);
-        const fields = {
-          Profile: entry.profile || "Auto QoS (learned at runtime)",
-          Routes: entry.routes.join(", "),
-          "Configured enabled": entry.enabled ? "Yes" : "No",
-        };
-        if (entry.settings) {
-          const qos = entry.settings;
-          Object.assign(fields, {
-            Reliability: qos.reliability,
-            History: qos.history === "KEEP_LAST" ? `${qos.history} · depth ${qos.history_depth}` : qos.history,
-            Durability: qos.durability,
-            Deadline: duration(qos.deadline_seconds),
-            Liveliness: `${qos.liveliness} · lease ${duration(qos.lease_seconds)}`,
-          });
-        }
-        const list = document.createElement("dl");
-        for (const [name, value] of Object.entries(fields)) {
-          const term = document.createElement("dt");
-          term.textContent = name;
-          const definition = document.createElement("dd");
-          definition.textContent = value;
-          list.append(term, definition);
-        }
-        section.appendChild(list);
-        details.appendChild(section);
-      }
-      deliveryConfigTopics.appendChild(details);
-      }
+    if (previous && sorted.includes(previous)) {
+      deliveryLinkSelect.value = previous;
+    } else if (sorted.length) {
+      deliveryLinkSelect.value = sorted[0];
     }
   }
 
-  function percentClass(value) {
-    if (value < 80) return "bad";
-    if (value < 90) return "warn";
-    return "";
+  function recordDeliveryHistory(rows, nowMs) {
+    const cutoff = nowMs - DELIVERY_HISTORY_MS;
+    for (const row of rows) {
+      if (!row.source || !row.recipient || !row.topic) continue;
+      if (row.coverage_complete === false || !row.percentage_ready || !Number.isFinite(row.delivery_percentage)) continue;
+      const key = `${row.topic}|${row.source}|${row.recipient}`;
+      let series = deliveryHistory.get(key);
+      if (!series) { series = []; deliveryHistory.set(key, series); }
+      const last = series[series.length - 1];
+      if (!last || nowMs - last.t >= 800) {
+        series.push({ t: nowMs, pct: Math.max(0, Math.min(100, row.delivery_percentage)) });
+      } else {
+        last.pct = Math.max(0, Math.min(100, row.delivery_percentage));
+      }
+      while (series.length && series[0].t < cutoff) series.shift();
+    }
   }
 
-  function renderDeliveryComparison(rows) {
-    const groups = [
-      ["reliable", deliveryReliableSummary, "15 s grace"],
-      ["best_effort", deliveryPeriodicSummary, "2 s grace"],
-    ];
-    for (const [reliability, element, grace] of groups) {
-      const all = rows.filter((row) => row.reliability === reliability);
-      const selected = all.filter((row) => row.coverage_complete !== false);
-      const settled = selected.reduce((sum, row) => sum + (row.settled || 0), 0);
-      const received = selected.reduce((sum, row) => sum + (row.settled_received || 0), 0);
-      const lost = selected.reduce((sum, row) => sum + (row.lost || 0), 0);
-      const ready = selected.filter((row) => row.percentage_ready).length;
-      const label = reliability === "reliable" ? "Reliable" : "Best Effort";
-      element.innerHTML = `<strong>${received}/${settled}</strong> settled received · ` +
-        `<strong>${lost}</strong> lost · ${ready}/${all.length} flows ready · ${grace} · ${label}` +
-        (all.length > selected.length ? ` · ${all.length - selected.length} capture-unknown flows excluded` : "");
+  function renderImpairmentPill(selectedLink) {
+    if (!emaneControllerAvailable || deliveryViewMode !== "link" || !selectedLink) {
+      deliveryImpairmentPill.hidden = true;
+      return;
     }
+    const summary = previousConditions?.get(selectedLink);
+    deliveryImpairmentPill.hidden = !summary;
+    if (summary) deliveryImpairmentPill.textContent = `EMANE: ${summary}`;
+  }
+
+  function recordEmaneHistory(rows, nowMs) {
+    if (!emaneControllerAvailable) return;
+    const cutoff = nowMs - DELIVERY_HISTORY_MS;
+    const links = new Set();
+    for (const row of rows) {
+      if (row.source && row.recipient) links.add(linkKey(row.source, row.recipient));
+    }
+    for (const imp of latestImpairments) {
+      if (imp.source && imp.destination) links.add(linkKey(imp.source, imp.destination));
+    }
+    for (const lk of links) {
+      const [src, dst] = lk.split(" -> ");
+      const match = latestImpairments.find(imp => imp.kind === "commeffect" && imp.source === src && imp.destination === dst);
+      let lossPct = 0;
+      let latencyMs = 0;
+      let unicastBps = 0;
+      if (match && match.kind === "commeffect") {
+        lossPct = Math.max(0, Math.min(100, Number(match.loss_percent) || 0));
+        latencyMs = Math.max(0, Number(match.latency_ms) || 0);
+        unicastBps = Math.max(0, Number(match.unicast_bps) || 0);
+      }
+      const survivalPct = Math.max(0, Math.min(100, 100 - lossPct));
+      let series = emaneHistory.get(lk);
+      if (!series) { series = []; emaneHistory.set(lk, series); }
+      const last = series[series.length - 1];
+      const changed = !last || last.lossPct !== lossPct || last.latencyMs !== latencyMs || last.unicastBps !== unicastBps;
+      if (changed || nowMs - last.t >= 800) {
+        series.push({ t: nowMs, survivalPct, lossPct, latencyMs, unicastBps });
+      }
+      while (series.length > 1 && series[1].t < cutoff) series.shift();
+    }
+  }
+
+  function renderDeliveryChart(seriesList, titleText, nowMs, emanePoints) {
+    const markers = changes.filter(change => emanePoints && change.path === deliveryLinkSelect.value &&
+      nowMs - change.t <= DELIVERY_HISTORY_MS);
+    const lastChange = markers[0];
+    if (lastChange) titleText += ` · ${lastChange.action} ${new Date(lastChange.t).toLocaleTimeString()}`;
+    deliveryChartTitle.textContent = titleText;
+    deliveryChartLegend.replaceChildren();
+    for (const s of seriesList) {
+      const item = document.createElement("span");
+      item.className = "delivery-legend-item";
+      const dot = document.createElement("span");
+      dot.className = "delivery-legend-dot";
+      dot.style.background = s.color;
+      const latest = s.points.length ? `${s.points[s.points.length - 1].pct.toFixed(0)}%` : "—";
+      const before = lastChange && s.points.findLast(pt => pt.t < lastChange.t);
+      const compare = before && s.points.at(-1).t > lastChange.t ? `${before.pct.toFixed(0)}% → ` : "";
+      item.append(dot, document.createTextNode(`${s.label} (${compare}${latest})`));
+      deliveryChartLegend.appendChild(item);
+    }
+    const hasEmaneLoss = Array.isArray(emanePoints) && emanePoints.some((pt) => pt.lossPct > 0);
+    const hasEmaneOther = Array.isArray(emanePoints) && emanePoints.some((pt) => pt.latencyMs > 0 || pt.unicastBps > 0);
+    if (hasEmaneLoss || hasEmaneOther) {
+      const latestEmane = emanePoints[emanePoints.length - 1];
+      const item = document.createElement("span");
+      item.className = "delivery-legend-item";
+      const swatch = document.createElement("span");
+      swatch.style.cssText = "display:inline-block;width:14px;height:0;border-top:2px dashed #f87171;";
+      const desc = `Configured: 100% − loss (${latestEmane.survivalPct}%)`;
+      item.append(swatch, document.createTextNode(desc));
+      deliveryChartLegend.appendChild(item);
+    }
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = deliveryChartCanvas.getBoundingClientRect();
+    const width = Math.max(300, Math.round(rect.width || 600));
+    const height = Math.max(150, Math.round(rect.height || 180));
+    if (deliveryChartCanvas.width !== Math.round(width * dpr) || deliveryChartCanvas.height !== Math.round(height * dpr)) {
+      deliveryChartCanvas.width = Math.round(width * dpr);
+      deliveryChartCanvas.height = Math.round(height * dpr);
+    }
+    const ctx = deliveryChartCanvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const pad = { left: 40, right: 12, top: 12, bottom: 24 };
+    const plotW = Math.max(10, width - pad.left - pad.right);
+    const plotH = Math.max(10, height - pad.top - pad.bottom);
+    const tEnd = nowMs;
+    const tStart = nowMs - DELIVERY_HISTORY_MS;
+    for (const change of markers) {
+      const x = pad.left + (change.t - tStart) / DELIVERY_HISTORY_MS * plotW;
+      ctx.fillStyle = change.action === "Restored" ? "#75c991" : "#e0b84d";
+      ctx.fillRect(x - 1, pad.top, 2, plotH);
+    }
+
+    // Draw EMANE RF loss band (shaded from 100% down to survivalPct) behind grid & channel lines
+    if (Array.isArray(emanePoints) && emanePoints.length && (hasEmaneLoss || hasEmaneOther)) {
+      for (let i = 0; i < emanePoints.length; i++) {
+        const pt = emanePoints[i];
+        const nextT = i + 1 < emanePoints.length ? emanePoints[i + 1].t : tEnd;
+        const segStart = Math.max(tStart, pt.t);
+        const segEnd = Math.min(tEnd, nextT);
+        if (segEnd <= segStart) continue;
+        const x0 = pad.left + ((segStart - tStart) / DELIVERY_HISTORY_MS) * plotW;
+        const x1 = pad.left + ((segEnd - tStart) / DELIVERY_HISTORY_MS) * plotW;
+        if (pt.lossPct > 0) {
+          const yBottom = pad.top + plotH * (1 - pt.survivalPct / 100);
+          ctx.fillStyle = "rgba(230, 85, 58, 0.16)";
+          ctx.fillRect(x0, pad.top, Math.max(1, x1 - x0), Math.max(0, yBottom - pad.top));
+        } else if (pt.unicastBps > 0 || pt.latencyMs > 0) {
+          ctx.fillStyle = "rgba(224, 184, 77, 0.08)";
+          ctx.fillRect(x0, pad.top, Math.max(1, x1 - x0), plotH);
+        }
+      }
+    }
+
+    // Gridlines at 0, 25, 50, 75, 100%
+    ctx.font = "11px system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (const pct of [0, 25, 50, 75, 100]) {
+      const y = pad.top + plotH * (1 - pct / 100);
+      ctx.strokeStyle = pct === 100 || pct === 0 ? "#364152" : "#262f3d";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad.left, y);
+      ctx.lineTo(pad.left + plotW, y);
+      ctx.stroke();
+      ctx.fillStyle = "#8a94a6";
+      ctx.fillText(`${pct}%`, pad.left - 6, y);
+    }
+
+    // Time axis labels
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#8a94a6";
+    for (const [frac, label] of [[0, "-2m"], [0.5, "-1m"], [1, "Now"]]) {
+      ctx.fillText(label, pad.left + plotW * frac, pad.top + plotH + 6);
+    }
+
+    // Draw dashed EMANE RF survival step-line
+    if (hasEmaneLoss) {
+      ctx.save();
+      ctx.strokeStyle = "#f87171";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      let started = false;
+      let prevY = null;
+      for (let i = 0; i < emanePoints.length; i++) {
+        const pt = emanePoints[i];
+        const clampedT = Math.max(tStart, pt.t);
+        const x = pad.left + ((clampedT - tStart) / DELIVERY_HISTORY_MS) * plotW;
+        const y = pad.top + plotH * (1 - pt.survivalPct / 100);
+        if (!started) {
+          ctx.moveTo(x, y);
+          started = true;
+        } else {
+          ctx.lineTo(x, prevY);
+          ctx.lineTo(x, y);
+        }
+        prevY = y;
+      }
+      if (started && prevY !== null) {
+        ctx.lineTo(pad.left + plotW, prevY);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const activeSeries = seriesList.filter((s) => s.points.length > 0);
+    if (!activeSeries.length) {
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#7b8698";
+      ctx.fillText("Waiting for settled samples…", pad.left + plotW / 2, pad.top + plotH / 2);
+      return;
+    }
+
+    for (const s of activeSeries) {
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width || 2;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      let started = false;
+      for (const pt of s.points) {
+        if (pt.t < tStart) continue;
+        const x = pad.left + ((pt.t - tStart) / DELIVERY_HISTORY_MS) * plotW;
+        const y = pad.top + plotH * (1 - pt.pct / 100);
+        if (!started) { ctx.moveTo(x, y); started = true; }
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const last = s.points[s.points.length - 1];
+      if (last && last.t >= tStart) {
+        const lx = pad.left + ((last.t - tStart) / DELIVERY_HISTORY_MS) * plotW;
+        const ly = pad.top + plotH * (1 - last.pct / 100);
+        ctx.fillStyle = s.color;
+        ctx.beginPath();
+        ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function makeRateCell(row) {
+    const td = document.createElement("td");
+    const wrap = document.createElement("div");
+    wrap.className = "delivery-bar-cell";
+    const rate = document.createElement("span");
+    if (!row) {
+      rate.className = "delivery-rate muted";
+      rate.textContent = "Idle";
+      wrap.appendChild(rate);
+      td.appendChild(wrap);
+      return td;
+    }
+    if (row.coverage_complete === false) {
+      rate.className = "delivery-rate muted";
+      rate.textContent = "Unknown";
+      wrap.appendChild(rate);
+      td.appendChild(wrap);
+      return td;
+    }
+    if (!row.percentage_ready || !Number.isFinite(row.delivery_percentage)) {
+      rate.className = "delivery-rate muted";
+      rate.textContent = "Settling…";
+      wrap.appendChild(rate);
+      td.appendChild(wrap);
+      return td;
+    }
+    const pct = Math.max(0, Math.min(100, row.delivery_percentage));
+    const cls = pct >= 99 ? "" : pct >= 80 ? "warn" : "bad";
+    const track = document.createElement("div");
+    track.className = "delivery-bar-track";
+    const fill = document.createElement("div");
+    fill.className = `delivery-bar-fill ${cls}`.trim();
+    fill.style.width = `${pct.toFixed(1)}%`;
+    track.appendChild(fill);
+    rate.className = `delivery-rate ${cls}`.trim();
+    rate.textContent = `${pct.toFixed(pct === 100 || pct === 0 ? 0 : 1)}%`;
+    wrap.append(track, rate);
+    td.appendChild(wrap);
+    return td;
+  }
+
+  function makeRecoveryCell(row, reliability) {
+    const td = document.createElement("td");
+    td.className = "delivery-recovery";
+    td.textContent = "—";
+    if (!row || reliability !== "reliable") {
+      td.title = reliability === "reliable"
+        ? "No confirmed recoveries in this window."
+        : "Recovery timing applies only to Reliable channels.";
+      return td;
+    }
+    if (row.coverage_complete === false) {
+      td.textContent = "Unknown";
+      td.title = "Source or destination WAN capture coverage is incomplete.";
+    } else if (Number.isFinite(row.avg_recovery_ms) && row.recovered_samples > 0) {
+      const duration = row.avg_recovery_ms >= 1000
+        ? `${(row.avg_recovery_ms / 1000).toFixed(2)} s`
+        : `${row.avg_recovery_ms.toFixed(1)} ms`;
+      td.textContent = `${duration} (${row.recovered_samples})`;
+      td.title = `Mean original WAN send to complete receipt for ${row.recovered_samples} recovered samples.`;
+    }
+    return td;
   }
 
   function renderDelivery(snapshot) {
     latestSnapshot = snapshot || latestSnapshot;
-    const rows = latestSnapshot?.rows || [];
-    rebuildNodeFilterOptions(rows);
-    rebuildEndpointFilter(deliverySourceFilter, new Set(rows.map(row => row.source)), "All sources");
-    rebuildEndpointFilter(deliveryDestinationFilter, new Set(rows.map(row => row.recipient)), "All destinations");
-    rebuildTopicFilter(rows);
-    renderConfiguredQos();
-    const selectedNode = deliveryNodeFilter.value || "all";
-    const selectedResolution = deliveryResolutionFilter.value || "all";
-    const filteredRows = rows.filter((row) =>
-      rowMatchesNodeFilter(row, selectedNode) && rowMatchesResolutionFilter(row, selectedResolution)
-      && (deliverySourceFilter.value === "all" || row.source === deliverySourceFilter.value)
-      && (deliveryDestinationFilter.value === "all" || row.recipient === deliveryDestinationFilter.value)
-      && (selectedTopics === null || selectedTopics.has(row.topic)));
-    renderDeliveryComparison(filteredRows);
+    const allRows = latestSnapshot?.rows || [];
+    const nowMs = Date.now();
+    recordDeliveryHistory(allRows, nowMs);
+    recordEmaneHistory(allRows, nowMs);
+    const rows = deliveryMissionFilter.checked
+      ? allRows.filter(row => missionContext.selected.includes(row.source) ||
+                              missionContext.selected.includes(row.recipient))
+      : allRows;
+    rebuildLinkOptions(rows);
+
     const windowSeconds = Math.round((latestSnapshot?.window_ms || 30_000) / 1000);
     deliveryWindow.textContent = `Rolling ${windowSeconds} s`;
     const capture = latestSnapshot?.capture;
@@ -327,108 +479,197 @@
       ` · ${capture?.wire_unknown_destinations || 0} unsupported destinations` +
       ` · ${capture?.wire_incomplete_fragments || 0} incomplete RTPS samples` +
       ` · ${latestSnapshot?.invalid_records || 0} invalid observations` +
-      ` · kernel capture drops unreported · ${latestSnapshot?.unknown_qos_flows || 0} Unknown QoS flows`;
+      ` · ${latestSnapshot?.unknown_qos_flows || 0} Unknown QoS flows`;
+
+    deliveryModeLinkBtn.setAttribute("aria-pressed", String(deliveryViewMode === "link"));
+    deliveryModeChannelBtn.setAttribute("aria-pressed", String(deliveryViewMode === "channel"));
+    deliveryLinkPicker.hidden = deliveryViewMode !== "link";
+    deliveryChannelPicker.hidden = deliveryViewMode !== "channel";
+    deliveryShowIdle.parentElement.hidden = deliveryViewMode !== "link";
+
     deliveryBody.replaceChildren();
-    deliveryTable.hidden = filteredRows.length === 0;
-    deliveryEmpty.hidden = filteredRows.length > 0;
-    if (rows.length > 0 && filteredRows.length === 0) {
-      deliveryEmpty.textContent = "No flows match the selected filters.";
+    const showIdle = deliveryShowIdle.checked;
+
+    if (deliveryViewMode === "link") {
+      deliveryColPrimary.textContent = "Channel";
+      const selectedLink = deliveryLinkSelect.value;
+      renderImpairmentPill(selectedLink);
+      if (!selectedLink) {
+        deliveryTable.hidden = true;
+        deliveryEmpty.hidden = false;
+        deliveryEmpty.textContent = "Waiting for WAN delivery samples…";
+        renderDeliveryChart([], "Rolling Delivery % (last 2 min)", nowMs);
+        return;
+      }
+      const [src, dst] = selectedLink.split(" -> ");
+      const byChannel = new Map();
+      const extraRows = [];
+      for (const row of rows) {
+        if (row.source === src && row.recipient === dst) {
+          if (CHANNEL_META_BY_NAME.has(row.topic)) byChannel.set(row.topic, row);
+          else extraRows.push(row);
+        }
+      }
+
+      const chartSeries = [];
+      let renderedCount = 0;
+      for (const meta of CHANNEL_META) {
+        const row = byChannel.get(meta.name) || null;
+        const histKey = `${meta.name}|${src}|${dst}`;
+        const pts = deliveryHistory.get(histKey) || [];
+        if (row || pts.length) {
+          chartSeries.push({
+            label: meta.name,
+            color: meta.color,
+            width: meta.name.startsWith("High_") ? 2.5 : 2,
+            points: pts,
+          });
+        }
+        if (!row && !showIdle) continue;
+        renderedCount++;
+        const tr = document.createElement("tr");
+        tr.className = row ? "delivery-topic-row" : "delivery-topic-row idle";
+        tr.dataset.reliability = row?.reliability || meta.reliability;
+
+        const chTd = document.createElement("td");
+        const chWrap = document.createElement("div");
+        chWrap.className = "delivery-channel-cell";
+        const dot = document.createElement("span");
+        dot.className = "delivery-legend-dot";
+        dot.style.background = meta.color;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "delivery-channel-name";
+        nameSpan.textContent = meta.name;
+        const pill = document.createElement("span");
+        pill.className = `delivery-pill ${row?.reliability || meta.reliability}`;
+        pill.textContent = meta.badge;
+        chWrap.append(dot, nameSpan, pill);
+        chTd.appendChild(chWrap);
+        tr.appendChild(chTd);
+
+        tr.appendChild(makeRateCell(row));
+
+        const sentTd = document.createElement("td");
+        const recvTd = document.createElement("td");
+        const lostTd = document.createElement("td");
+        if (row) {
+          sentTd.textContent = String(row.sent ?? row.expected ?? 0);
+          recvTd.textContent = String(row.received ?? 0);
+          lostTd.textContent = row.coverage_complete === false ? "Unknown" : String(row.lost ?? row.missing ?? 0);
+          const flowKey = `${row.topic}|${row.source}|${row.recipient}`;
+          const prev = deliveryVersions.get(flowKey);
+          if (prev && prev.sent < row.sent_event_version) sentTd.className = "delivery-new";
+          if (prev && prev.received < row.received_event_version) recvTd.className = "delivery-new";
+          deliveryVersions.set(flowKey, { sent: row.sent_event_version, received: row.received_event_version });
+        } else {
+          sentTd.textContent = "0";
+          recvTd.textContent = "0";
+          lostTd.textContent = "0";
+        }
+        tr.append(sentTd, recvTd, lostTd, makeRecoveryCell(row, row?.reliability || meta.reliability));
+        deliveryBody.appendChild(tr);
+      }
+
+      for (const row of extraRows) {
+        renderedCount++;
+        const tr = document.createElement("tr");
+        tr.className = "delivery-topic-row";
+        tr.dataset.reliability = row.reliability || "unknown";
+        const td0 = document.createElement("td");
+        td0.textContent = row.topic;
+        tr.append(td0, makeRateCell(row));
+        const sentTd = document.createElement("td"); sentTd.textContent = String(row.sent ?? 0);
+        const recvTd = document.createElement("td"); recvTd.textContent = String(row.received ?? 0);
+        const lostTd = document.createElement("td"); lostTd.textContent = row.coverage_complete === false ? "Unknown" : String(row.lost ?? 0);
+        tr.append(sentTd, recvTd, lostTd, makeRecoveryCell(row, row.reliability || "unknown"));
+        deliveryBody.appendChild(tr);
+      }
+
+      deliveryTable.hidden = renderedCount === 0;
+      deliveryEmpty.hidden = renderedCount > 0;
+      if (renderedCount === 0) deliveryEmpty.textContent = "No active channels on this link yet.";
+      renderDeliveryChart(
+        chartSeries,
+        `Rolling Delivery % — ${selectedLink.replace(" -> ", " → ")}`,
+        nowMs,
+        emaneControllerAvailable ? emaneHistory.get(selectedLink) || [] : undefined
+      );
     } else {
-      deliveryEmpty.textContent = "Waiting for status samples.";
-    }
+      // By Channel view
+      renderImpairmentPill(null);
+      const selectedChannel = deliveryChannelSelect.value || "all";
+      deliveryColPrimary.textContent = selectedChannel === "all" ? "Channel · Link" : "Link";
+      const matching = rows
+        .filter((row) => selectedChannel === "all" || row.topic === selectedChannel)
+        .sort((a, b) => {
+          const aSelected = linkKey(a.source, a.recipient) === selectedPath;
+          const bSelected = linkKey(b.source, b.recipient) === selectedPath;
+          if (aSelected !== bSelected) return aSelected ? -1 : 1;
+          const oa = CHANNEL_META_BY_NAME.get(a.topic)?.order ?? 99;
+          const ob = CHANNEL_META_BY_NAME.get(b.topic)?.order ?? 99;
+          return oa - ob || linkKey(a.source, a.recipient).localeCompare(linkKey(b.source, b.recipient));
+        });
 
-    const routeGroups = new Map();
-    for (const row of filteredRows) {
-      const routeGroup = `${row.reliability || "unknown"}|${row.source || "Unknown"} -> ${row.recipient || "Unknown"}`;
-      if (!routeGroups.has(routeGroup)) routeGroups.set(routeGroup, []);
-      routeGroups.get(routeGroup).push(row);
-    }
+      const chartSeries = [];
+      let colorIdx = 0;
+      for (const row of matching) {
+        const meta = CHANNEL_META_BY_NAME.get(row.topic);
+        const lk = linkKey(row.source, row.recipient);
+        const color = selectedChannel === "all"
+          ? (meta?.color || LINK_PALETTE[colorIdx % LINK_PALETTE.length])
+          : LINK_PALETTE[colorIdx % LINK_PALETTE.length];
+        colorIdx++;
+        const pts = deliveryHistory.get(`${row.topic}|${row.source}|${row.recipient}`) || [];
+        if (pts.length && chartSeries.length < 10) {
+          chartSeries.push({
+            label: selectedChannel === "all" ? `${row.topic} (${lk.replace(" -> ", "→")})` : lk.replace(" -> ", " → "),
+            color,
+            width: 2,
+            points: pts,
+          });
+        }
+        const tr = document.createElement("tr");
+        tr.className = "delivery-topic-row";
+        tr.classList.toggle("selected", lk === selectedPath);
+        tr.dataset.reliability = row.reliability || "unknown";
+        const td0 = document.createElement("td");
+        const wrap = document.createElement("div");
+        wrap.className = "delivery-channel-cell";
+        const dot = document.createElement("span");
+        dot.className = "delivery-legend-dot";
+        dot.style.background = color;
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "delivery-channel-name";
+        nameSpan.textContent = selectedChannel === "all"
+          ? `${row.topic} · ${lk.replace(" -> ", " → ")}`
+          : lk.replace(" -> ", " → ");
+        const pill = document.createElement("span");
+        pill.className = `delivery-pill ${row.reliability || "unknown"}`;
+        pill.textContent = meta?.badge || (row.reliability === "reliable" ? "Reliable" : "Best Effort");
+        wrap.append(dot, nameSpan, pill);
+        td0.appendChild(wrap);
+        const profile = previousConditions?.get(lk);
+        if (profile) {
+          const note = document.createElement("div");
+          note.className = "delivery-condition";
+          note.textContent = `EMANE · ${profile}`;
+          td0.appendChild(note);
+        }
+        tr.append(td0, makeRateCell(row));
+        const sentTd = document.createElement("td"); sentTd.textContent = String(row.sent ?? row.expected ?? 0);
+        const recvTd = document.createElement("td"); recvTd.textContent = String(row.received ?? 0);
+        const lostTd = document.createElement("td"); lostTd.textContent = row.coverage_complete === false ? "Unknown" : String(row.lost ?? row.missing ?? 0);
+        tr.append(sentTd, recvTd, lostTd, makeRecoveryCell(row, row.reliability || "unknown"));
+        deliveryBody.appendChild(tr);
+      }
 
-    let previousReliability = null;
-    const labels = { reliable: "Reliable", best_effort: "Best Effort", unknown: "Unknown QoS" };
-    const order = { reliable: 0, best_effort: 1, unknown: 2 };
-    for (const [key, groupRows] of [...routeGroups].sort((a, b) =>
-      (order[a[1][0].reliability] ?? 2) - (order[b[1][0].reliability] ?? 2) || a[0].localeCompare(b[0]))) {
-      const reliability = groupRows[0].reliability || "unknown";
-      const routeGroup = key.split("|")[1];
-      if (reliability !== previousReliability) {
-        const heading = document.createElement("tr");
-        heading.className = "delivery-reliability-group";
-        heading.dataset.reliability = reliability;
-        const cell = document.createElement("th");
-        cell.colSpan = 5;
-        cell.textContent = labels[reliability] || labels.unknown;
-        heading.appendChild(cell);
-        deliveryBody.appendChild(heading);
-        previousReliability = reliability;
-      }
-      const groupRow = document.createElement("tr");
-      groupRow.className = "delivery-route-group";
-      const groupCell = document.createElement("td");
-      groupCell.colSpan = 5;
-      groupCell.textContent = `${routeGroup} (${groupRows.length} topics)`;
-      groupRow.appendChild(groupCell);
-      deliveryBody.appendChild(groupRow);
-      const groupKey = key.replace(/[^a-zA-Z0-9_-]/g, "_");
-      let expanded = true;
-      groupRow.classList.add("expanded");
-      for (const row of groupRows) {
-      const tableRow = document.createElement("tr");
-      tableRow.className = "delivery-topic-row";
-      tableRow.dataset.reliability = reliability;
-      tableRow.dataset.routeGroup = groupKey;
-      const flow = document.createElement("td");
-      flow.textContent = row.topic;
-      tableRow.appendChild(flow);
-      const flowKey = `${row.topic}|${row.source}|${row.recipient}`;
-      const sent = document.createElement("td");
-      sent.textContent = String(row.sent ?? row.expected ?? 0);
-      const previous = deliveryVersions.get(flowKey);
-      if (previous && previous.sent < row.sent_event_version) {
-        sent.className = "delivery-new";
-      }
-      tableRow.appendChild(sent);
-      const received = document.createElement("td");
-      received.textContent = String(row.received);
-      if (previous && previous.received < row.received_event_version) {
-        received.className = "delivery-new";
-      }
-      tableRow.appendChild(received);
-      const missing = document.createElement("td");
-      missing.textContent = row.coverage_complete === false ? "Unknown" : String(row.lost ?? row.missing);
-      tableRow.appendChild(missing);
-      const recovery = document.createElement("td");
-      recovery.className = "delivery-recovery";
-      recovery.textContent = "—";
-      recovery.title = "Reliable samples only; no confirmed recoveries observed in this window.";
-      if (reliability === "reliable") {
-        if (row.coverage_complete === false) {
-          recovery.textContent = "Unknown";
-          recovery.title = "Source or destination WAN capture coverage is incomplete within this window.";
-        } else if (Number.isFinite(row.avg_recovery_ms) && row.recovered_samples > 0) {
-          const duration = row.avg_recovery_ms >= 1000
-            ? `${(row.avg_recovery_ms / 1000).toFixed(2)} s`
-            : `${row.avg_recovery_ms.toFixed(1)} ms`;
-          recovery.textContent = `${duration} (${row.recovered_samples})`;
-          recovery.title = `Mean original WAN send to complete WAN receipt for ${row.recovered_samples} samples received after a confirmed resend.`;
-        }
-      } else {
-        recovery.title = "Recovery timing applies only to Reliable topics.";
-      }
-      tableRow.appendChild(recovery);
-      deliveryVersions.set(flowKey, {
-        sent: row.sent_event_version,
-        received: row.received_event_version,
-      });
-      deliveryBody.appendChild(tableRow);
-      }
-      groupRow.addEventListener("click", () => {
-        expanded = !expanded;
-        groupRow.classList.toggle("expanded", expanded);
-        for (const topicRow of deliveryBody.querySelectorAll(`tr[data-route-group="${groupKey}"]`)) {
-          topicRow.hidden = !expanded;
-        }
-      });
+      deliveryTable.hidden = matching.length === 0;
+      deliveryEmpty.hidden = matching.length > 0;
+      if (matching.length === 0) deliveryEmpty.textContent = "No active flows for this channel.";
+      const chartTitle = selectedChannel === "all"
+        ? "Rolling Delivery % — All Channels"
+        : `Rolling Delivery % — ${selectedChannel} across links`;
+      renderDeliveryChart(chartSeries, chartTitle, nowMs);
     }
   }
 
@@ -439,7 +680,7 @@
     }
     if (name === "delivery") {
       refreshDelivery();
-      refreshDeliveryConfig();
+      refreshExperimentController();
     }
     if (name === "experiment") refreshExperimentController();
     window.dispatchEvent(new CustomEvent("act-workspace-change", { detail: { name } }));
@@ -450,31 +691,6 @@
       .then((response) => response.ok ? response.json() : Promise.reject(response.status))
       .then(renderDelivery)
       .catch(() => {});
-  }
-
-  function refreshDeliveryConfig() {
-    if (configRequest) return configRequest;
-    deliveryConfigStatus.textContent = "Loading configured WAN QoS…";
-    configRequest = fetch("/api/delivery_config")
-      .then(response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
-      })
-      .then(config => {
-        if (typeof config.available !== "boolean" || !config.topics || typeof config.topics !== "object") {
-          throw new Error("Invalid configured WAN QoS response");
-        }
-        deliveryConfig = config;
-        renderDelivery(latestSnapshot);
-      })
-      .catch(error => {
-        deliveryConfig = {available: false, topics: {},
-          reason: `Configured WAN QoS unavailable: ${error.message}`};
-        renderDelivery(latestSnapshot);
-        console.warn("Delivery configuration request failed", error);
-      })
-      .finally(() => { configRequest = null; });
-    return configRequest;
   }
 
   function setExperimentEnabled(enabled, unavailableReason) {
@@ -493,18 +709,42 @@
     experimentDuplicate.disabled = !enabled;
     experimentState.textContent = enabled ? "Controller ready" : (unavailableReason || "Controller unavailable");
     experimentState.classList.toggle("ready", enabled);
+    emaneControllerAvailable = enabled;
+    emaneWidgetApply.disabled = !enabled || !draft || emaneWidgetSrc.value === emaneWidgetDst.value;
+    emaneWidgetResetAll.disabled = !enabled;
+    if (!enabled) {
+      emaneWidgetPill.dataset.state = "unavailable";
+      emaneWidgetPill.textContent = "EMANE unavailable";
+      emaneWidgetQuickReset.hidden = true;
+      emaneWidgetActiveList.textContent = experimentState.textContent;
+      experimentCurrentPath.textContent = "Unknown";
+      experimentCurrentNetwork.textContent = experimentCurrentPathloss.textContent = experimentCurrentUpdated.textContent = "—";
+      deliveryImpairmentPill.hidden = true;
+      emaneHistory.clear();
+      previousConditions = null;
+      window.dispatchEvent(new CustomEvent("act-network-state", { detail: null }));
+    }
   }
 
   function refreshExperimentController() {
-    refreshExperimentConfiguration();
+    if (writing) return;
+    const version = ++experimentRequestVersion;
+    if (document.body.dataset.activeTab === "experiment") refreshExperimentConfiguration();
+    const read = async url => {
+      const response = await fetch(url, { signal: AbortSignal.timeout(2800) });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    };
     Promise.all([
-      fetch(controllerUrl).then((response) => response.json()),
-      fetch(`${location.protocol}//${location.host}/api/mesh_status`).then((response) => response.json()),
+      read(controllerUrl), read("/api/mesh_status"),
     ]).then(([status, mesh]) => {
-      rebuildExperimentNodeOptions(mesh);
+      if (version !== experimentRequestVersion) return;
+      rebuildExperimentNodeOptions(mesh, status.impairments || []);
       setExperimentEnabled(Boolean(status.available), status.unavailable_reason);
-      renderExperimentState(status);
-    }).catch(() => setExperimentEnabled(false));
+      if (status.available) renderExperimentState(status);
+    }).catch(error => {
+      if (version === experimentRequestVersion) setExperimentEnabled(false, error.message);
+    });
   }
 
   async function refreshExperimentConfiguration() {
@@ -580,10 +820,13 @@
     }
   }
 
-  function rebuildExperimentNodeOptions(mesh) {
-    const previousSource = experimentSource.value || "Platform_30";
-    const previousDestination = experimentDestination.value || "Control_20";
+  function rebuildExperimentNodeOptions(mesh, impairments) {
     const nodes = new Set(["Control_20"]);
+    for (const imp of impairments) {
+      nodes.add(imp.source);
+      nodes.add(imp.destination);
+    }
+    if (selectedPath) selectedPath.split(" -> ").forEach(node => nodes.add(node));
     for (const row of mesh || []) {
       const data = row.data || {};
       if (data.observer_node) nodes.add(data.observer_node);
@@ -594,7 +837,8 @@
       }
     }
     const sorted = [...nodes].sort();
-    for (const select of [experimentSource, experimentDestination]) {
+    for (const select of [experimentSource, experimentDestination, emaneWidgetSrc, emaneWidgetDst]) {
+      const prev = select.value;
       select.replaceChildren();
       for (const node of sorted) {
         const option = document.createElement("option");
@@ -603,16 +847,176 @@
         option.textContent = boat ? `${node} (${teamNames[boat.squad] || boat.squad || "Unassigned"})` : node;
         select.appendChild(option);
       }
+      if (prev && sorted.includes(prev)) select.value = prev;
     }
-    experimentSource.value = sorted.includes(previousSource) ? previousSource : sorted.find((node) => node !== "Control_20") || sorted[0];
-    experimentDestination.value = sorted.includes(previousDestination) ? previousDestination : "Control_20";
-    if (experimentSource.value === experimentDestination.value && sorted.length > 1) {
-      experimentDestination.value = sorted.find((node) => node !== experimentSource.value) || sorted[0];
+    if (!selectedPath && sorted.length > 1) {
+      selectPath(impairments[0]?.source || "Control_20", impairments[0]?.destination || sorted[1]);
+    }
+  }
+
+  function selectPath(src, dst, direction = "forward") {
+    if (!src || !dst || src === dst) {
+      emaneWidgetStatus.textContent = "Choose two different nodes.";
+      emaneWidgetApply.disabled = true;
+      return;
+    }
+    selectedPath = linkKey(src, dst);
+    for (const [select, node] of [[emaneWidgetSrc, src], [experimentSource, src],
+      [emaneWidgetDst, dst], [experimentDestination, dst]]) {
+      if (![...select.options].some(option => option.value === node)) select.add(new Option(node, node));
+      select.value = node;
+    }
+    emaneWidgetDir.value = experimentDirection.value = direction;
+    networkFocus.textContent = `Selected: ${src} ${direction === "forward" ? "→" : "↔"} ${dst}`;
+    draft = false;
+    emaneWidgetApply.disabled = true;
+    emaneWidgetStatus.textContent = "Choose a preset or edit values, then apply.";
+    renderEmaneWidget(latestImpairments);
+    if (document.body.dataset.activeTab === "delivery") renderDelivery(latestSnapshot);
+  }
+
+  function formatImpairmentShort(imp) {
+    if (imp.kind === "commeffect") {
+      const parts = [];
+      if (Number(imp.loss_percent) > 0) parts.push(`${imp.loss_percent}% loss`);
+      if (Number(imp.latency_ms) > 0) parts.push(`${imp.latency_ms} ms`);
+      if (Number(imp.jitter_ms) > 0) parts.push(`±${Number(imp.jitter_ms).toFixed(0)} ms`);
+      if (Number(imp.unicast_bps) > 0) parts.push(`${imp.unicast_bps / 1000} kbps`);
+      if (Number(imp.broadcast_bps) > 0) parts.push(`${imp.broadcast_bps / 1000} kbps broadcast`);
+      if (Number(imp.duplicate_percent) > 0) parts.push(`${imp.duplicate_percent}% duplicate`);
+      return parts.join(" · ") || "Active";
+    }
+    return `${Number(imp.pathloss_db).toFixed(0)} dB`;
+  }
+
+  function renderEmaneWidget(impairments) {
+    if (!emaneControllerAvailable) return;
+    const selected = impairments.find(imp => imp.kind === "commeffect" && linkKey(imp.source, imp.destination) === selectedPath);
+    if (!draft) {
+      emaneWidgetLoss.value = selected?.loss_percent || 0;
+      emaneWidgetLatency.value = selected?.latency_ms || 0;
+      emaneWidgetKbps.value = (selected?.unicast_bps || 0) / 1000;
+    }
+    emaneWidgetResetAll.disabled = !impairments.length;
+    if (impairments.length === 0) {
+      emaneWidgetPill.dataset.state = "nominal";
+      emaneWidgetPill.textContent = "EMANE · No impairments applied";
+      emaneWidgetQuickReset.hidden = true;
+    } else {
+      const imp = selected || impairments[0];
+      const more = impairments.length > 1 ? ` +${impairments.length - 1} more` : "";
+      emaneWidgetPill.dataset.state = "impaired";
+      emaneWidgetPill.textContent = `EMANE · ${imp.source} → ${imp.destination} · ${formatImpairmentShort(imp)}${more}`;
+      emaneWidgetQuickReset.hidden = !selected || selected.kind !== "commeffect";
+      emaneWidgetQuickReset.textContent = emaneWidgetDir.value === "forward" ? "Restore direction" : "Restore both directions";
+    }
+
+    emaneWidgetActiveList.replaceChildren();
+    if (!impairments.length) {
+      const empty = document.createElement("div");
+      empty.className = "emane-widget-empty";
+      empty.textContent = "No configured impairments. Observed performance may differ.";
+      emaneWidgetActiveList.appendChild(empty);
+      return;
+    }
+    for (const imp of impairments) {
+      const row = document.createElement("div");
+      row.className = "emane-widget-active-row";
+      const meta = document.createElement("div");
+      meta.className = "emane-widget-active-meta";
+      const title = document.createElement("strong");
+      title.textContent = `${imp.source} → ${imp.destination}`;
+      const detail = document.createElement("span");
+      detail.textContent = formatImpairmentShort(imp);
+      meta.append(title, detail);
+      const resetBtn = document.createElement("button");
+      resetBtn.type = "button";
+      resetBtn.className = "emane-widget-btn";
+      resetBtn.textContent = "Restore";
+      resetBtn.addEventListener("click", () => {
+        postWidgetImpairment({
+          source: imp.source,
+          destination: imp.destination,
+          direction: "forward",
+          kind: imp.kind || "commeffect",
+          reset: true,
+          pathloss_db: 0,
+          loss_percent: 0,
+          latency_ms: 0,
+          jitter_ms: 0,
+          unicast_bps: 0,
+          broadcast_bps: 0,
+          duplicate_percent: 0,
+        }, `Reset ${imp.source} → ${imp.destination}`);
+      });
+      row.append(meta, resetBtn);
+      emaneWidgetActiveList.appendChild(row);
+    }
+  }
+
+  async function postWidgetImpairment(payload, okMessage) {
+    if (writing || !emaneControllerAvailable) return;
+    writing = true;
+    ++experimentRequestVersion;
+    emaneWidgetPopover.inert = true;
+    emaneWidgetQuickReset.disabled = experimentApply.disabled = experimentReset.disabled = true;
+    emaneWidgetStatus.textContent = "Applying…";
+    try {
+      const resp = await fetch(controllerUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      if (!data.available || !Array.isArray(data.impairments)) throw new Error(data.unavailable_reason || "Controller state unavailable");
+      draft = false;
+      setExperimentEnabled(true);
+      renderExperimentState(data);
+      if (document.body.dataset.activeTab === "delivery") {
+        renderDelivery(latestSnapshot);
+      }
+      emaneWidgetStatus.textContent = okMessage;
+      experimentState.textContent = okMessage;
+    } catch (err) {
+      emaneWidgetStatus.textContent = `Error: ${err.message}`;
+      experimentState.textContent = emaneWidgetStatus.textContent;
+      showEditor(true);
+      setExperimentEnabled(emaneControllerAvailable, err.message);
+    } finally {
+      writing = false;
+      emaneWidgetPopover.inert = false;
+      emaneWidgetQuickReset.disabled = false;
     }
   }
 
   function renderExperimentState(status) {
     const impairments = status.impairments || [];
+    const conditions = new Map();
+    for (const imp of impairments) {
+      const path = linkKey(imp.source, imp.destination);
+      conditions.set(path, [conditions.get(path), formatImpairmentShort(imp)].filter(Boolean).join(" · "));
+    }
+    if (previousConditions) {
+      for (const path of new Set([...conditions.keys(), ...previousConditions.keys()])) {
+        if (conditions.get(path) === previousConditions.get(path)) continue;
+        changes.unshift({ path, t: Date.now(), action: conditions.has(path) ? "Applied" : "Restored", values: conditions.get(path) });
+      }
+      changes.splice(100);
+      if (changes.length) document.getElementById("experiment-history").replaceChildren(...changes.map(change => {
+        const row = document.createElement("div");
+        row.textContent = `${new Date(change.t).toLocaleTimeString()} · ${change.action} · ${change.path.replace(" -> ", " → ")} ${change.values || ""}`;
+        return row;
+      }));
+    }
+    previousConditions = conditions;
+    window.dispatchEvent(new CustomEvent("act-network-state", { detail: conditions }));
+    latestImpairments = impairments;
+    renderEmaneWidget(impairments);
+    if (document.body.dataset.activeTab === "delivery") {
+      recordEmaneHistory(latestSnapshot?.rows || [], Date.now());
+      renderImpairmentPill(deliveryLinkSelect.value);
+    }
     if (impairments.length > 0) {
       experimentCurrentPath.textContent = impairments
         .map((impairment) => `${impairment.source} -> ${impairment.destination}`)
@@ -634,8 +1038,7 @@
       : "Waiting for EMANE counters";
   }
 
-  async function sendExperiment(pathlossDb, resetScenario = false) {
-    const requestVersion = ++experimentRequestVersion;
+  function sendExperiment(pathlossDb) {
     const kind = experimentKind.value;
     const source = experimentSource.value;
     const destination = experimentDestination.value;
@@ -643,8 +1046,7 @@
       kind,
       source,
       destination,
-      direction: resetScenario ? "bidirectional" : experimentDirection.value,
-      reset_all: resetScenario,
+      direction: experimentDirection.value,
       pathloss_db: pathlossDb,
       latency_ms: Number(experimentLatency.value),
       jitter_ms: Number(experimentJitter.value),
@@ -653,36 +1055,13 @@
       loss_percent: Number(experimentLoss.value),
       duplicate_percent: Number(experimentDuplicate.value),
     };
-    if (resetScenario) {
-      body.latency_ms = 0;
-      body.jitter_ms = 0;
-      body.unicast_bps = 0;
-      body.broadcast_bps = 0;
-      body.loss_percent = 0;
-      body.duplicate_percent = 0;
+    if (source === destination) {
+      experimentState.textContent = "Choose two different nodes.";
+      return;
     }
-    const response = await fetch(controllerUrl, {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(body),
-    });
-    const result = await response.json();
-    if (!response.ok) {
-      throw new Error(result.error || "EMANE controller request failed");
-    }
-    if (requestVersion !== experimentRequestVersion) return;
-    renderExperimentState(result);
-    experimentState.textContent = resetScenario
-      ? "Scenario reset"
-      : (kind === "commeffect" ? "Applied CommEffect" : `Applied ${pathlossDb} dB pathloss`);
-    if (resetScenario) {
-      experimentPathloss.value = "0";
-      experimentLatency.value = "0";
-      experimentJitter.value = "0";
-      experimentUnicast.value = "0";
-      experimentBroadcast.value = "0";
-      experimentLoss.value = "0";
-      experimentDuplicate.value = "0";
-    }
+    if (body.direction === "reverse") selectPath(destination, source);
+    else selectPath(source, destination, body.direction);
+    postWidgetImpairment(body, "Advanced settings submitted.");
   }
 
   function updateExperimentKindFields() {
@@ -696,42 +1075,122 @@
   }
 
   experimentApply.addEventListener("click", () => {
-    sendExperiment(Number(experimentPathloss.value)).catch((error) => {
-      experimentState.textContent = error.message;
-    });
-  });
-  experimentReset.addEventListener("click", () => {
-    sendExperiment(0, true).catch((error) => {
-      experimentState.textContent = error.message;
-    });
+    sendExperiment(Number(experimentPathloss.value));
   });
   experimentKind.addEventListener("change", updateExperimentKindFields);
 
   for (const tab of tabs) {
     tab.addEventListener("click", () => selectTab(tab.dataset.tab));
   }
-  deliveryNodeFilter.addEventListener("change", () => {
+  deliveryModeLinkBtn.addEventListener("click", () => {
+    deliveryViewMode = "link";
     renderDelivery(latestSnapshot);
   });
-  deliveryResolutionFilter.addEventListener("change", () => renderDelivery(latestSnapshot));
-  deliverySourceFilter.addEventListener("change", () => renderDelivery(latestSnapshot));
-  deliveryDestinationFilter.addEventListener("change", () => renderDelivery(latestSnapshot));
-  document.getElementById("delivery-topics-all").addEventListener("click", () => {
-    selectedTopics = null;
+  deliveryModeChannelBtn.addEventListener("click", () => {
+    deliveryViewMode = "channel";
     renderDelivery(latestSnapshot);
   });
-  document.getElementById("delivery-topics-clear").addEventListener("click", () => {
-    selectedTopics = new Set();
-    renderDelivery(latestSnapshot);
+  deliveryLinkSelect.addEventListener("change", () => selectPath(...deliveryLinkSelect.value.split(" -> ")));
+  deliverySwapBtn.addEventListener("click", () => {
+    const cur = deliveryLinkSelect.value;
+    if (!cur || !cur.includes(" -> ")) return;
+    const [src, dst] = cur.split(" -> ");
+    const flipped = linkKey(dst, src);
+    if ([...deliveryLinkSelect.options].some((o) => o.value === flipped)) {
+      selectPath(dst, src);
+    }
   });
+  deliveryChannelSelect.addEventListener("change", () => renderDelivery(latestSnapshot));
+  deliveryMissionFilter.addEventListener("change", () => renderDelivery(latestSnapshot));
+  deliveryShowIdle.addEventListener("change", () => renderDelivery(latestSnapshot));
+  window.addEventListener("resize", () => {
+    if (document.body.dataset.activeTab === "delivery") renderDelivery(latestSnapshot);
+  });
+  function showEditor(opening) {
+    emaneWidgetPopover.hidden = !opening;
+    emaneWidgetPill.setAttribute("aria-expanded", String(opening));
+    if (opening) refreshExperimentController();
+  }
+  emaneWidgetPill.addEventListener("click", () => showEditor(emaneWidgetPopover.hidden));
+  emaneWidgetClose.addEventListener("click", () => showEditor(false));
+  window.addEventListener("act-select-link", ({detail}) => {
+    selectPath(detail.source, detail.destination);
+    if (detail.edit) showEditor(true);
+  });
+  for (const select of [emaneWidgetSrc, emaneWidgetDst]) {
+    select.addEventListener("change", () => {
+      if (emaneWidgetSrc.value === emaneWidgetDst.value && selectedPath) {
+        const [src, dst] = selectedPath.split(" -> ");
+        selectPath(dst, src, emaneWidgetDir.value);
+      } else selectPath(emaneWidgetSrc.value, emaneWidgetDst.value, emaneWidgetDir.value);
+    });
+  }
+  emaneWidgetDir.addEventListener("change", () => {
+    experimentDirection.value = emaneWidgetDir.value;
+    networkFocus.textContent = `Selected: ${emaneWidgetSrc.value} ${emaneWidgetDir.value === "forward" ? "→" : "↔"} ${emaneWidgetDst.value}`;
+    renderEmaneWidget(latestImpairments);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !emaneWidgetPopover.hidden) {
+      showEditor(false);
+      emaneWidgetPill.focus();
+    }
+  });
+  const handleResetAll = () => postWidgetImpairment({ reset_all: true }, "All configured impairments removed.");
+  emaneWidgetResetAll.addEventListener("click", handleResetAll);
+  experimentReset.addEventListener("click", handleResetAll);
+  function applyProfile(loss, latency, kbps) {
+    const isClean = loss === 0 && latency === 0 && kbps === 0;
+    postWidgetImpairment({
+      source: emaneWidgetSrc.value,
+      destination: emaneWidgetDst.value,
+      direction: emaneWidgetDir.value,
+      kind: "commeffect",
+      reset: isClean,
+      loss_percent: loss,
+      latency_ms: latency,
+      jitter_ms: 0,
+      unicast_bps: Math.round(kbps * 1000),
+      broadcast_bps: 0,
+      duplicate_percent: 0,
+    }, `${isClean ? "Removed CommEffect" : "Applied CommEffect"} · ${networkFocus.textContent}`);
+  }
+  emaneWidgetQuickReset.addEventListener("click", () => applyProfile(0, 0, 0));
+  const fields = [emaneWidgetLoss, emaneWidgetLatency, emaneWidgetKbps];
+  emaneWidgetApply.addEventListener("click", () => {
+    if (fields.every(field => field.reportValidity())) applyProfile(...fields.map(field => field.valueAsNumber));
+  });
+  function markDraft() {
+    draft = true;
+    emaneWidgetApply.disabled = !emaneControllerAvailable || !selectedPath;
+    emaneWidgetStatus.textContent = "Not applied · Replaces CommEffect settings, including jitter, duplication and broadcast cap.";
+  }
+  for (const field of fields) field.addEventListener("input", markDraft);
+  for (const btn of emaneWidgetPopover.querySelectorAll("[data-preset]")) {
+    btn.addEventListener("click", () => {
+      const presets = {
+        clean:    { loss: 0,   latency: 0,   kbps: 0  },
+        lossy:    { loss: 30,  latency: 0,   kbps: 0  },
+        delay:    { loss: 0,   latency: 250, kbps: 0  },
+        cap:      { loss: 0,   latency: 0,   kbps: 64 },
+        degraded: { loss: 30,  latency: 150, kbps: 64 },
+        blackout: { loss: 100, latency: 0,   kbps: 0  },
+      };
+      const preset = presets[btn.dataset.preset];
+      if (!preset) return;
+      emaneWidgetLoss.value = String(preset.loss);
+      emaneWidgetLatency.value = String(preset.latency);
+      emaneWidgetKbps.value = String(preset.kbps);
+      markDraft();
+    });
+  }
+
   selectTab("mesh");
   updateExperimentKindFields();
+  refreshExperimentController();
 
   function connectDeliverySocket() {
     const socket = new WebSocket(websocketUrl);
-    socket.onopen = () => {
-      if (document.body.dataset.activeTab === "delivery") refreshDeliveryConfig();
-    };
     socket.onmessage = (event) => {
       try {
         const message = JSON.parse(event.data);
@@ -746,8 +1205,6 @@
     if (document.body.dataset.activeTab === "delivery") refreshDelivery();
   }, DELIVERY_REFRESH_MS);
   setInterval(() => {
-    if (document.body.dataset.activeTab === "experiment") {
-      refreshExperimentController();
-    }
-  }, EXPERIMENT_REFRESH_MS);
+    refreshExperimentController();
+  }, 3000);
 })();

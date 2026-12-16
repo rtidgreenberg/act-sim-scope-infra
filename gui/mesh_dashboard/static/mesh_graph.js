@@ -496,10 +496,24 @@
     return source || "link";
   }
 
+  let configuredLinks = null;
+  window.addEventListener("act-network-state", event => {
+    configuredLinks = event.detail;
+  });
+  function configuredPair(a, b) {
+    if (!configuredLinks) return "Unavailable";
+    return [`${a} -> ${b}`, `${b} -> ${a}`].filter(path => configuredLinks.has(path))
+      .map(path => `${path}: ${configuredLinks.get(path)}`).join("; ") || "None configured";
+  }
+  function selectNetworkEdge(edge, edit = false) {
+    window.dispatchEvent(new CustomEvent("act-select-link", {
+      detail: { source: edge.from, destination: edge.to, edit },
+    }));
+  }
   function edgeTitle(a, b, source, health = healthForPair(a, b)) {
     const directions = directionSummariesForPair(a, b);
     const directionText = directions.length ? `\n${directions.map(directionSummaryText).join("\n")}` : "";
-    return `${a} <-> ${b}\nobserved health: ${health.label}\ntopology evidence: ${topologySourceLabel(source)}${directionText}`;
+    return `${a} <-> ${b}\nEMANE: ${configuredPair(a, b)}\nobserved health: ${health.label}\ntopology evidence: ${topologySourceLabel(source)}${directionText}`;
   }
 
   function restyleEdgesForHealth() {
@@ -928,12 +942,6 @@
     if (health && health.receive_profile) {
       platformHtml += detailRow("WAN receive profile", escHtml(health.receive_profile));
       if (health.receive_state) platformHtml += detailRow("Platform-reported phase", escHtml(health.receive_state));
-      if (health.receive_profile === "Init" || health.receive_profile === "ActiveMission") {
-        const interests = health.receive_profile === "ActiveMission"
-          ? "C2: Mission, Team; fleet navigation: PlatformStatus; same-team peers: PlatformMissionStatus, ContactReport"
-          : "C2: Mission, Team";
-        platformHtml += detailRow("application interests", escHtml(interests));
-      }
       if (health.receive_filter_error) {
         platformHtml += detailRow("receive filter error", escHtml(health.receive_filter_error));
       }
@@ -1561,6 +1569,7 @@
       `<section class="edge-detail-section">` +
         `<div class="edge-detail-title">${escHtml(a)} <span class="edge-detail-subtitle"><-></span> ${escHtml(b)}</div>` +
         `<div class="edge-detail-grid">` +
+          edgeDetailRow("EMANE", configuredPair(a, b)) +
           edgeDetailRow("health", health.label, ({ impaired: "bad", reliable: "repair", degraded: "warn" })[health.state]) +
           edgeDetailRow("topology evidence", evidenceText) +
         `</div>` +
@@ -1595,6 +1604,7 @@
       hideEdgeDetail();
       return;
     }
+    selectNetworkEdge(edge);
     const key = rememberLinkPair(edge.from, edge.to, edge.source);
     selectedEdgeId = edgeId;
     renderLinkDetail(knownLinkPairs.get(key), edge.source);
@@ -1995,6 +2005,8 @@
   function updateTopologyStatus(data) {
     const directCount = (data.peers || []).length;
     const aliveCount = (data.peers || []).filter((p) => p && p.presence === "PRESENCE_ALIVE").length;
+    document.getElementById("peer-summary").textContent =
+      `${data.observer_node} · ${aliveCount}/${directCount} direct peers reporting`;
     const relayedCount = edges.get({ filter: (e) => e.source === "peers_seen" }).length;
     const revision = data.state_revision != null ? ` · rev ${data.state_revision}` : "";
         topologyStatus = `View from ${data.observer_node} · control_lan · ${aliveCount}/${directCount} direct alive · ` +
@@ -2361,32 +2373,6 @@
     if (e.key === "Escape") closeTeamInput(null);
   });
 
-  function applyEdgeImpairment(source, destination, label, values) {
-    setStatus(`Applying ${label} on ${source} ↔ ${destination}…`);
-    return fetch(`${HTTP_ORIGIN}/api/emane_controller`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        source,
-        destination,
-        direction: "bidirectional",
-        kind: "commeffect",
-        loss_percent: values.loss_percent ?? 0,
-        latency_ms: values.latency_ms ?? 0,
-        jitter_ms: values.jitter_ms ?? 0,
-        unicast_bps: values.unicast_bps ?? 0,
-        broadcast_bps: values.broadcast_bps ?? 0,
-        duplicate_percent: 0,
-      }),
-    }).then(async (resp) => {
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
-      setStatus(`${source} ↔ ${destination}: ${label} applied`);
-    }).catch((err) => {
-      setStatus(`EMANE impairment failed (${source} ↔ ${destination}): ${err.message}`);
-    });
-  }
-
   function openEdgeContextMenu(edge, pageX, pageY) {
     ctxNodeId = null;
     ctxMenu.innerHTML = "";
@@ -2395,36 +2381,14 @@
     title.style.cssText = "padding:5px 14px;font-weight:700;font-size:12px;color:#7dd3fc;border-bottom:1px solid #2e3848;";
     ctxMenu.appendChild(title);
 
-    const presets = [
-      { label: "Degrade: 25% packet loss", color: "#fbbf24", values: { loss_percent: 25 } },
-      { label: "Degrade: 50% packet loss", color: "#fb923c", values: { loss_percent: 50 } },
-      { label: "Kill link: 100% loss", color: "#f87171", values: { loss_percent: 100 } },
-      { label: "High latency: 250 ms (+50 ms jitter)", color: "#fbbf24", values: { latency_ms: 250, jitter_ms: 50 } },
-      { label: "Constrained: 256 kbps + 10% loss", color: "#fb923c", values: { unicast_bps: 256000, broadcast_bps: 256000, loss_percent: 10 } },
-    ];
-    for (const p of presets) {
-      const item = document.createElement("div");
-      item.textContent = p.label;
-      item.style.cssText = `padding:5px 14px;cursor:pointer;color:${p.color};`;
-      item.addEventListener("mouseenter", () => { item.style.background = "#2a2d38"; });
-      item.addEventListener("mouseleave", () => { item.style.background = ""; });
-      item.addEventListener("click", () => {
-        hideCtxMenu();
-        applyEdgeImpairment(edge.from, edge.to, p.label, p.values);
-      });
-      ctxMenu.appendChild(item);
-    }
-
-    const restore = document.createElement("div");
-    restore.textContent = "Restore link (0% loss / 0 ms)";
-    restore.style.cssText = "padding:6px 14px;cursor:pointer;color:#4ade80;border-top:1px solid #2e3848;font-weight:600;";
-    restore.addEventListener("mouseenter", () => { restore.style.background = "#2a2d38"; });
-    restore.addEventListener("mouseleave", () => { restore.style.background = ""; });
-    restore.addEventListener("click", () => {
+    const adjust = document.createElement("button");
+    adjust.className = "emane-widget-btn";
+    adjust.textContent = "Adjust network conditions…";
+    adjust.addEventListener("click", () => {
       hideCtxMenu();
-      applyEdgeImpairment(edge.from, edge.to, "Restored (nominal)", { loss_percent: 0, latency_ms: 0, jitter_ms: 0, unicast_bps: 0, broadcast_bps: 0 });
+      selectNetworkEdge(edge, true);
     });
-    ctxMenu.appendChild(restore);
+    ctxMenu.appendChild(adjust);
 
     const inspect = document.createElement("div");
     inspect.textContent = "Inspect link (Stats & Activity)";

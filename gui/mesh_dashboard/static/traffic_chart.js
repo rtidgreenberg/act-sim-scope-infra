@@ -807,6 +807,7 @@
     ctx.restore();
   }
 
+  new ResizeObserver(syncGraphBottomToPanel).observe(panel);
   window.addEventListener("resize", () => {
     if (activeChartMode === "delivery" || activeChartMode === "recovery") drawChannelChart();
     syncGraphBottomToPanel();
