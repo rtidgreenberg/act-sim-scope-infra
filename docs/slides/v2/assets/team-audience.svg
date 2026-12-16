@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>Gateway A sends a Team Alpha sample to B and C, with no copy for D on Team Bravo</title>
+  <path fill="#f1f5f9" d="M0 8H484V348H0Z M762 8H1152V222H762Z M762 240H1152V348H762Z"/>
+  <text x="242" y="54" font-size="19" letter-spacing="2" fill="#486179">LOCAL DDS</text>
+  <rect x="20" y="124" width="210" height="108" fill="white" stroke="#abc0d2" stroke-width="2"/>
+  <text x="125" y="166">23 °C sample</text>
+  <text x="125" y="203" font-size="21">For Team Alpha</text>
+  <path stroke="#7896af" stroke-width="4" d="M230 178H290"/>
+  <path fill="#004c97" d="M290 78H464V278H290Z M786 30H962V98H786Z M786 132H962V200H786Z M786 260H962V328H786Z"/>
+  <g fill="white">
+    <text x="377" y="170">Gateway A</text>
+    <text x="377" y="205" font-size="20">Team filter</text>
+    <text x="874" y="72">Gateway B</text>
+    <text x="874" y="174">Gateway C</text>
+    <text x="874" y="302">Gateway D</text>
+  </g>
+  <text x="1057" y="123">Team Alpha</text>
+  <text x="1057" y="302">Team Bravo</text>
+  <path d="M464 117H510V64H767 M464 166H767" fill="none" stroke="#004c97" stroke-width="5"/>
+  <path fill="#004c97" d="M786 64l-22 -12v24Z M786 166l-22 -12v24Z"/>
+  <text x="634" y="47">23 °C</text>
+  <text x="634" y="149">23 °C</text>
+  <text x="624" y="302" fill="#486179">No copy sent</text>
+</svg>

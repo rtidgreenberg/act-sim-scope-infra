@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="420" viewBox="0 0 1160 420" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-size="23" fill="#163a5c">
+  <title>One sensor produces three kinds of data, each with two priority choices</title>
+  <rect x="6" y="12" width="1148" height="396" rx="10" fill="#f2f4f6" stroke="#bbbcbc" stroke-width="2"/>
+  <g font-weight="bold" font-size="26" fill="#004c97">
+    <text x="360" y="62">Event</text><text x="666" y="62">State</text><text x="972" y="62">Periodic</text>
+  </g>
+  <text x="360" y="104">Every alarm</text><text x="666" y="104">Latest limit per sensor</text><text x="972" y="104">Fresh readings</text>
+  <g stroke-width="2">
+    <path d="M212 142h296v80H212Z M518 142h296v80H518Z M824 142h296v80H824Z" fill="#fff1df" stroke="#ed8b00"/>
+    <path d="M212 239h296v80H212Z M518 239h296v80H518Z M824 239h296v80H824Z" fill="#e5f3ff" stroke="#62b5e5"/>
+  </g>
+  <g font-weight="bold">
+    <text x="108" y="190">High priority</text><text x="108" y="287">Low priority</text>
+    <text x="360" y="190">High_Event</text><text x="666" y="190">High_State</text><text x="972" y="190">High_Periodic</text>
+    <text x="360" y="287">Low_Event</text><text x="666" y="287">Low_State</text><text x="972" y="287">Low_Periodic</text>
+  </g>
+  <rect x="212" y="338" width="908" height="54" rx="6" fill="#004c97"/>
+  <text x="666" y="373" fill="white" font-weight="bold">Shared gateway send limit</text>
+</svg>

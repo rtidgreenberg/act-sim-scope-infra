@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="420" viewBox="0 0 1160 420" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-size="24" fill="#163a5c">
+  <title>Recovery of alarms, the temperature limit and readings after one link outage</title>
+  <rect x="4" y="10" width="488" height="400" rx="10" fill="#f2f4f6" stroke="#bbbcbc" stroke-width="2"/>
+  <rect x="728" y="10" width="428" height="400" rx="10" fill="#f2f4f6" stroke="#bbbcbc" stroke-width="2"/>
+  <g fill="#004c97" font-weight="bold">
+    <text x="248" y="54">Site A during the outage</text><text x="942" y="54">Site B after reconnection</text>
+  </g>
+  <g fill="white" stroke="#004c97" stroke-width="2">
+    <rect x="26" y="85" width="444" height="80" rx="6"/>
+    <rect x="26" y="194" width="444" height="80" rx="6"/>
+    <rect x="26" y="303" width="444" height="80" rx="6"/>
+    <rect x="750" y="85" width="384" height="80" rx="6"/>
+    <rect x="750" y="194" width="384" height="80" rx="6"/>
+    <rect x="750" y="303" width="384" height="80" rx="6"/>
+  </g>
+  <text x="248" y="133">Alarms A and B</text><text x="942" y="133">Both alarms arrive</text>
+  <text x="248" y="242">Limit changes from 40 to 45 °C</text><text x="942" y="242">Only 45 °C is replayed</text>
+  <text x="248" y="351">Readings: 21, 22, 23 °C</text><text x="942" y="351">Wait for the next reading</text>
+  <g font-weight="bold" fill="#004c97">
+    <text x="610" y="109">Event</text><text x="610" y="218">State</text><text x="610" y="327">Periodic</text>
+  </g>
+  <path d="M470 136H744l-14 -10m14 10l-14 10 M470 245H744l-14 -10m14 10l-14 10" fill="none" stroke="#004c97" stroke-width="4"/>
+  <path d="M470 354H610 M610 341V367" fill="none" stroke="#7896af" stroke-width="4"/>
+</svg>

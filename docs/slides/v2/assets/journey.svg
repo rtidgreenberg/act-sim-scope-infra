@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>Sensor 7 sends 23 °C to the display over Low_Periodic</title>
+  <path fill="#f1f5f9" d="M0 12H376V344H0Z M776 12H1152V344H776Z"/>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="188" y="51">SITE A / LOCAL DDS</text>
+    <text x="964" y="51">SITE B / LOCAL DDS</text>
+  </g>
+  <path fill="white" stroke="#abc0d2" stroke-width="2" d="M18 140H150V248H18Z M1002 140H1134V248H1002Z"/>
+  <text x="84" y="179">Sensor 7</text><text x="1068" y="179">Display</text>
+  <g font-size="32">
+    <text x="84" y="224">23 °C</text><text x="1068" y="224">23 °C</text>
+  </g>
+  <path stroke="#165a86" stroke-width="4" d="M150 194H198 M948 194H996"/>
+  <path fill="#165a86" d="M203 194l-15 -9v18Z M1001 194l-15 -9v18Z"/>
+  <path fill="#004c97" d="M204 105H356V283H204Z M796 105H948V283H796Z"/>
+  <g fill="white">
+    <text x="280" y="185">ACT</text><text x="280" y="219">Gateway A</text>
+    <text x="872" y="185">ACT</text><text x="872" y="219">Gateway B</text>
+  </g>
+  <g opacity=".45" stroke-width="4">
+    <path stroke="#ed8b00" d="M356 125H796 M356 149H796 M356 173H796"/>
+    <path stroke="#62b5e5" d="M356 215H796 M356 239H796"/>
+  </g>
+  <path stroke="#62b5e5" stroke-width="8" d="M356 263H776"/>
+  <path fill="#62b5e5" d="M796 263l-24 -14v28Z"/>
+  <text x="576" y="309" fill="#165a86">Low_Periodic</text>
+</svg>

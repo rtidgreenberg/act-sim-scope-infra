@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="420" viewBox="0 0 1160 420" font-family="Arial, Liberation Sans, sans-serif" text-anchor="middle" font-size="23" fill="#163a5c">
+  <title>Outbound and inbound paths through one Connext ACT Gateway</title>
+  <rect x="250" y="8" width="660" height="404" rx="10" fill="#f2f4f6" stroke="#bbbcbc" stroke-width="2"/>
+  <rect x="250" y="8" width="660" height="62" rx="8" fill="#004c97"/>
+  <text x="580" y="48" fill="white" font-size="28" font-weight="bold">Connext ACT Gateway</text>
+  <g fill="white" stroke="#004c97" stroke-width="2">
+    <rect x="4" y="108" width="190" height="252" rx="8"/>
+    <rect x="285" y="108" width="266" height="102" rx="6"/>
+    <rect x="609" y="108" width="266" height="102" rx="6"/>
+    <rect x="285" y="258" width="266" height="102" rx="6"/>
+    <rect x="609" y="258" width="266" height="102" rx="6"/>
+  </g>
+  <rect x="966" y="108" width="190" height="252" rx="8" fill="#fff1df" stroke="#ed8b00" stroke-width="2"/>
+  <g font-weight="bold" fill="#004c97">
+    <text x="99" y="213">Local DDS</text><text x="1061" y="213">Shared WAN</text>
+    <text x="418" y="149">Select updates</text><text x="742" y="149">Send</text>
+    <text x="742" y="299">Receive</text><text x="418" y="299">Republish</text>
+  </g>
+  <text x="99" y="251">Applications</text><text x="1061" y="251">Other sites</text>
+  <text x="418" y="185">Topics, rates, audience</text><text x="742" y="185">Compress and pace</text>
+  <text x="742" y="335">Unpack the sample</text><text x="418" y="335">Original DDS type</text>
+  <path d="M194 159H280l-13 -10m13 10l-13 10 M551 159H604l-13 -10m13 10l-13 10 M875 159H961l-13 -10m13 10l-13 10
+           M966 309H880l13 -10m-13 10l13 10 M609 309H556l13 -10m-13 10l13 10 M285 309H199l13 -10m-13 10l13 10"
+        stroke="#004c97" stroke-width="4" fill="none"/>
+</svg>

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1152 360" font-family="Arial, sans-serif" font-size="23" font-weight="bold" fill="#163a5c">
+  <title>Configured peer list versus application bootstrap through a C2 directory</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#004c97"/></marker>
+    <g id="direct" text-anchor="middle">
+      <path d="M494 0H679V78H494Z M928 0H1113V78H928Z" fill="#004c97"/>
+      <text x="586" y="47" fill="white">Gateway A</text>
+      <text x="1020" y="47" fill="white">Gateway B</text>
+      <path d="M679 51H924" stroke="#004c97" stroke-width="4" marker-end="url(#arrow)"/>
+      <text x="803" y="34" font-size="20">Unicast discovery</text>
+    </g>
+  </defs>
+  <path fill="#f1f5f9" d="M0 5H1152V169H0Z M0 191H1152V355H0Z"/>
+  <text x="32" y="43">Configured unicast peers</text>
+  <text x="32" y="229">Application bootstrap</text>
+  <text x="312" y="229" fill="#526b80" font-size="19">Proof of concept</text>
+  <g fill="white" stroke="#96afc5" stroke-width="2">
+    <rect x="32" y="66" width="250" height="78"/>
+    <rect x="32" y="252" width="250" height="78"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="157" y="113">Initial peer list</text>
+    <text x="157" y="299">C2 directory</text>
+    <path d="M282 117H490 M282 303H490" stroke="#004c97" stroke-width="4" marker-end="url(#arrow)"/>
+    <text x="388" y="100" font-size="20">B’s address</text>
+    <text x="388" y="286" font-size="20">B’s address</text>
+  </g>
+  <text x="494" y="43" font-weight="normal">A starts with B’s address.</text>
+  <text x="494" y="229" font-weight="normal">A starts with C2 only, then adds B.</text>
+  <use href="#direct" y="66"/>
+  <use href="#direct" y="252"/>
+</svg>

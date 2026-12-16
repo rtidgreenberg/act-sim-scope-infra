@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Connext ACT</title>
+  <text x="576" y="46" font-size="34" fill="white">Connecting DDS applications across intermittent links</text>
+  <path d="M265 144H887 M265 168H887 M265 192H887" fill="none" stroke="#ed8b00" stroke-width="5"/>
+  <path d="M265 228H887 M265 252H887 M265 276H887" fill="none" stroke="#62b5e5" stroke-width="5"/>
+  <rect x="18" y="108" width="249" height="204" fill="#abc0d2"/>
+  <rect x="20" y="110" width="245" height="200" fill="white"/>
+  <text x="142" y="200" font-size="26" fill="#163a5c">Site A</text>
+  <text x="142" y="236" font-size="26" fill="#163a5c">ACT gateway</text>
+  <rect x="885" y="108" width="249" height="204" fill="#abc0d2"/>
+  <rect x="887" y="110" width="245" height="200" fill="white"/>
+  <text x="1009" y="200" font-size="26" fill="#163a5c">Site B</text>
+  <text x="1009" y="236" font-size="26" fill="#163a5c">ACT gateway</text>
+</svg>

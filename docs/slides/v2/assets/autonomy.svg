@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" font-size="25" text-anchor="middle" fill="#163a5c">
+  <title>Site A sets a five-update limit locally and receives link status from its gateway.</title>
+  <path fill="#f1f5f9" d="M0 12H706V344H0Z M922 12H1152V344H922Z"/>
+  <g fill="#486179" font-size="20" letter-spacing="2">
+    <text x="353" y="56">SITE A / LOCAL NETWORK</text>
+    <text x="1037" y="56">SITE B</text>
+  </g>
+  <rect x="24" y="104" width="192" height="170" fill="white" stroke="#abc0d2" stroke-width="2"/>
+  <text x="120" y="180">Local</text><text x="120" y="215">controller</text>
+  <path fill="#004c97" d="M494 104H682V274H494Z M942 104H1132V274H942Z"/>
+  <g fill="white">
+    <text x="588" y="180">ACT</text><text x="588" y="215">Gateway A</text>
+    <text x="1037" y="180">ACT</text><text x="1037" y="215">Gateway B</text>
+  </g>
+  <text x="355" y="114">Limit: 5 updates/s</text>
+  <path d="M216 139H486l-15 -10m15 10l-15 10" stroke="#004c97" stroke-width="5" fill="none"/>
+  <path d="M494 239H224l15 -10m-15 10l15 10" stroke="#00847f" stroke-width="5" fill="none"/>
+  <text x="355" y="278" fill="#006963">Link status</text>
+  <text x="812" y="150">Sensor data</text>
+  <path d="M682 189H934l-15 -10m15 10l-15 10" stroke="#62b5e5" stroke-width="6" fill="none"/>
+  <text x="812" y="235" fill="#486179" font-size="21">WAN</text>
+</svg>

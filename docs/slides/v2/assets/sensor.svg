@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>One sensor tells three different stories</title>
+  <rect x="10" y="109" width="245" height="138" fill="#004c97"/>
+  <text x="132" y="186" font-size="26" fill="white">Sensor 7</text>
+  <path d="M255 178H354 M354 61V295 M354 61H440 M354 178H440 M354 295H440" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <rect x="438" y="19" width="231" height="84" fill="#abc0d2"/>
+  <rect x="440" y="21" width="227" height="80" fill="white"/>
+  <text x="553" y="69" font-size="26" fill="#163a5c">Alarm</text>
+  <text x="909" y="70" font-size="26" fill="#163a5c">Did the limit get crossed?</text>
+  <rect x="438" y="136" width="231" height="84" fill="#abc0d2"/>
+  <rect x="440" y="138" width="227" height="80" fill="white"/>
+  <text x="553" y="186" font-size="26" fill="#163a5c">Limit</text>
+  <text x="909" y="187" font-size="26" fill="#163a5c">Which limit applies now?</text>
+  <rect x="438" y="253" width="231" height="84" fill="#abc0d2"/>
+  <rect x="440" y="255" width="227" height="80" fill="white"/>
+  <text x="553" y="303" font-size="26" fill="#163a5c">Reading</text>
+  <text x="909" y="304" font-size="26" fill="#163a5c">What is the temperature?</text>
+</svg>

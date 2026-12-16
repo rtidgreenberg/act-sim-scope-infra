@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>One send budget covers all six channels</title>
+  <text x="708" y="45" font-size="21" fill="#486179">SAME TOTAL SEND RATE</text>
+  <text x="133" y="133" font-size="26" fill="#163a5c">Light demand</text>
+  <rect x="288" y="82" width="252" height="86" fill="#ed8b00"/>
+  <text x="414" y="133" font-size="26" fill="#163a5c">30% high</text>
+  <rect x="540" y="82" width="588" height="86" fill="#62b5e5"/>
+  <text x="834" y="133" font-size="26" fill="#163a5c">70% low</text>
+  <text x="133" y="271" font-size="26" fill="#163a5c">Heavy demand</text>
+  <rect x="288" y="220" width="672" height="86" fill="#ed8b00"/>
+  <text x="624" y="271" font-size="26" fill="#163a5c">80% high</text>
+  <rect x="960" y="220" width="168" height="86" fill="#62b5e5"/>
+  <text x="1044" y="271" font-size="26" fill="#163a5c">20% low</text>
+</svg>

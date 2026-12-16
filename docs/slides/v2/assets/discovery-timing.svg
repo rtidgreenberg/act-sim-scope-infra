@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1152 360" font-family="Arial, sans-serif" font-size="23" font-weight="bold" fill="#163a5c">
+  <title>Example timing for three gateways: staggered launches and separate discovery reply delays</title>
+  <g text-anchor="middle" font-size="21">
+    <text x="710" y="32">Example timing for gateways A, B and C</text>
+    <path fill="#f1f5f9" d="M278 51H1142V177H278Z M278 211H1142V337H278Z"/>
+    <path stroke="#7795ad" stroke-width="3" d="M331 81V117M331 99H1088M1088 81V117 M331 241V277M331 259H1088M1088 241V277"/>
+    <g fill="#004c97">
+      <circle cx="331" cy="99" r="24"/><circle cx="583" cy="99" r="24"/><circle cx="836" cy="99" r="24"/>
+      <circle cx="425" cy="259" r="24"/><circle cx="693" cy="259" r="24"/><circle cx="990" cy="259" r="24"/>
+    </g>
+    <g fill="white">
+      <text x="331" y="106">A</text><text x="583" y="106">B</text><text x="836" y="106">C</text>
+      <text x="425" y="266">C</text><text x="693" y="266">A</text><text x="990" y="266">B</text>
+    </g>
+  </g>
+  <text x="10" y="106">Gateway starts</text>
+  <text x="10" y="266">Discovery replies</text>
+  <g font-size="20" font-weight="normal">
+    <text x="309" y="157">Start of launch window</text>
+    <text x="309" y="317">Discovery heartbeat received</text>
+    <text x="1110" y="157" text-anchor="end">1 second later</text>
+    <text x="1110" y="317" text-anchor="end">1 second later</text>
+  </g>
+</svg>

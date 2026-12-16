@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" font-size="25">
+  <title>Event, State and Periodic channels at both priority levels</title>
+  <path fill="#f1f5f9" d="M0 12H246V344H0Z M906 12H1152V344H906Z"/>
+  <path fill="#004c97" d="M24 36H222V320H24Z M930 36H1128V320H930Z"/>
+  <g fill="white">
+    <text x="123" y="169">ACT</text><text x="123" y="203">Gateway A</text>
+    <text x="1029" y="169">ACT</text><text x="1029" y="203">Gateway B</text>
+  </g>
+  <path stroke="#ed8b00" stroke-width="4" d="M222 58H930 M222 103H930 M222 148H930"/>
+  <path stroke="#62b5e5" stroke-width="4" d="M222 208H930 M222 253H930 M222 298H930"/>
+  <rect x="466" y="28" width="220" height="300" fill="white"/>
+  <g fill="#924600">
+    <text x="576" y="66">High_Event</text>
+    <text x="576" y="111">High_State</text>
+    <text x="576" y="156">High_Periodic</text>
+  </g>
+  <g fill="#165a86">
+    <text x="576" y="216">Low_Event</text>
+    <text x="576" y="261">Low_State</text>
+    <text x="576" y="306">Low_Periodic</text>
+  </g>
+</svg>

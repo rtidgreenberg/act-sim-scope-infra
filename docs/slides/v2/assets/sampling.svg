@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356" font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" stroke-linecap="round" stroke-linejoin="round">
+<title>Ten readings in. Two updates out.</title>
+<text x="130" y="94" font-size="30" fill="#103556">LAN · 10/s</text>
+<path d="M270 86H1100" stroke="#aac8df" stroke-width="3" fill="none" stroke-dasharray="none"/>
+<path d="M296 94V258" stroke="#00847f" stroke-width="4" fill="none" stroke-dasharray="6 9"/>
+<circle cx="296" cy="86" r="21" fill="#00847f"/>
+<circle cx="377" cy="86" r="21" fill="#004c97"/>
+<circle cx="458" cy="86" r="21" fill="#004c97"/>
+<circle cx="539" cy="86" r="21" fill="#004c97"/>
+<circle cx="620" cy="86" r="21" fill="#004c97"/>
+<path d="M701 94V258" stroke="#00847f" stroke-width="4" fill="none" stroke-dasharray="6 9"/>
+<circle cx="701" cy="86" r="21" fill="#00847f"/>
+<circle cx="782" cy="86" r="21" fill="#004c97"/>
+<circle cx="863" cy="86" r="21" fill="#004c97"/>
+<circle cx="944" cy="86" r="21" fill="#004c97"/>
+<circle cx="1025" cy="86" r="21" fill="#004c97"/>
+<text x="130" y="277" font-size="30" fill="#103556">WAN · 2/s</text>
+<path d="M270 269H1100" stroke="#aac8df" stroke-width="3" fill="none" stroke-dasharray="none"/>
+<circle cx="296" cy="269" r="21" fill="#00847f"/>
+<circle cx="701" cy="269" r="21" fill="#00847f"/>
+<text x="500" y="188" font-size="26" fill="#00847f">500 ms</text>
+</svg>

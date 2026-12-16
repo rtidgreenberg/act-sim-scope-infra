@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>The gateway sends the high-priority reading while the low-priority notice waits</title>
+  <path fill="#f1f5f9" d="M0 12H584V344H0Z M906 12H1152V344H906Z"/>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="292" y="51">SITE A / READY TO SEND</text>
+    <text x="1029" y="51">SITE B</text>
+  </g>
+  <path fill="white" stroke="#abc0d2" stroke-width="2" d="M20 77H284V169H20Z M20 203H284V295H20Z"/>
+  <text x="152" y="113" fill="#924600">High_Periodic</text>
+  <text x="152" y="146">Live reading</text>
+  <text x="152" y="239" fill="#165a86">Low_Event</text>
+  <text x="152" y="272">Maintenance notice</text>
+  <path stroke="#ed8b00" stroke-width="7" d="M284 123H386 M562 123H910"/>
+  <path fill="#ed8b00" d="M930 123l-22 -13v26Z"/>
+  <path stroke="#62b5e5" stroke-width="6" d="M284 249H369 M369 234V264"/>
+  <path fill="#004c97" d="M386 77H562V295H386Z M930 77H1128V295H930Z"/>
+  <g fill="white">
+    <text x="474" y="176">ACT</text><text x="474" y="210">Gateway A</text>
+    <text x="1029" y="176">ACT</text><text x="1029" y="210">Gateway B</text>
+  </g>
+  <text x="746" y="99" fill="#924600">Reading goes first</text>
+  <text x="746" y="257" fill="#165a86">Notice waits</text>
+</svg>

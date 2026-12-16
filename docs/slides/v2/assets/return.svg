@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>Gateway A forwards two of ten readings per second to Gateway B and none to Gateway C.</title>
+  <rect x="0" y="12" width="477" height="332" fill="#f1f5f9"/>
+  <path fill="#f1f5f9" d="M916 12H1152V164H916Z M916 192H1152V344H916Z"/>
+  <text x="230" y="98" font-size="23" fill="#486179">TEMPERATURE SENSOR</text>
+  <path d="M40 183H448" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <circle cx="49" cy="183" r="11" fill="#004c97"/>
+  <circle cx="90" cy="183" r="11" fill="#004c97"/>
+  <circle cx="131" cy="183" r="11" fill="#004c97"/>
+  <circle cx="172" cy="183" r="11" fill="#004c97"/>
+  <circle cx="213" cy="183" r="11" fill="#004c97"/>
+  <circle cx="254" cy="183" r="11" fill="#004c97"/>
+  <circle cx="295" cy="183" r="11" fill="#004c97"/>
+  <circle cx="336" cy="183" r="11" fill="#004c97"/>
+  <circle cx="377" cy="183" r="11" fill="#004c97"/>
+  <circle cx="418" cy="183" r="11" fill="#004c97"/>
+  <path d="M628 87H932l-16 -11m16 11l-16 11" stroke="#62b5e5" stroke-width="5" fill="none"/>
+  <circle cx="702" cy="87" r="11" fill="#00847f"/>
+  <circle cx="852" cy="87" r="11" fill="#00847f"/>
+  <path d="M628 267H656M656 251V283" stroke="#7896af" stroke-width="4"/>
+  <path fill="#004c97" d="M448 50H628V306H448Z M936 50H1132V124H936Z M936 230H1132V304H936Z"/>
+  <g font-size="26" fill="white">
+    <text x="538" y="186">Gateway A</text>
+    <text x="1034" y="96">Gateway B</text>
+    <text x="1034" y="276">Gateway C</text>
+  </g>
+  <g font-size="25" fill="#163a5c">
+    <text x="230" y="261">10 readings / second</text>
+    <text x="774" y="57" fill="#006963">2 updates / second</text>
+    <text x="774" y="139">Temperature display</text>
+    <text x="786" y="275">No updates sent</text>
+    <text x="786" y="316" fill="#486179">Humidity only</text>
+  </g>
+</svg>

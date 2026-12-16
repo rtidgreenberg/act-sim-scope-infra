@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356" font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" stroke-linecap="round" stroke-linejoin="round">
+<title>As delay rises, the controller can send less</title>
+<rect x="388" y="10" width="376" height="334" rx="18" fill="#fff2df"/>
+<text x="576" y="58" font-size="25" fill="#103556">Delay rises</text>
+<text x="185" y="58" font-size="25" fill="#103556">Normal</text>
+<text x="965" y="58" font-size="25" fill="#103556">Recovered</text>
+<path d="M40 183H280C400 183 368 94 457 94H675C785 94 752 183 860 183H1112" stroke="#ed8b00" stroke-width="8" fill="none" stroke-dasharray="none"/>
+<circle cx="75.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="130.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="185.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="240.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="295.0" cy="245" r="14" fill="#004c97"/>
+<text x="185" y="314" font-size="27" fill="#103556">5 updates/s</text>
+<circle cx="466.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="686.0" cy="245" r="14" fill="#004c97"/>
+<text x="576" y="314" font-size="27" fill="#103556">2 updates/s</text>
+<circle cx="855.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="910.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="965.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="1020.0" cy="245" r="14" fill="#004c97"/>
+<circle cx="1075.0" cy="245" r="14" fill="#004c97"/>
+<text x="965" y="314" font-size="27" fill="#103556">5 updates/s</text>
+</svg>

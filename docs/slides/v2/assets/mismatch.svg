@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>How many readings should cross the radio link?</title>
+  <rect x="4" y="56" width="245" height="86" fill="#004c97"/>
+  <text x="126" y="107" font-size="26" fill="white">Sensor output</text>
+  <path d="M249 99H911" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <circle cx="304" cy="99" r="11" fill="#004c97"/>
+  <circle cx="366" cy="99" r="11" fill="#004c97"/>
+  <circle cx="428" cy="99" r="11" fill="#004c97"/>
+  <circle cx="490" cy="99" r="11" fill="#004c97"/>
+  <circle cx="552" cy="99" r="11" fill="#004c97"/>
+  <circle cx="614" cy="99" r="11" fill="#004c97"/>
+  <circle cx="676" cy="99" r="11" fill="#004c97"/>
+  <circle cx="738" cy="99" r="11" fill="#004c97"/>
+  <circle cx="800" cy="99" r="11" fill="#004c97"/>
+  <circle cx="862" cy="99" r="11" fill="#004c97"/>
+  <text x="1020" y="108" font-size="26" fill="#163a5c">10 per second</text>
+  <rect x="4" y="211" width="245" height="86" fill="#004c97"/>
+  <text x="126" y="262" font-size="26" fill="white">Display refresh</text>
+  <path d="M249 254H911" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <circle cx="304" cy="254" r="11" fill="#00847f"/>
+  <circle cx="614" cy="254" r="11" fill="#00847f"/>
+  <text x="1020" y="263" font-size="26" fill="#163a5c">2 per second</text>
+  <text x="576" y="34" font-size="20" fill="#486179">ONE SECOND</text>
+</svg>

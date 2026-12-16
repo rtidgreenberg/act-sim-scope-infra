@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-size="25" font-weight="bold" fill="#103556" text-anchor="middle">
+  <title>Three alarms retried</title>
+  <rect x="388" y="10" width="376" height="334" rx="18" fill="#fff2df"/>
+  <text x="282" y="46">Connected</text>
+  <text x="576" y="46">Link down</text>
+  <text x="946" y="46">Reconnected</text>
+  <path d="M184 68H370Q388 68 388 86T406 104H746Q764 104 764 86T782 68H1120"
+        stroke="#ed8b00" stroke-width="7" fill="none" stroke-linecap="round"/>
+  <text x="86" y="94">Link</text>
+  <text x="86" y="174">Published</text>
+  <text x="86" y="270">Received</text>
+  <path d="M178 166H1120M178 262H1120" stroke="#abc0d2" stroke-width="3"/>
+  <text x="576" y="315" fill="#844700" font-size="22">No delivery</text>
+  <path d="M265 166L265 262" stroke="#00847f" stroke-width="3" stroke-dasharray="6 5"/>
+  <path d="M456 166L816 262" stroke="#00847f" stroke-width="3" stroke-dasharray="6 5"/>
+  <path d="M576 166L928 262" stroke="#00847f" stroke-width="3" stroke-dasharray="6 5"/>
+  <path d="M696 166L1040 262" stroke="#00847f" stroke-width="3" stroke-dasharray="6 5"/>
+  <circle cx="265" cy="166" r="29" fill="#004c97"/><text x="265" y="174" fill="white" font-size="23">A</text>
+  <circle cx="456" cy="166" r="29" fill="#004c97"/><text x="456" y="174" fill="white" font-size="23">B</text>
+  <circle cx="576" cy="166" r="29" fill="#004c97"/><text x="576" y="174" fill="white" font-size="23">C</text>
+  <circle cx="696" cy="166" r="29" fill="#004c97"/><text x="696" y="174" fill="white" font-size="23">D</text>
+  <circle cx="265" cy="262" r="29" fill="#00847f"/><text x="265" y="270" fill="white" font-size="23">A</text>
+  <circle cx="816" cy="262" r="29" fill="#00847f"/><text x="816" y="270" fill="white" font-size="23">B</text>
+  <circle cx="928" cy="262" r="29" fill="#00847f"/><text x="928" y="270" fill="white" font-size="23">C</text>
+  <circle cx="1040" cy="262" r="29" fill="#00847f"/><text x="1040" y="270" fill="white" font-size="23">D</text>
+  <text x="946" y="326" fill="#006963">Three alarms retried</text>
+</svg>

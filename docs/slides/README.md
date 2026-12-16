@@ -7,6 +7,8 @@ and clipping; reflow crowded content rather than making it hard to read.
 
 | Deck | Main decision | Source | PDF |
 |---|---|---|---|
+| Connext ACT Gateway — At a glance | Seven architecture drawings, from the system topology to a three-site sensor example. | [Markdown](connext-act-gateway.md) | [PDF](connext-act-gateway.pdf) · [PowerPoint](connext-act-gateway.pptx) |
+| Connext ACT — Overview v2 | Gateway overview followed by Discovery, Bandwidth optimization (topic selection, filtering samples by team, rate control and channel priorities), DDIL (adaptation and recovery), and a technical appendix. Edit the Markdown and [V2](v2/assets/) or [shared](assets/) diagrams; export with `--allow-local-files --theme-set ../rti-theme.css` from `v2/`. | [Markdown](v2/connext-act-overview.md) | [PDF](v2/connext-act-overview.pdf) · [PowerPoint](v2/connext-act-overview.pptx) |
 | WAN architecture and QoS | Why the qualified Routing Service design chose three delivery policies, platform-selected receive filters, and shared WAN pacing | [Editable PowerPoint](wan-architecture-and-qos.pptx) | [PDF](wan-architecture-and-qos.pdf) |
 | Bandwidth Optimization | Send less through audience/rate selection; separate tested discovery, delivery and compression strategies from unqualified options | [Markdown](bandwidth-optimization.md) | [PDF](bandwidth-optimization.pdf) |
 | Adaptive runtime tuning | RTT and protocol pressure drive bounded policy messages; a qualified actuator applies supported live settings | [Markdown](adaptive-runtime-tuning.md) | [PDF](adaptive-runtime-tuning.pdf) |

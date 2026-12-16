@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>Gateway A forwards temperature but keeps diagnostics local</title>
+  <path fill="#f1f5f9" d="M0 12H494V344H0Z M888 12H1152V344H888Z"/>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="247" y="51">SITE A / LOCAL DDS</text>
+    <text x="1020" y="51">SITE B</text>
+  </g>
+  <path fill="white" stroke="#abc0d2" stroke-width="2" d="M20 88H222V158H20Z M20 218H222V288H20Z"/>
+  <text x="121" y="131">Temperature</text>
+  <text x="121" y="261">Diagnostics</text>
+  <path stroke="#7896af" stroke-width="4" d="M222 123H289 M222 253H268 M268 238V268"/>
+  <path fill="#004c97" d="M289 78H472V298H289Z M910 78H1130V298H910Z"/>
+  <g fill="white">
+    <text x="380" y="152">ACT</text><text x="380" y="186">Gateway A</text>
+    <text x="380" y="241" font-size="21">Topic filter</text>
+    <text x="1020" y="178">ACT</text><text x="1020" y="212">Gateway B</text>
+  </g>
+  <path stroke="#62b5e5" stroke-width="7" d="M472 123H891"/>
+  <path fill="#62b5e5" d="M910 123l-22 -13v26Z"/>
+  <text x="691" y="100">Temperature</text>
+  <text x="691" y="261" fill="#486179">No diagnostics sent</text>
+</svg>

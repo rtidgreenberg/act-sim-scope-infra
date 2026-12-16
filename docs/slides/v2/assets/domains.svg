@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>Two independent DDS networks connected by six shared WAN channels</title>
+  <path fill="#f1f5f9" d="M0 12H376V344H0Z M776 12H1152V344H776Z"/>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="188" y="51">SITE A / LOCAL DDS</text>
+    <text x="964" y="51">SITE B / LOCAL DDS</text>
+  </g>
+  <text x="576" y="51">Six shared WAN channels</text>
+  <path stroke="#7896af" stroke-width="3" d="M150 194H204 M948 194H1002"/>
+  <path fill="white" stroke="#abc0d2" stroke-width="2" d="M18 158H150V230H18Z M1002 158H1134V230H1002Z"/>
+  <text x="84" y="202">Sensor</text>
+  <text x="1068" y="202">Display</text>
+  <path fill="#004c97" d="M204 105H356V283H204Z M796 105H948V283H796Z"/>
+  <g fill="white">
+    <text x="280" y="185">ACT</text><text x="280" y="219">Gateway A</text>
+    <text x="872" y="185">ACT</text><text x="872" y="219">Gateway B</text>
+  </g>
+  <text x="576" y="104" fill="#924600">High priority</text>
+  <path stroke="#ed8b00" stroke-width="4" d="M356 125H796 M356 149H796 M356 173H796"/>
+  <path stroke="#62b5e5" stroke-width="4" d="M356 215H796 M356 239H796 M356 263H796"/>
+  <text x="576" y="302" fill="#165a86">Low priority</text>
+</svg>

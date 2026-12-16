@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle">
+  <title>The platform raises its send limit from two to five updates per second as the link recovers</title>
+  <text x="576" y="46" font-size="28" fill="#163a5c">Temperature updates sent over the WAN</text>
+  <path d="M576 63V307" fill="none" stroke="#abc0d2" stroke-width="3"/>
+  <text x="284" y="113" font-size="25" fill="#486179">High link delay</text>
+  <path d="M23 194h522" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <circle cx="59" cy="194" r="11" fill="#00847f"/>
+  <circle cx="284" cy="194" r="11" fill="#00847f"/>
+  <text x="284" y="283" font-size="29" fill="#163a5c">2 updates per second</text>
+  <text x="868" y="113" font-size="25" fill="#486179">Delay returns to normal</text>
+  <path d="M607 194h522" fill="none" stroke="#abc0d2" stroke-width="4"/>
+  <circle cx="643" cy="194" r="11" fill="#00847f"/>
+  <circle cx="733" cy="194" r="11" fill="#00847f"/>
+  <circle cx="823" cy="194" r="11" fill="#00847f"/>
+  <circle cx="913" cy="194" r="11" fill="#00847f"/>
+  <circle cx="1003" cy="194" r="11" fill="#00847f"/>
+  <text x="868" y="283" font-size="29" fill="#163a5c">5 updates per second</text>
+</svg>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c">
+  <title>Adding the alarm application at Site A leaves the six WAN channels unchanged.</title>
+  <g fill="#f1f5f9">
+    <rect x="0" y="12" width="476" height="332"/>
+    <rect x="906" y="12" width="246" height="332"/>
+  </g>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="238" y="51">SITE A / LOCAL DDS</text>
+    <text x="1029" y="51">SITE B</text>
+  </g>
+  <path d="M206 98H244V290H206 M206 162H244 M206 226H244 M244 194H282"
+        fill="none" stroke="#7896af" stroke-width="3"/>
+  <g fill="white" stroke="#abc0d2" stroke-width="2">
+    <rect x="24" y="73" width="182" height="50"/>
+    <rect x="24" y="137" width="182" height="50"/>
+    <rect x="24" y="201" width="182" height="50"/>
+    <rect x="24" y="265" width="182" height="50" fill="#fff2da" stroke="#ed8b00" stroke-width="3"/>
+  </g>
+  <g font-size="23">
+    <text x="115" y="106">Sensor</text>
+    <text x="115" y="170">Display</text>
+    <text x="115" y="234">Logger</text>
+    <text x="115" y="298" fill="#844700">New alarm app</text>
+  </g>
+  <text x="691" y="51" font-size="26">Same six WAN channels</text>
+  <text x="691" y="104" font-size="22" fill="#924600">High priority</text>
+  <path d="M452 125H930 M452 149H930 M452 173H930" stroke="#ed8b00" stroke-width="4"/>
+  <path d="M452 215H930 M452 239H930 M452 263H930" stroke="#62b5e5" stroke-width="4"/>
+  <text x="691" y="302" font-size="22" fill="#165a86">Low priority</text>
+  <g fill="#004c97">
+    <rect x="282" y="105" width="170" height="178"/>
+    <rect x="930" y="105" width="198" height="178"/>
+  </g>
+  <g fill="white" font-size="25">
+    <text x="367" y="185">ACT</text>
+    <text x="367" y="219">Gateway A</text>
+    <text x="1029" y="185">ACT</text>
+    <text x="1029" y="219">Gateway B</text>
+  </g>
+</svg>

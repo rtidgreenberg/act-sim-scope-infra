@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="356" viewBox="0 0 1152 356"
+     font-family="Arial, Liberation Sans, sans-serif" font-weight="bold" text-anchor="middle" fill="#163a5c" font-size="24">
+  <title>Gateway A sends the temperature reading only to Site B</title>
+  <path fill="#f1f5f9" d="M0 12H476V344H0Z M744 12H1152V160H744Z M744 196H1152V344H744Z"/>
+  <g font-size="19" letter-spacing="2" fill="#486179">
+    <text x="238" y="51">SITE A / SENDER</text>
+    <text x="948" y="49">SITE B</text>
+    <text x="948" y="233">SITE C</text>
+  </g>
+  <rect x="20" y="134" width="184" height="88" fill="white" stroke="#abc0d2" stroke-width="2"/>
+  <text x="112" y="168">Temperature</text><text x="112" y="202">23 &#176;C</text>
+  <path stroke="#7896af" stroke-width="4" d="M204 178H254"/>
+  <path fill="#004c97" d="M254 72H454V312H254Z M764 62H922V142H764Z M764 246H922V326H764Z"/>
+  <g fill="white">
+    <text x="354" y="157">ACT</text><text x="354" y="191">Gateway A</text>
+    <text x="354" y="245" font-size="21">Audience filter</text>
+    <text x="843" y="110">Gateway B</text><text x="843" y="294">Gateway C</text>
+  </g>
+  <text x="1034" y="94">Requests</text><text x="1034" y="125">temperature</text>
+  <text x="1034" y="278">Requests</text><text x="1034" y="309">humidity only</text>
+  <path stroke="#62b5e5" stroke-width="7" d="M454 102H745"/>
+  <path fill="#62b5e5" d="M764 102l-22 -13v26Z"/>
+  <text x="607" y="81" fill="#165a86">23 &#176;C</text>
+  <path stroke="#7896af" stroke-width="4" d="M454 286H478 M478 271V301"/>
+  <text x="607" y="294" fill="#486179">No copy sent</text>
+</svg>
