@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="380" viewBox="0 0 1160 380"
+     font-family="Arial, sans-serif" font-size="26" font-weight="bold" text-anchor="middle" fill="#163a5c">
+  <style>
+    .scene { display:none } .scene:target { display:inline }
+    .wire { stroke:#acd4eb; stroke-width:4; fill:none }
+    .dots { fill:none; stroke:#53a9dd; stroke-width:20; stroke-linecap:round; stroke-dasharray:0 52 }
+  </style>
+  <defs>
+    <g id="drone" fill="#004c97">
+      <path d="M-102-48H-37M37-48H102M-69-46V-28L-22-12M69-46V-28L22-12M-22 0L-39 38H-50M22 0L39 38H50"
+            stroke="#004c97" stroke-width="8" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M-81-39H-57V-23H-81Z M57-39H81V-23H57Z M-46-16L-20-29H20L46-16L27 5H-27Z"/>
+      <rect x="-16" y="2" width="32" height="31" rx="7"/>
+      <circle cy="18" r="9" fill="white"/><circle cy="18" r="5"/>
+    </g>
+    <g id="wheel"><circle r="20" stroke="white" stroke-width="4" fill="#10395d"/><circle r="7" fill="#83c6ee"/></g>
+    <g id="rover" fill="#004c97">
+      <path d="M-87-8L-62-23H55L85-9V13L59 28H-69L-87 11Z M-48-19V-51H-39V-19Z M20-19V-34H54V-19Z"/>
+      <rect x="-68" y="-66" width="48" height="21" rx="5"/>
+      <path stroke="#8dd0f5" stroke-width="6" d="M-64-56H-39M-68-4H-31"/>
+      <use href="#wheel" x="-55" y="28"/><use href="#wheel" y="28"/><use href="#wheel" x="55" y="28"/>
+    </g>
+    <g id="boat" fill="#004c97">
+      <path d="M-94 1H17L100-12L66 29H-74Z M-51-5L-37-31H18L41-5Z M-18-30V-62H-11V-30Z M-36-57H7V-50H-36Z"/>
+      <path stroke="#65b7e5" stroke-width="6" d="M-86 41H77M-32-19H12"/>
+    </g>
+    <g id="car" fill="#004c97">
+      <path d="M-95 21V-11L-67-17L-39-49H23L56-19L90-11L97 21Z M-23-54V-66H6V-54Z"/>
+      <path fill="white" d="M-55-18L-34-41H-11V-18Z M-3-41H19L43-18H-3Z"/>
+      <use href="#wheel" x="-55" y="25"/><use href="#wheel" x="56" y="25"/>
+    </g>
+    <g id="pair">
+      <use href="#drone" transform="translate(135 182) scale(1.18)"/>
+      <use href="#rover" transform="translate(1020 182) scale(1.26)"/>
+      <text x="135" y="306">Drone</text><text x="1020" y="306">Ground robot</text>
+    </g>
+    <path id="arrow" d="M0 0L-23-13V13Z" fill="#004c97"/>
+    <g id="stage">
+      <use href="#drone" transform="translate(-118 0) scale(.62)"/>
+      <use href="#rover" transform="translate(118 0) scale(.69)"/>
+      <path stroke="#ed8b00" stroke-width="4" d="M-46 0H48"/><circle r="10" fill="#ed8b00"/>
+    </g>
+    <g id="gateway">
+      <rect x="-105" y="169" width="210" height="52" rx="6" fill="#004c97"/>
+      <text y="204" fill="white">ACT Gateway</text>
+    </g>
+  </defs>
+  <g class="scene" id="dock">
+    <path fill="#eaf6fc" d="M20 270H1140V375H20Z"/>
+    <path stroke="#93c7e3" stroke-width="4" d="M20 270H1140M80 312H192M215 346H306M444 313H532M824 333H925M968 304H1080"/>
+    <path d="M28 235H1132" stroke="#c4d3df" stroke-width="5"/>
+    <use href="#boat" transform="translate(685 332) scale(.83)"/>
+    <use href="#rover" transform="translate(166 182) scale(1.1)"/>
+    <path d="M297 211H657" stroke="#53a9dd" stroke-width="6" stroke-dasharray="20 13"/>
+    <use href="#arrow" x="677" y="211"/>
+    <text x="475" y="183">Planned route</text>
+    <path fill="#eaf6fc" d="M772 92L666 233H883Z"/>
+    <use href="#drone" transform="translate(772 60) scale(.98)"/>
+    <path d="M727 231V184M817 231V184" stroke="#526779" stroke-width="9"/>
+    <rect x="697" y="158" width="150" height="35" rx="3" fill="#ed8b00"/>
+    <path d="M709 190l23-29M746 190l23-29M783 190l23-29M820 190l23-29" stroke="white" stroke-width="11"/>
+    <text x="992" y="185">Route blocked</text>
+  </g>
+  <g class="scene" id="traffic">
+    <use href="#drone" transform="translate(92 54) scale(.75)"/>
+    <use href="#boat" transform="translate(92 145) scale(.72)"/>
+    <use href="#car" transform="translate(92 241) scale(.74)"/>
+    <use href="#rover" transform="translate(92 334) scale(.73)"/>
+    <g text-anchor="start">
+      <text x="200" y="61">Video</text>
+      <text x="200" y="153">Sensor readings</text>
+      <text x="200" y="249">Position updates</text>
+      <text x="200" y="342">Battery status</text>
+    </g>
+    <path d="M460 12H603L790 156H1120V228H790L603 374H460" fill="#eff7fc"/>
+    <path d="M603 12L790 156H1120M603 374L790 228H1120" stroke="#8eb8d5" stroke-width="4" fill="none"/>
+    <path class="dots" style="stroke-dasharray:0 35" d="M482 53H588L730 161M482 145H636L742 184M482 241H636L742 202M482 333H588L730 225"/>
+    <path class="dots" d="M790 192H1070"/>
+    <use href="#arrow" x="1104" y="192"/>
+    <circle cx="565" cy="99" r="24" fill="#ed8b00"/>
+    <text x="565" y="111" fill="white" font-size="34">!</text>
+    <text x="948" y="119">Limited wireless capacity</text>
+  </g>
+  <g class="scene" id="fleet">
+    <path class="wire" d="M135 221V271H1025V221M430 221V271M730 221V271"/>
+    <path class="dots" d="M530 271H644M825 271H937"/>
+    <path d="M135 221V271H430V238" fill="none" stroke="#ed8b00" stroke-width="6"/>
+    <path d="M430 221L418 243H442Z" fill="#ed8b00"/>
+    <circle cx="282" cy="271" r="24" fill="#ed8b00"/>
+    <text x="282" y="283" fill="white" font-size="34">!</text>
+    <use href="#gateway" x="135"/><use href="#gateway" x="430"/>
+    <use href="#gateway" x="730"/><use href="#gateway" x="1025"/>
+    <use href="#drone" transform="translate(135 99) scale(1.15)"/>
+    <use href="#rover" transform="translate(430 99) scale(1.12)"/>
+    <use href="#boat" transform="translate(730 99) scale(1.15)"/>
+    <use href="#car" transform="translate(1025 99) scale(1.13)"/>
+    <text x="580" y="339" fill="#004c97" font-size="36">Shared wireless network</text>
+  </g>
+  <g class="scene" id="priority">
+    <use href="#pair"/>
+    <path class="wire" d="M278 184H858"/>
+    <path class="dots" d="M320 184H546"/>
+    <path d="M280 184C405 184 341 78 470 78H624C760 78 679 184 849 184" fill="none" stroke="#ed8b00" stroke-width="6"/>
+    <path d="M868 184L840 169V199Z" fill="#ed8b00"/>
+    <circle cx="777" cy="175" r="30" fill="#ed8b00" stroke="white" stroke-width="4"/>
+    <text x="777" y="189" font-size="40" fill="white">!</text>
+    <text x="551" y="49">Route blocked</text>
+    <text x="423" y="244">Battery updates</text>
+  </g>
+  <g class="scene" id="filter">
+    <use href="#pair"/>
+    <path class="wire" d="M280 182H850"/>
+    <path class="dots" d="M315 182H832"/><use href="#arrow" x="868" y="182"/>
+    <text x="580" y="150">Obstacle location</text>
+    <path d="M278 146L349 75H565M565 60V90M278 218L349 289H565M565 274V304" fill="none" stroke="#9eaebb" stroke-width="4"/>
+    <g fill="#526779"><text x="452" y="54">Raw images</text><text x="452" y="332">Motor data</text></g>
+  </g>
+  <g class="scene" id="rate">
+    <use href="#drone" transform="translate(125 103) scale(.88)"/>
+    <use href="#rover" transform="translate(125 272) scale(.96)"/>
+    <text x="505" y="62">10 readings per second</text>
+    <text x="505" y="230">2 updates per second</text>
+    <path class="wire" d="M245 109H770M245 277H770"/>
+    <path d="M270 109V277M530 109V277" stroke="#91bcd6" stroke-width="3" stroke-dasharray="6 7"/>
+    <path class="dots" d="M270 109H750"/>
+    <g fill="#004c97"><circle cx="270" cy="277" r="12"/><circle cx="530" cy="277" r="12"/></g>
+    <text x="982" y="197" font-size="112" fill="#004c97">80%</text>
+    <text x="982" y="245" font-size="26">fewer position updates</text>
+  </g>
+  <g class="scene" id="adapt">
+    <path stroke="#dce8ef" stroke-width="2" d="M385 41V338M775 41V338"/>
+    <text x="190" y="70">Working apart</text><text x="580" y="70">Taking a detour</text><text x="970" y="70">Route clear</text>
+    <use href="#stage" x="190" y="184"/><use href="#stage" x="580" y="184"/><use href="#stage" x="970" y="184"/>
+    <path class="wire" d="M534 150H628M534 218H628"/>
+    <path class="dots" style="stroke-width:13;stroke-dasharray:0 28" d="M552 150H620M552 218H620"/>
+    <g fill="#004c97">
+      <text x="190" y="304">Alerts only</text><text x="580" y="304">Alerts + map details</text><text x="970" y="304">Alerts only</text>
+    </g>
+  </g>
+</svg>
