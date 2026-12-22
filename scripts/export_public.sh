@@ -53,6 +53,7 @@ cp -R "$REPO_ROOT/docs/slides/v2/assets" "$TARGET/docs/slides/assets"
 cp "$REPO_ROOT/scripts/public_templates/README.md" "$TARGET/README.md"
 cp "$REPO_ROOT/scripts/public_templates/LICENSE" "$TARGET/LICENSE"
 cp "$REPO_ROOT/scripts/public_templates/.gitignore" "$TARGET/.gitignore"
+cp "$REPO_ROOT/pytest.ini" "$TARGET/pytest.ini"
 
 # Automated sanitization & license header audit
 python3 - "$TARGET" <<'PY'
@@ -61,6 +62,22 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1])
+if (root / "custom_router").exists():
+    print("ERROR: archived router tests must not be included in the public deliverable.",
+          file=sys.stderr)
+    sys.exit(1)
+
+required_tests = (
+    "router/tests/test_gateway_e2e.py",
+    "gui/mesh_dashboard/tests/test_mission_workflow.py",
+)
+missing_tests = [name for name in required_tests if not (root / name).is_file()]
+if missing_tests:
+    print("ERROR: production end-to-end tests are missing:", file=sys.stderr)
+    for name in missing_tests:
+        print(f"  - {name}", file=sys.stderr)
+    sys.exit(1)
+
 forbidden = [
     ("dgreenberg", re.compile(r"dgreenberg", re.I)),
     ("ssm-user", re.compile(r"ssm-user", re.I)),

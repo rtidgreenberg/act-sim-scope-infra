@@ -13,8 +13,8 @@
 Run with MISSION_DASHBOARD_URL=http://localhost:8080 against an owned mesh with at
 least five platforms (MISSION_PLATFORM_COUNT defaults to 5). This mutates the live
 demo. Default router runs skip this live-container gate; map and contract tests
-remain in the same suite. No browser mission/status responses are simulated.
-Set MISSION_WAN_CONTRACT to the deployed contract for physical WAN row checks.
+remain in the same suite. No browser mission/status responses are simulated. Physical
+WAN row checks target the public six-channel gateway contract.
 """
 import os
 import math
@@ -199,6 +199,22 @@ def verify_fleet_motion(page, timeout=60):
         if all(distance >= 100 for distance in travelled.values()):
             return
     raise AssertionError(f"Fleet did not sustain 100 m of DDS-reported movement: {travelled}")
+
+
+def wait_for_nonoverlapping_mission_symbols(page):
+    page.wait_for_function("""() => {
+      const symbols = [...document.querySelectorAll(
+        '.mission-boat[visibility="visible"], .mission-cluster')];
+      return symbols.length > 0 && symbols.every((symbol,index) => {
+        const a = symbol.getBoundingClientRect();
+        return getComputedStyle(symbol).visibility === 'visible' && a.width > 0 &&
+          symbols.slice(index + 1).every(other => {
+            const b = other.getBoundingClientRect();
+            return a.right <= b.left || b.right <= a.left ||
+              a.bottom <= b.top || b.bottom <= a.top;
+          });
+      });
+    }""", timeout=10_000)
 
 
 def point(page, x, y):
@@ -687,12 +703,7 @@ def test_multiple_teams_boats_and_missions_at_demo_speed(live_mission_dashboard)
     })""")
     assert page.evaluate("""() => document.querySelectorAll('.mission-boat[visibility="visible"]').length +
       [...document.querySelectorAll('.mission-cluster')].reduce((n,g)=>n+g.dataset.platforms.split(',').length,0) === ActMissionState.platforms.length""")
-    assert page.locator('.mission-boat[visibility="visible"], .mission-cluster').evaluate_all("""boats => boats.every((boat,index) => {
-      const a=boat.getBoundingClientRect();
-      return getComputedStyle(boat).visibility === 'visible' && a.width > 0 &&
-        boats.slice(index+1).every(other => {const b=other.getBoundingClientRect();
-        return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;});
-    })""")
+    wait_for_nonoverlapping_mission_symbols(page)
     icon_width = page.locator(".mission-boat circle").first.evaluate("circle=>circle.getBoundingClientRect().width")
     select_boats(page, alpha + bravo)
     page.locator("#mission-zoom-selection").click()
@@ -701,12 +712,7 @@ def test_multiple_teams_boats_and_missions_at_demo_speed(live_mission_dashboard)
     assert page.locator(".mission-base text").get_attribute("x") == "0"
     assert page.locator(".mission-boat text").evaluate_all(
         "labels => labels.every(label=>label.getAttribute('x')==='0' && /^P\\d+$/.test(label.textContent))")
-    assert page.locator('.mission-boat[visibility="visible"], .mission-cluster').evaluate_all("""boats => boats.every((boat,index) => {
-      const a=boat.getBoundingClientRect();
-      return getComputedStyle(boat).visibility === 'visible' && a.width > 0 &&
-        boats.slice(index+1).every(other => {const b=other.getBoundingClientRect();
-          return a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;});
-    })""")
+    wait_for_nonoverlapping_mission_symbols(page)
     assert page.evaluate("""() => ActMissionState.platforms.every(boat => {
       const point=MissionMap.project([boat.position.latitude,boat.position.longitude]);
       const matrix=document.querySelector(`.mission-boat[data-platform="${boat.platform}"]`).transform.baseVal.getItem(0).matrix;

@@ -59,27 +59,48 @@ bash example/scripts/run_mesh.sh down --emane
 
 ## Running the Test Suite
 
+The public test suite covers only the current production gateway, example
+applications, and dashboard. The public export does not include archived
+router implementations or their tests.
+
 ### C++ gateway unit tests + Python backend & Routing Service E2E tests
+
+Build the Connext test image first:
+
+```bash
+docker compose -f docker/connext-7.7/compose.yaml build
+```
+
 ```bash
 docker run --rm --network host \
-  -v "$PWD":/workspace:ro \
-  -v "$PWD/debug":/workspace/debug \
+  -v "$PWD":/workspace \
   -v "$CONNEXT_SHARED_DIR":/shared:ro \
   -w /workspace \
   -e NDDSHOME=/opt/rti.com/rti_connext_dds-7.7.0 \
   -e RTI_LICENSE_FILE=/shared/rti_license.dat \
-  -e PYTHONDONTWRITEBYTECODE=1 \
+  -e PYTHONPYCACHEPREFIX=/tmp/pycache \
+  -e TMPDIR=/tmp \
+  -e ACT_E2E_LOG_DIR=/tmp/router-e2e \
   connext:7.7.0 sh -lc '
-    (cd router/build && ctest --output-on-failure) &&
-    python3 -m unittest discover -s router/tests -v &&
-    python3 -m unittest discover -s example/tests -v &&
-    python3 -m unittest discover -s gui/mesh_dashboard/tests -v
+    cmake -S router -B router/build -DCONNEXTDDS_ARCH=x64Linux4gcc8.5.0 &&
+    cmake --build router/build -j2 &&
+    bash router/run_tests.sh &&
+    python3 -m pytest -q -p no:cacheprovider
   '
 ```
 
-### Live browser UI & Mission E2E tests (against a running 5- or 6-platform mesh)
+`router/tests/test_gateway_e2e.py` runs the production Routing Service gateway.
+The live browser tests below also target the production mesh.
+
+### Live browser UI & Mission E2E tests (against a running six-platform mesh)
+
+These tests require pytest, Playwright, and Chromium in the Python environment
+running them. Start an owned production mesh with the dashboard before running
+the commands.
+
 ```bash
-ACT_UI_E2E=1 python3 -m unittest -v gui.mesh_dashboard.tests.test_ui_e2e
+ACT_UI_E2E=1 ACT_DASHBOARD_URL=http://127.0.0.1:8080 \
+  python3 -m unittest -v gui.mesh_dashboard.tests.test_ui_e2e
 MISSION_DASHBOARD_URL=http://127.0.0.1:8080 MISSION_PLATFORM_COUNT=6 \
   python3 -m pytest -v -p no:cacheprovider gui/mesh_dashboard/tests/test_mission_workflow.py
 ```

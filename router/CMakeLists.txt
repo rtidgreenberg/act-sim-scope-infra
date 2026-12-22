@@ -19,6 +19,7 @@ project(act_wan_gateway LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(BUILD_SHARED_LIBS "Link the gateway against shared Connext libraries" ON)
 
 if(NOT DEFINED CONNEXTDDS_DIR AND DEFINED ENV{NDDSHOME})
     set(CONNEXTDDS_DIR "$ENV{NDDSHOME}")

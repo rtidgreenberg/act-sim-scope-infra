@@ -28,6 +28,7 @@ RUN apt-get update \
         g++ \
         make \
         cmake \
+        libssl-dev \
         iproute2 \
         libcap2-bin \
         libglib2.0-0 \
@@ -36,6 +37,7 @@ RUN apt-get update \
         python3 \
         python3-aiohttp \
         python3-pip \
+        python3-pytest \
         tshark \
     && rm -rf /var/lib/apt/lists/*
 
