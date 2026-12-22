@@ -91,6 +91,15 @@ the current bounded-overhead posture.
 - **Tests:** **S2 — degrade to 50 kbps** (reliable commands+events persist while best-effort status starves; SYS-REQ-02, partial SYS-REQ-11); intermittent-loss, cutout, recovery, and congestion windows are controller-labeled; prioritization keeps low-rate control alive as the pipe collapses; correlate per-peer reliable-protocol counters with those windows before evaluating a link-impairment detector.
 - **Exit:** graceful degradation + prioritization demonstrated and measured, with detection latency, recovery latency, and false-alarm evidence for any proposed protocol-statistics detector.
 
+### Low-bandwidth plugin investigation
+- [ ] Investigate candidate low-bandwidth plugins against the
+  [ACT workload reference](comms-workload-characterization.md) and
+  [characterization plan](comms-characterization-plan.md). Compare plugin-enabled
+  and baseline runs under matched low-rate scenarios; record compatibility and
+  configuration requirements, delivered throughput, latency, reliability and
+  recovery, and resource overhead. Keep ACT measurements distinct from vendor
+  claims; this investigation does not change the default configuration.
+
 ## Phase 6 — Dynamic C2: teams, targeting, isolation  · **[M3]**
 - **Feature-set (DDS control):** partition/**team CRUD via Python remote admin** (`rti.connext ServiceAdmin`) — **operational C2 over the RF**; content-filtered targeted commands; on-demand detail-status enable.
 - **Tests:** **S3 — runtime team formation** (SYS-REQ-04/08, US-B4); **S7 — S3 under S2** (prioritized C2 + team CRUD survive degradation); targeted commands (DTR-05); inspector shows new endpoints on detail-status enable.
@@ -117,7 +126,53 @@ the current bounded-overhead posture.
 - **Tests:** **S6 — discovery scaling** (multicast vs unicast/CDS; SYS-REQ-01/06 — *a true storm needs scale beyond 2–5 nodes*); **secured-mode visibility** — confirm which ladder rung deployment lands on.
 - **Exit:** discovery-scaling story + known secured-deployment observation fidelity + thesis writeup/visuals.
 
+### S6 backlog: overlapping unicast seeds and gossip-based peer discovery
+
+Design: [Adaptive decentralized peer discovery](gossip-discovery-design.md).
+
+- [ ] **Bootstrap without a central directory.** Give each platform a sliding
+  window of unicast seed addresses (e.g., suffixes 1–5, 2–6, 3–7, 4–8).
+  Generate locators from platform ID, group size, address range, window
+  width and overlap, with optional distant seeds.
+  Retain the original seeds so separated groups can reconnect.
+- [ ] **Reconcile only on independent heartbeat pulses.** Preserve timer phase
+  across outages; optionally offset synchronized restarts by platform ID.
+  Coalesce changes to direct sightings on a shared infrastructure topic and repair missed updates
+  with periodic snapshots, independent of mission and team membership.
+  One coordinator per Routing Service WAN participant compares fresh reports
+  with local discoveries and pending additions. Cap `add_peer` attempts per
+  pulse, including retries. Treat reports as leads, not proof of life.
+- [ ] **Confirm direct discovery.** Poll `discovered_participants()` and resolve
+  each handle with `discovered_participant_data()` to verify the expected
+  identity. Check endpoint matches and application request/ack separately.
+  Build on the [C2 directory runtime spike](../spikes/c2_peer_bootstrap/README.md)
+  and the [Routing Service API probe](../spikes/routing_service_peer_api/README.md)
+  (compile/link only). The decentralized loop still needs runtime validation.
+- [ ] **Qualify on EMANE.** Start with six platforms, vary overlap, then scale.
+  Compare time to full direct connectivity and startup, steady-state and rejoin
+  bytes (including peer reports) against all-to-all unicast and C2 bootstrap.
+  Exercise late joins, stale reports, bridge loss and partition recovery.
+  Verify disconnected groups stay unconfirmed until a reachable bridge returns.
+  Sparse seeding does not cap the final number of direct peers.
+
 ## Phase 10 — v2 / future
+
+### ROS 2 integration
+
+Design: [Preserving robot identity at C2](ros2-integration-design.md).
+
+- [ ] **ROS 2 topic and type name mangling:** compare preserving existing
+  ROS 2 wire names with automatic mangling on the LAN participant. Verify
+  endpoint overrides, auto-route filters and no double mangling. Keep WAN
+  names unchanged.
+- [ ] Prototype C2 output policies for unkeyed messages: generate a keyed
+  fleet wrapper from the original type and WAN source ID, publish standard
+  per-robot ROS 2 namespaces, or explicitly enable both.
+- [ ] Verify two robots publishing `/odom` retain independent latest values
+  and lifecycle state. Test schema availability at C2 and delivery across
+  Connext, Fast DDS and Cyclone DDS.
+
+### Other future work
 - **PRS-sync durable-state gossip overlay** (WAN-peer topology, parallel to RS; transitive/anti-entropy) for durable convergence + relay (SYS-REQ-09/16); leader-follower / multi-hop live relay; A/B comparison; record & replay; presentation mode; **Scope productization** (gated by [product-gaps.md](product-gaps.md) LP-2, LP-3); **C++ port of the relay** *only if* a C++-only deployment/audience requires it.
 
 ---
