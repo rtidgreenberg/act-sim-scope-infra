@@ -244,8 +244,19 @@
           if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggle(); }
         });
         const freshness = document.createElement("small");
-        info.append(name, details, freshness, ack); root.append(info); inventoryEl.appendChild(root);
-        row = { root, name, details, freshness, ack }; rows.set(boat.platform, row);
+        const scaleBadge = document.createElement("span"); scaleBadge.className = "mission-scale-badge";
+        info.append(name, details, freshness, ack); root.append(info, scaleBadge); inventoryEl.appendChild(root);
+        row = { root, name, details, freshness, ack, scaleBadge }; rows.set(boat.platform, row);
+      }
+      const scale = Number(boat.time_scale);
+      if (Number.isFinite(scale) && scale > 0) {
+        row.scaleBadge.textContent = `${scale}×`;
+        row.scaleBadge.dataset.scale = scale > 1 ? "fast" : "realtime";
+        row.scaleBadge.title = `Confirmed simulation time scale: ${scale}×`;
+      } else {
+        row.scaleBadge.textContent = "?×";
+        row.scaleBadge.dataset.scale = "unknown";
+        row.scaleBadge.title = "Simulation time scale not yet reported";
       }
       const age = Number.isFinite(boat.position_age_ms) ? `${(boat.position_age_ms / 1000).toFixed(1)} s ago` : "unavailable";
       const path = configuredLinks?.get(`${boat.platform} -> Control_20`);

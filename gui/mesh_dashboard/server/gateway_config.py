@@ -101,9 +101,10 @@ def _render_static_gateway_xml(norm, plugin_so):
         var_name = f"{priority.upper()}_{family.upper()}_TOPICS"
         channel_topics[var_name].add(topic_name)
     overrides = {
-        "NODE_NAME": norm["node_name"],
         "ROLE": norm["node_role"],
         "ROUTER_NAME": norm["router_name"],
+        "DESTINATION_FIELD": norm["destination_field"],
+        "TEAMS": ",".join(norm["teams"]),
         "LAN_DOMAIN": str(norm["lan_domain"]),
         "WAN_DOMAIN": str(norm["wan_domain"]),
         "LAN_QOS_PROFILE": lan_profile,
@@ -147,24 +148,12 @@ def _parse_channel(channel, topic_name):
     return family, priority
 
 
-def _channel_for(family, priority, topic_name):
-    if topic_name == "Team":
-        return "event_high"
-    if topic_name == "RouterHealth":
-        return "periodic_high"
-    if family == "event":
-        return "event_high" if priority == "high" else "event_low"
-    if family == "state":
-        return "state_high" if priority == "high" else "state_low"
-    return "periodic_high" if priority == "high" else "periodic_low"
-
-
 def default_draft():
     return {
         "preset": "tactical_rf_2mbps",
-        "node_name": "Node_30",
         "node_role": "platform",
-        "router_name": "gateway",
+        "router_name": "Node_30",
+        "destination_field": "act_dest",
         "lan_domain": 30,
         "wan_domain": 200,
         "wan_bandwidth_bps": 2000000,
@@ -236,7 +225,7 @@ def _sibling_xml_for_role(xml_path, role):
 def _default_draft_for_role(role):
     draft = default_draft()
     if role == "control":
-        draft["node_name"] = "Control_20"
+        draft["router_name"] = "Control_20"
         draft["node_role"] = "control"
         draft["lan_domain"] = 20
         for b in draft["bindings"]:
@@ -287,6 +276,13 @@ def draft_from_router_xml(xml_path, role=None):
     if role in VALID_ROLES and props.get("role") and props.get("role") != role:
         return _default_draft_for_role(role)
 
+    if props.get("wan_contract") == "six_channel":
+        for alias in ("lan", "wan"):
+            domain = root.findtext(f".//domain_route/participant[@name='{alias}']/domain_id")
+            if not domain:
+                raise ValueError(f"{xml_path}: missing {alias} participant domain_id")
+            props[f"{alias}_domain"] = _expand(domain.strip())
+
     bw = int(props.get("async_bandwidth_bps", "2000000"))
     timeout_sec = int(cfg_vars.get("WAN_TIMEOUT_SEC", "300"))
     hb_sec = int(cfg_vars.get("WAN_HB_PERIOD_SEC", "1"))
@@ -315,14 +311,14 @@ def draft_from_router_xml(xml_path, role=None):
         if b["topic_name"] in channel_overrides:
             b["family"], b["priority"] = channel_overrides[b["topic_name"]]
 
-    teams = [t.strip() for t in props.get("teams", "").split(",") if t.strip()]
+    teams = [t.strip() for t in re.split("[,;]", props.get("teams", "")) if t.strip()]
     return {
         "source_xml": str(xml_path),
         "presets": RADIO_PRESETS,
         "preset": _infer_preset(bw, timeout_sec, hb_sec),
-        "node_name": props.get("node", "Node_30"),
         "node_role": effective_role,
-        "router_name": props.get("router", "gateway"),
+        "router_name": props.get("node", props.get("router", "")),
+        "destination_field": props.get("destination_field", "act_dest"),
         "lan_domain": int(props.get("lan_domain", "30")),
         "wan_domain": int(props.get("wan_domain", "200")),
         "wan_bandwidth_bps": bw,
@@ -408,15 +404,18 @@ def _normalize_draft(draft):
         raise ValueError("Draft must be a JSON object")
     errors = []
 
-    node_name = str(draft.get("node_name", "")).strip()
-    if not ID_RE.fullmatch(node_name):
-        errors.append("node_name must be 1-64 alphanumeric/._- characters")
+    if "node_name" in draft:
+        errors.append("Replace node_name with router_name as the unique system identity")
     node_role = str(draft.get("node_role", "")).strip()
     if node_role not in VALID_ROLES:
         errors.append("node_role must be 'control' or 'platform'")
-    router_name = str(draft.get("router_name", "gateway")).strip()
-    if not ID_RE.fullmatch(router_name):
+    router_name = draft.get("router_name", "")
+    if not isinstance(router_name, str) or not ID_RE.fullmatch(router_name):
         errors.append("router_name must be 1-64 alphanumeric/._- characters")
+    destination_field = draft.get("destination_field", "act_dest")
+    if not isinstance(destination_field, str) or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", destination_field):
+        errors.append("destination_field must be a top-level field name")
 
     def int_field(key, low, high):
         raw = draft.get(key)
@@ -443,6 +442,11 @@ def _normalize_draft(draft):
     if not peers:
         peers = ["fd42:88::1"]
     teams = [str(t).strip() for t in (draft.get("teams") or []) if str(t).strip()]
+    if len(set(teams)) != len(teams):
+        errors.append("Duplicate team destination ID")
+    teams = [team for team in teams if team != router_name]
+    if len(teams) > 15:
+        errors.append("At most 15 additional destination IDs are allowed")
     for team in teams:
         if not ID_RE.fullmatch(team):
             errors.append(f"invalid team name: {team}")
@@ -508,9 +512,9 @@ def _normalize_draft(draft):
         })
 
     return {
-        "node_name": node_name,
         "node_role": node_role,
         "router_name": router_name,
+        "destination_field": destination_field,
         "lan_domain": lan_domain,
         "wan_domain": wan_domain,
         "wan_bandwidth_bps": bw,
@@ -524,52 +528,11 @@ def _normalize_draft(draft):
     }, errors
 
 
-def _build_properties(norm):
-    lan_part = "control_lan" if norm["node_role"] == "control" else "platform_lan"
-    wan_part = "control_wan" if norm["node_role"] == "control" else "platform_wan"
-    props = {
-        "version": "1",
-        "types_uri": norm["types_uri"],
-        "node": norm["node_name"],
-        "role": norm["node_role"],
-        "router": norm["router_name"],
-        "wan_contract": "six_channel",
-        "receive_policy": "static",
-        "monitoring": "true" if norm["monitoring"] else "false",
-        "teams": ",".join(norm["teams"]),
-        "admin_participant": lan_part,
-        "lan_participant": lan_part,
-        "wan_participant": wan_part,
-        "lan_domain": str(norm["lan_domain"]),
-        "wan_domain": str(norm["wan_domain"]),
-        "async_bandwidth_bps": str(norm["wan_bandwidth_bps"]),
-    }
-    for b in norm["bindings"]:
-        prefix = f"binding.{b['id']}."
-        props[prefix + "topic_name"] = b["topic_name"]
-        props[prefix + "type"] = b["type"]
-        props[prefix + "branch"] = b["branch"]
-        props[prefix + "instance_id"] = b["instance_id"]
-        props[prefix + "channel"] = _channel_for(b["family"], b["priority"], b["topic_name"])
-        if b["direction"] in ("tx", "both"):
-            tx_port = ("monitor_diagnostics"
-                       if norm["monitoring"] and b["topic_name"] == "GwDiagnostics"
-                       else f"lan_in_{b['topic_name']}")
-            props[prefix + "tx.port"] = tx_port
-            props[prefix + "tx.recipients"] = b["audience"]
-            props[prefix + "tx.enabled"] = "true" if b["enabled"] else "false"
-        if b["direction"] in ("rx", "both"):
-            props[prefix + "rx.port"] = f"lan_out_{b['topic_name']}"
-            props[prefix + "rx.recipients"] = b["audience"]
-            props[prefix + "rx.enabled"] = "true" if b["enabled"] else "false"
-    return props
-
-
 def _render_env(norm):
     lines = [
-        f"NODE_NAME={norm['node_name']}",
         f"NODE_ROLE={norm['node_role']}",
         f"ROUTER_NAME={norm['router_name']}",
+        f"DESTINATION_FIELD={norm['destination_field']}",
         f"LAN_DOMAIN={norm['lan_domain']}",
         f"WAN_DOMAIN={norm['wan_domain']}",
         f"WAN_BANDWIDTH_BPS={norm['wan_bandwidth_bps']}",
@@ -615,7 +578,7 @@ def validate_draft(draft, *, build_dir=DEFAULT_RS_BUILD, qos_provider_cls=None):
         }
 
     plugin_so = Path(build_dir) / "libact_gateway_processor.so"
-    slug = SAFE_SLUG_RE.sub("-", f"{norm['node_name']}-{norm['router_name']}".lower()).strip("-") or "gateway"
+    slug = SAFE_SLUG_RE.sub("-", norm["router_name"].lower()).strip("-") or "gateway"
 
     try:
         xml_text = _render_static_gateway_xml(norm, plugin_so)

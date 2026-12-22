@@ -66,6 +66,8 @@ MISSION_OPERATIONS = {"route", "replace_route", "cancel", "return_to_base", "set
 MAX_MISSION_WAYPOINTS = 64
 MAX_MISSION_PAYLOAD_BYTES = 8192
 MISSION_SPEED_KNOTS = 10.0
+# Demonstrate gateway downsampling from 2 Hz on the LAN to at most 1 Hz.
+PLATFORM_STATUS_HZ = 2
 METERS_PER_NAUTICAL_MILE = 1852.0
 SAN_DIEGO_LAUNCH_POSITIONS = {
     "Platform_30": (32.6900, -117.3200),
@@ -578,7 +580,7 @@ class PlatformSim:
         self.platform_init_status_writer.write(sample)
         AUDIT.log("sent", "PlatformStatus", sample)
         print("Writing to PlatformStatus topic")
-        await asyncio.sleep(1)
+        await asyncio.sleep(1 / PLATFORM_STATUS_HZ)
 
     async def write_detail_status(self):
       import math

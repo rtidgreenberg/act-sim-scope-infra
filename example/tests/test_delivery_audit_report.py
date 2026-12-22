@@ -55,6 +55,108 @@ def event(kind, topic, source, sequence, node, **extra):
             "sequence": sequence, "node": node, **extra}
 
 
+class ObservedRoutingTests(unittest.TestCase):
+    def setUp(self):
+        self.manifest = {"nodes": ["control_20", "platform_30", "platform_31"],
+                         "routing_snapshots": True, "topics": {"Mission": MANIFEST["topics"]["Mission"]}}
+        self.sent = event("sent", "Mission", "Control_20", 1, "Control_20",
+                          run_id="r", sent_at_ns=150, destination="TEAM_A")
+        self.tx = dict(enabled=True, matched=True, channel="event", audience=["addressed"],
+                       min_separation_ms=0)
+        self.rx = dict(enabled=True, matched=True, channel="event", audience=["addressed"],
+                       sources=["Control_20"])
+
+    def snapshots(self, stamp, revision=1):
+        for node in ("Control_20", "Platform_30", "Platform_31"):
+            source = node == "Control_20"
+            yield event("routing_snapshot", "GwStatus", node, revision, node, run_id="r",
+                        sent_at_ns=stamp, routing=dict(
+                            revision=revision, observer=node, aliases=["TEAM_A"] if not source else [],
+                            tx={"Mission": dict(self.tx)} if source else {},
+                            rx={} if source else {"Mission": dict(self.rx, sources=[] if node == "Platform_31"
+                                                                else self.rx["sources"])}))
+
+    def analyze(self, observations, *received):
+        events = [self.sent, *observations]
+        events.extend(dict(self.sent, event="received", node=node) for node in received)
+        return REPORT.analyze(events, ["events"], [], self.manifest,
+                              {"Mission": EXPECTATIONS["Mission"]}, "r")
+
+    def test_team_filter_and_unintended_delivery_at_send_time(self):
+        records = [*self.snapshots(200), *self.snapshots(100)]
+        self.rx["enabled"] = False
+        records.extend(self.snapshots(300, 2))
+        good = self.analyze(records, "Platform_30")
+        self.assertEqual((good["verdict"], good["expected_deliveries"]), ("pass", 1))
+        bad = self.analyze(records, "Platform_31")
+        self.assertEqual(bad["verdict"], "fail")
+        self.assertEqual(bad["missing"][0]["receiver_node"], "Platform_30")
+        self.assertEqual(bad["unexpected"][0]["receiver_node"], "Platform_31")
+
+    def test_disabled_direct_path_cannot_pass_by_removing_its_own_expectation(self):
+        self.sent["destination"] = "Platform_30"
+        self.tx["enabled"] = False
+        result = self.analyze([*self.snapshots(100), *self.snapshots(200)])
+        self.assertEqual(result["verdict"], "fail")
+        self.assertEqual(result["configuration_conflicts"][0]["required"], ["Platform_30"])
+
+    def test_gaps_transitions_and_rate_filter_are_not_losses_or_unexpected_receipts(self):
+        before = list(self.snapshots(100))
+        cases = [[], before, before + list(self.snapshots(200, 3)),
+                 before + list(self.snapshots(2_000_000_000))]
+        self.tx["min_separation_ms"] = 500
+        cases.append([*self.snapshots(100), *self.snapshots(200)])
+        for records in cases:
+            with self.subTest(records=len(records)):
+                report = self.analyze(records, "Platform_30")
+                self.assertEqual(report["verdict"], "inconclusive")
+                self.assertEqual(report["indeterminate"], 1)
+                self.assertFalse(report["missing"] or report["unexpected"])
+
+    def test_combined_flags_exact_and_team_selectors_do_not_cross_channels(self):
+        self.tx["audience"] = ["control", "exact:TEAM_A"]
+        self.rx.update(audience=["teams"], sources=None)
+        records = [*self.snapshots(100), *self.snapshots(200)]
+        self.assertEqual(self.analyze(records, "Platform_30")["verdict"], "pass")
+        self.rx.update(channel="other")
+        self.assertEqual(self.analyze([*self.snapshots(100), *self.snapshots(200)])["expected_deliveries"], 0)
+
+    def test_periodic_sends_at_limit_are_eligible_but_closer_sends_are_uncertain(self):
+        self.tx["min_separation_ms"] = 1000
+        self.sent.update(sent_at_ns=2_000_000_000, previous_sent_at_ns=1_000_000_000)
+        records = [*self.snapshots(1_900_000_000), *self.snapshots(2_100_000_000)]
+        self.assertEqual(self.analyze(records, "Platform_30")["verdict"], "pass")
+        self.sent["previous_sent_at_ns"] += 1
+        self.assertEqual(self.analyze(records)["verdict"], "inconclusive")
+
+    def test_container_report_uses_external_status_for_command_and_navigation(self):
+        manifest = dict(MANIFEST, run_id="r", routing_snapshots=True, platform_receive_policy="mission")
+        records = [self.sent, dict(self.sent, event="received", node="Platform_30")]
+        status = dict(self.sent, topic="PlatformStatus", node="Platform_30", source_node="Platform_30",
+                      previous_sent_at_ns=0)
+        records.extend([status, dict(status, event="received", node="Control_20")])
+        for stamp in (100, 200):
+            ctrl, plat, _ = self.snapshots(stamp)
+            plat["routing"]["tx"]["PlatformStatus"] = dict(self.tx, audience=["global"], min_separation_ms=1000)
+            ctrl["routing"]["rx"]["PlatformStatus"] = dict(self.rx, audience=["global"], sources=None)
+            records.extend([ctrl, plat])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "manifest.json").write_text(json.dumps(manifest))
+            (root / "expectations.json").write_text(json.dumps(COMPILER.compile_expectations(manifest)))
+            for node in manifest["nodes"]:
+                path = root / f"{node}_debug/events.jsonl"
+                path.parent.mkdir()
+                path.write_text("".join(json.dumps(e) + "\n" for e in records if e["node"].lower() == node))
+            subprocess.run([sys.executable, "-B", str(SCRIPT_DIR / "delivery_audit_report.py"),
+                            "--debug-root", directory, "--run-id", "r", "--test-id", "observed",
+                            "--manifest", str(root / "manifest.json"),
+                            "--expectations", str(root / "expectations.json")], cwd=directory, check=True)
+            report = json.loads((root / "test_reports/observed.json").read_text())
+            self.assertEqual(report["received_expected_deliveries"], 2)
+            self.assertEqual(report["indeterminate"], 0)
+
+
 class DeliveryAuditExpectationTests(unittest.TestCase):
     def test_restarted_router_heartbeat_is_not_a_duplicate_of_an_old_session(self):
         requirement = {"RouterHealth": MANIFEST["topics"]["PlatformStatus"]}

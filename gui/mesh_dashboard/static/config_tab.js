@@ -191,9 +191,8 @@
     if (!draft) return null;
     readSystemInputs();
     applySystemToDraft(draft);
-    draft.node_name = nodeNameEl.value.trim();
+    draft.router_name = nodeNameEl.value.trim();
     draft.node_role = activeRole;
-    draft.router_name = draft.router_name || "gateway";
     draft.lan_domain = Number(lanDomainEl.value);
     draft.teams = activeRole === "platform"
       ? teamsEl.value.split(",").map(s => s.trim()).filter(Boolean)
@@ -391,7 +390,7 @@
     const payload = syncDraftFromInputs();
     if (!payload || !applyLiveBtn) return;
     applyLiveBtn.disabled = true;
-    const targetNode = payload.node_name || "Control_20";
+    const targetNode = payload.router_name || "Control_20";
     const applied = [];
     const errors = [];
     let lastRev = null;
@@ -491,7 +490,7 @@
     wanHbEl.value = systemSettings.wan_hb_period_sec;
     wanPeersEl.value = (systemSettings.wan_peers || []).join(", ");
 
-    nodeNameEl.value = data.node_name || "";
+    nodeNameEl.value = data.router_name || "";
     lanDomainEl.value = data.lan_domain ?? (role === "control" ? 20 : 30);
     if (teamsWrapEl) teamsWrapEl.hidden = role !== "platform";
     teamsEl.value = role === "platform" ? (data.teams || []).join(", ") : "";

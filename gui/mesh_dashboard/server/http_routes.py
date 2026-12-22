@@ -241,6 +241,8 @@ def build_app(bridge, static_dir: Path, *, dds_module=None,
             return web.Response(status=400, text="window_ms must be an integer")
         if window_ms < 1_000 or window_ms > 60_000:
             return web.Response(status=400, text="window_ms must be between 1000 and 60000")
+        if request.rel_url.query.get("scope") == "application":
+            return web.json_response(bridge.application_delivery_snapshot(window_ms))
         return web.json_response(bridge.delivery_snapshot(window_ms))
 
     async def get_delivery_config(_request):

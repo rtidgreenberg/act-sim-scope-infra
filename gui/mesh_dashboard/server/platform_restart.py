@@ -188,15 +188,14 @@ class RestartExperiments:
         with self.bridge.cache_lock:
             snapshot = self.bridge._report_snapshot_locked(
                 run, node, since_ns=since_ns, gateway_topics=gateway_topics)
-            policy = self.bridge.audit_policy_history.records[run, "Control_20"][-1][1]
-            overrides = dict(policy["report_overrides"].get(node, {}))
             peers = self.bridge.cache.get("Control_20", {}).get("peers", ())
             sessions = [p["health"].get("session_id") for p in peers
                         if p.get("presence") == "PRESENCE_ALIVE"
                         and p["health"]["router"].partition("/")[0] == node]
         rows = {r["name"]: r for r in snapshot["topics"]
                 if r["sample_available"] or r["name"] in ("RouterHealth", "RouterConfig")}
-        return sessions[0] if len(sessions) == 1 else None, rows, overrides
+        selections = {name: row["selected"] for name, row in rows.items()}
+        return sessions[0] if len(sessions) == 1 else None, rows, selections
 
     def start(self, node):
         run, path, available = self._target(node)
@@ -207,10 +206,10 @@ class RestartExperiments:
             raise RestartBusy(f"{node} restart is already in progress")
         retry = self._retries.get(node)
         if retry and retry[0] == run:
-            _, session, overrides, token, prior_stamp = retry
+            _, session, selections, token, prior_stamp = retry
         else:
             token = prior_stamp = None
-            session, rows, overrides = self._evidence(run, node)
+            session, rows, selections = self._evidence(run, node)
             if not session or not rows or any(r["verification"] != "verified" for r in rows.values()):
                 raise RestartBusy("Wait for a live platform session and verified C2 topic filters")
         self._retries.pop(node, None)
@@ -220,7 +219,7 @@ class RestartExperiments:
                                               started_at_ms=None, state="restarting", retryable=False,
                                               message="Waiting for the platform lifecycle owner")
         self.tasks[node] = asyncio.create_task(
-            self._run(record, path, run, node, session, overrides, token, prior_stamp)
+            self._run(record, path, run, node, session, selections, token, prior_stamp)
         )
         self._changed(record)
         return self.status(node)
@@ -246,7 +245,7 @@ class RestartExperiments:
             raise RestartBusy("All available platforms are already restarting or not ready")
         return {"started": started, "skipped": skipped, "experiments": self.snapshot()}
 
-    async def _run(self, record, path, run, node, previous, original_overrides, token, prior_stamp):
+    async def _run(self, record, path, run, node, previous, original_selections, token, prior_stamp):
         def confirm(stamp, **changes):
             with self.bridge.cache_lock:
                 # A scoped relaunch continues the original stop's pinned capture.
@@ -262,13 +261,13 @@ class RestartExperiments:
             launched_ns = time.time_ns()
             while time.monotonic() < deadline:
                 await asyncio.sleep(1)
-                session, rows, overrides = self._evidence(run, node, stamp * 1_000_000)
+                session, rows, selections = self._evidence(run, node, stamp * 1_000_000)
                 status = (rows.get("PlatformStatus") or {}).get("sample") or {}
                 if not session or session == previous:
                     record["message"] = "Waiting for a new router session"
                 elif status.get("sent_at_ns", 0) <= launched_ns:
                     record["message"] = "Waiting for fresh PlatformStatus at C2"
-                elif original_overrides != overrides:
+                elif original_selections != selections:
                     record["message"] = "C2 topic selections differ from the pre-restart selections"
                 elif any(r["verification"] != "verified" for r in rows.values()):
                     record["message"] = "Waiting for the platform writer to verify C2 topic selections"
@@ -281,7 +280,7 @@ class RestartExperiments:
                     return
             raise RuntimeError("Recovery timed out: " + record["message"])
         except LaunchFailed as exc:
-            self._retries[node] = (run, previous, original_overrides, exc.retry_token, exc.started_at_ms)
+            self._retries[node] = (run, previous, original_selections, exc.retry_token, exc.started_at_ms)
             confirm(exc.started_at_ms, state="failed", retryable=True, message=str(exc))
         except (OSError, ValueError, RuntimeError, asyncio.TimeoutError) as exc:
             record.update(state="failed", message=str(exc) or "Platform lifecycle request timed out")

@@ -16,7 +16,7 @@ import unittest
 import xml.etree.ElementTree as ET
 
 from gui.mesh_dashboard.server.delivery_config import load_delivery_config, load_router_config
-from gui.mesh_dashboard.server.gateway_config import default_draft, validate_draft
+from gui.mesh_dashboard.server.gateway_config import default_draft, draft_from_router_xml, validate_draft
 from gui.mesh_dashboard.server.system_config import load_system_config
 
 
@@ -35,7 +35,8 @@ def has_connext():
 class StaticGatewayXmlTests(unittest.TestCase):
     def test_static_gateway_xml_has_auto_topic_route_and_zero_app_bindings(self):
         text = GATEWAY_XML.read_text(encoding="utf-8")
-        self.assertIn("<name>auto_discover</name><value>true</value>", text)
+        self.assertNotIn("<name>auto_discover</name>", text)
+        self.assertNotIn("<name>runtime_mode</name>", text)
         self.assertIn('<auto_topic_route name="lan_auto">', text)
         for var in (
             "$(HIGH_EVENT_TOPICS)",
@@ -73,17 +74,28 @@ class StaticGatewayXmlTests(unittest.TestCase):
         import rti.connextdds as dds
         draft = default_draft()
         draft["node_role"] = "platform"
-        draft["node_name"] = "Platform_30"
-        draft["router_name"] = "rs-plat"
-        draft["lan_domain"] = 30
+        draft["router_name"] = "Robot_30"
+        draft["destination_field"] = "target_robot"
+        draft["teams"] = ["SEARCH", "SQUAD_1"]
+        draft["lan_domain"] = 42
+        draft["wan_domain"] = 202
         res = validate_draft(draft, qos_provider_cls=dds.QosProvider)
         self.assertTrue(res["valid"], res["errors"])
         with tempfile.TemporaryDirectory() as directory:
             xml_path = Path(directory) / "gateway.xml"
             xml_path.write_text(res["xml_preview"], encoding="utf-8")
             _, cfg, _, _ = load_router_config(xml_path, dds.QosProvider)
-            self.assertEqual(cfg["node"]["name"], "Platform_30")
+            self.assertEqual(cfg["node"]["name"], "Robot_30")
             self.assertEqual(cfg["node"]["role"], "platform")
+            restored = draft_from_router_xml(xml_path)
+            self.assertEqual(restored["router_name"], "Robot_30")
+            self.assertEqual(restored["destination_field"], "target_robot")
+            self.assertEqual(restored["teams"], ["SEARCH", "SQUAD_1"])
+            self.assertIn("TEAMS=SEARCH,SQUAD_1", res["env_preview"])
+            self.assertIn("DESTINATION_FIELD=target_robot", res["env_preview"])
+            self.assertNotIn("node_name", restored)
+            self.assertEqual(restored["lan_domain"], 42)
+            self.assertEqual(restored["wan_domain"], 202)
 
 
 if __name__ == "__main__":

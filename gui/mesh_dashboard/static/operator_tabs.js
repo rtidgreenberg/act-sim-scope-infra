@@ -856,6 +856,7 @@
       emaneWidgetKbps.value = (selected?.unicast_bps || 0) / 1000;
     }
     emaneWidgetResetAll.disabled = !impairments.length;
+    networkFocus.hidden = impairments.length === 0 && emaneWidgetPopover.hidden;
     if (impairments.length === 0) {
       emaneWidgetPill.dataset.state = "nominal";
       emaneWidgetPill.textContent = "EMANE · No impairments applied";
@@ -1001,6 +1002,7 @@
     if (opening) showRadioConfig(false);
     emaneWidgetPopover.hidden = !opening;
     emaneWidgetPill.setAttribute("aria-expanded", String(opening));
+    networkFocus.hidden = latestImpairments.length === 0 && !opening;
     if (opening) refreshExperimentController();
   }
   function showRadioConfig(opening) {

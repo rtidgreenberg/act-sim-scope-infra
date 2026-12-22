@@ -17,7 +17,7 @@
  * @brief Thread-safe registry of active local LAN `DynamicData` endpoints.
  *
  * In Routing Service's `<auto_topic_route>` (`ON_DOMAIN_MATCH`), each matched
- * local LAN topic instantiates its own `GatewayRouteProcessor` and attaches or
+ * local LAN topic instantiates its own `LanProcessor` and attaches or
  * detaches its underlying DDS `DataReader<DynamicData>` (TX) or
  * `DataWriter<DynamicData>` (RX) here as local applications appear/disappear.
  *
@@ -29,11 +29,25 @@
  * `GwStatus` instead).
  */
 
+#include "GatewayModel.hpp"
 #include <dds/dds.hpp>
 #include <map>
 #include <mutex>
+#include <stdexcept>
+#include <vector>
 
 namespace act_rs {
+
+enum class Direction { TX, RX };
+
+struct DiscoveredTopic {
+    Direction direction;
+    std::string name;
+    std::string type_name;
+    dds::core::xtypes::DynamicType type;
+    std::string family;
+    uint32_t destination;
+};
 
 /**
  * @brief Shared table of currently attached LAN TX readers and RX writers,
@@ -45,11 +59,72 @@ struct GatewayPorts {
     /// Recursive lock serializing attach/detach callbacks and `wan_hub` pumps.
     std::recursive_mutex mutex;
 
+    /// Last complete native installation, independent of pending discovery changes.
+    std::map<std::string, router::WanReceiveFilter> installed_filters;
+
     /// Active local LAN -> WAN (TX) `DynamicData` readers keyed by topic name.
     std::map<std::string, dds::sub::DataReader<Data>> inputs;
 
     /// Active WAN -> local LAN (RX) `DynamicData` writers keyed by topic name.
     std::map<std::string, dds::pub::DataWriter<Data>> outputs;
+
+    /// Under the hub lock, stage live reader QoS before committing the model
+    /// and WAN filters. Detached readers use the committed policy on attach.
+    template <typename Reader, typename Commit>
+    static void apply_rates(
+            std::map<std::string, Reader> &readers,
+            const std::map<std::string, uint32_t> &rates, Commit commit)
+    {
+        using Qos = dds::sub::qos::DataReaderQos;
+        std::vector<std::pair<std::string, Qos>> saved;
+        saved.reserve(rates.size());
+        try {
+            for (const auto &rate : rates) {
+                auto reader = readers.find(rate.first);
+                if (reader == readers.end())
+                    continue;
+                auto qos = reader->second.qos();
+                saved.emplace_back(rate.first, qos);
+                qos << dds::core::policy::TimeBasedFilter(
+                        dds::core::Duration::from_millisecs(rate.second));
+                reader->second.qos(qos);
+            }
+            commit();
+        } catch (const std::exception &error) {
+            std::string failed;
+            for (const auto &entry : saved) {
+                try {
+                    readers.at(entry.first).qos(entry.second);
+                } catch (const std::exception &) {
+                    failed += " " + entry.first;
+                }
+            }
+            if (!failed.empty())
+                throw std::runtime_error("Reader QoS rollback failed for" + failed + ": " + error.what());
+            throw;
+        }
+    }
+
+    /// Called with mutex held. Allocate the port before changing native QoS.
+    template <typename Endpoint, typename Configure>
+    static void attach(
+            std::map<std::string, Endpoint> &table, const Endpoint &endpoint,
+            GatewayModel &model, router::WanCodec &codec,
+            const DiscoveredTopic &topic, Configure configure)
+    {
+        const auto entry = table.emplace(topic.name, endpoint);
+        if (!entry.second)
+            throw std::runtime_error("duplicate LAN endpoint: " + topic.name);
+        try {
+            codec.register_dynamic_type(topic.name, topic.type_name, topic.type, [&] {
+                model.register_discovered_topic(topic.name, topic.family,
+                        topic.direction == Direction::TX, topic.destination, configure);
+            });
+        } catch (...) {
+            table.erase(entry.first);
+            throw;
+        }
+    }
 };
 
 }  // namespace act_rs

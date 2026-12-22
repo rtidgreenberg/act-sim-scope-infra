@@ -37,46 +37,15 @@
 namespace router {
 
 /// Maximum destination/team tags carried in `WanAudience.destination_ids` (`sequence<string, 16>`).
-constexpr std::size_t kMaxParticipantPartitionEntries = 16;
+constexpr std::size_t kMaxDestinationIds = 16;
 
-/// Configuration and active team-tag state for one gateway `DomainParticipant` (`lan` or `wan`).
-struct ParticipantState {
-    std::string name;
-    std::int32_t domain = 0;
-    std::string role;
-    std::vector<std::string> participant_partition;
-    std::string qos_profile_alias;
-    bool team_scoped = false;
-    bool team_partitions_on_endpoints = false;
-    std::vector<std::string> team_partition;
-    bool on_wan = false;
-    std::vector<std::string> protected_partition_entries;
-};
-
-/// Return true if `candidate` is a protected identity partition (such as the platform's own `node_name`).
-inline bool is_protected_partition_name(const ParticipantState &ps,
-                                        const std::string &node_name,
-                                        const std::string &candidate) {
-    return (ps.team_scoped && candidate == node_name) ||
-           std::find(ps.protected_partition_entries.begin(),
-                     ps.protected_partition_entries.end(),
-                     candidate) != ps.protected_partition_entries.end();
-}
-
-/// Top-level node identity, participant table, and route metadata for one gateway instance.
+/// Logical gateway identity and route metadata. Routing Service owns the participants.
 struct RouteConfig {
-    std::string node_name;
     std::string node_role;
     std::string router_name;
-    std::string wan_contract = "six_channel";
-    std::string config_hash;
-    std::vector<ParticipantState> participants;
     std::vector<RouterRouteSpec> routes;
     std::string types_xml_path;
-    std::vector<std::string> qos_library_paths;
-    std::map<std::string, std::string> qos_profiles;
-    std::string admin_participant;
-    std::string presence_participant;
+    bool monitoring = false;
     int link_stats_period_ms = 1000;
 };
 

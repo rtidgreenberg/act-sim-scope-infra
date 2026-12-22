@@ -12,6 +12,8 @@
 
 from bisect import bisect_right
 
+from example.routing_history import RoutingHistory
+
 
 def control_report_selected(state, source, topic):
     if "report_topics" in state and topic not in state["report_topics"]:
@@ -23,8 +25,9 @@ def control_report_selected(state, source, topic):
 
 
 class ReceivePolicyHistory:
-    def __init__(self):
+    def __init__(self, require_snapshots=False):
         self.records = {}
+        self.routing = RoutingHistory(require_snapshots)
 
     def add(self, event):
         run, node = event.get("run_id"), event.get("node")
@@ -93,6 +96,7 @@ class ReceivePolicyHistory:
         return records[index - 1][1] if index else {"receive_profile": "Init", "teams": ()}
 
     def prune(self, earliest_ns, run):
+        self.routing.prune(earliest_ns, run)
         for key, records in list(self.records.items()):
             if key[0] != run:
                 del self.records[key]

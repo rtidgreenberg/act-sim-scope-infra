@@ -28,6 +28,12 @@ from gui.mesh_dashboard.tests.http_fixture import http_bridge_module
 
 
 class GatewayConfigValidationTests(unittest.TestCase):
+    def test_destination_field_must_be_a_single_member_name(self):
+        for field in ("", "header.target", "1target", None):
+            result = validate_draft(dict(default_draft(), destination_field=field))
+            self.assertFalse(result["valid"])
+            self.assertIn("destination_field", result["errors"][0])
+
     def test_presets_have_valid_consistent_values(self):
         self.assertEqual(
             set(RADIO_PRESETS),
@@ -46,7 +52,8 @@ class GatewayConfigValidationTests(unittest.TestCase):
         res = validate_draft(draft, qos_provider_cls=dds.QosProvider)
         self.assertTrue(res["valid"], res["errors"])
         self.assertIn("High_State", res["xml_preview"])
-        self.assertIn("NODE_NAME=Node_30", res["env_preview"])
+        self.assertIn("ROUTER_NAME=Node_30", res["env_preview"])
+        self.assertNotIn("NODE_NAME=", res["env_preview"])
         self.assertIn("rtiroutingservice", res["run_script"])
 
         filename, raw = export_bundle_tar_gz(draft, qos_provider_cls=dds.QosProvider)

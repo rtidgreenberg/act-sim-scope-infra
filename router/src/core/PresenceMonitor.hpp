@@ -27,7 +27,7 @@
  *       (`WanWriterObservations.hpp`) and compact route summaries only when
  *       they change, keeping periodic heartbeats small.
  *
- * Peer presence state machine (`<node>/<router>` identity):
+ * Peer presence state machine (`ROUTER_NAME` identity):
  *   - Valid `High_Periodic` sample received         -> `PRESENCE_ALIVE`
  *   - `Deadline` missed (or age >= reader deadline) -> `PRESENCE_STALE`
  *   - `STALE` and silent >= `act.presence.dead_timeout_sec` -> `PRESENCE_DEAD`
@@ -71,8 +71,7 @@ public:
      * parameters (`Deadline` policy and `act.presence.dead_timeout_sec`
      * property) directly from `health_reader_qos`.
      */
-    PresenceMonitor(const std::string &node_name,
-                    const std::string &router_name,
+    PresenceMonitor(const std::string &router_name,
                     const dds::sub::qos::DataReaderQos &health_reader_qos,
                     WanPresenceTransport &shared_status,
                     const WanCodec &shared_codec);
@@ -84,13 +83,6 @@ public:
      * updated `RouterConfig` on `High_State`, and send `RouterHealth` on `High_Periodic`.
      */
     void publish_heartbeat(const RouterHealth &hb);
-
-    /// Append a `receive_policy` JSONL delivery-audit record when `NODE_DEBUG_DIR` + `ACT_RUN_ID` are set.
-    void log_receive_policy_audit(const std::string& profile,
-                                  const std::vector<std::string>& members,
-                                  const std::vector<std::string>& report_topics,
-                                  const std::map<std::string, std::map<std::string, bool>>& overrides,
-                                  const std::vector<std::string>& observed_sources);
 
     /// Apply pending deadline/timeout transitions, prune expired `DEAD` peers, and snapshot the mesh roster.
     RouterMeshStatus mesh_snapshot();
@@ -136,16 +128,12 @@ private:
     void apply_status_deadlines();
     /// Unpack `sample` into `RouterHealth` and verify envelope/payload identity & audit consistency.
     RouterHealth decode_health(const dds::core::xtypes::DynamicData &sample) const;
-    /// Append a `"sent"` or `"received"` `RouterHealth` audit record to `events.jsonl` if enabled.
-    void log_router_health_audit(const std::string &event, const RouterHealth &hb);
     /// Erase `DEAD` peers retained longer than `kDeadPeerRetentionMs` (`roster_mutex_` held).
     bool prune_dead_locked();
     /// Assemble a read-only `RouterMeshStatus` view of `roster_` (`roster_mutex_` held).
     RouterMeshStatus build_mesh_locked();
 
-    std::string node_name_;
-    std::string router_name_;
-    std::string identity_; // "<node>/<router>"
+    const std::string identity_;
     const std::uint64_t health_session_;
     HeartbeatRtt rtt_;
     std::size_t heartbeat_peer_cursor_ = 0;
@@ -160,11 +148,6 @@ private:
 
     dds::pub::DataWriter<dds::core::xtypes::DynamicData> health_writer_;
     dds::sub::DataReader<dds::core::xtypes::DynamicData> health_reader_;
-
-    std::mutex audit_mutex_;
-    std::string audit_path_;
-    std::string audit_run_id_;
-    uint64_t policy_audit_sequence_ = 0;
 
     mutable std::mutex roster_mutex_;
     RouterHealth last_published_health_;

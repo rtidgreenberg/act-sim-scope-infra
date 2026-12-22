@@ -21,7 +21,7 @@
  *     `rti::sub::matched_publication_participant_data`
  *       Resolve the remote DomainParticipant's `EntityName` (`participant_name`)
  *       directly from Connext's discovery cache so RTPS counters can be grouped
- *       by peer gateway (`<node>/<router>`).
+ *       by peer gateway (`ROUTER_NAME`).
  *   - `writer->matched_subscription_datawriter_protocol_status(handle)` /
  *     `reader->matched_publication_datareader_protocol_status(handle)`
  *       Read per-peer RTPS push/pull sample & byte totals, heartbeats, ACKs,

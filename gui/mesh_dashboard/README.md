@@ -296,16 +296,15 @@ are unreported, not zero: missing observations are not proof of RF loss. Capture
 on different hosts require synchronized clocks. Existing application `events.jsonl`
 audits remain separate diagnostics and never feed this tab.
 
-For mission-policy Routing Service runs, the application audit uses the
-node-owned `receive_policy` records in `events.jsonl`. Startup Init and successfully
-applied profile/team changes form a history: navigation recipients and peer
-mission/contact eligibility are evaluated at each sample's `sent_at_ns`, not
-against the latest dashboard health. The immutable manifest declares
-`platform_receive_policy: mission`; it does not claim that every platform always
-receives navigation. Missing or malformed policy history is incomplete evidence
-(an inconclusive CLI verdict), not inferred packet loss or a successful audit.
-Legacy static recipient rules remain unchanged. Existing retained runs without
-these records cannot retroactively qualify mission-dependent application delivery.
+For new Routing Service runs the harness journal reader records local `GwStatus`
+as `routing_snapshot` events. `GET /api/delivery_stats?scope=application`
+uses the observed publication, membership and subscription on either side of
+each application send. `pending_routes` awaits status; `indeterminate` covers
+gaps, changes and rate filtering. `unexpected` lists unintended receipts.
+`sampled_health` counts observed summaries, not heartbeat loss. The default
+endpoint and Delivery tab remain wire-only. The CLI also compares configured
+paths with required baseline recipients. Historical `receive_policy` and static
+runs retain the legacy resolver. See the [design](../../docs/external-delivery-verification.md).
 
 The workspace tabs are **Graph**, **Mission**, **Delivery**, and **EMANE**.
 
@@ -313,6 +312,12 @@ On a bridge that supports platform restarts, right-click a platform in the graph
 and choose **Restart platform…**. The inline confirmation names the platform
 and warns that restarting resets its mission state. Cancel makes no change.
 After confirmation, the menu shows the bridge's restart and recovery status.
+Recovery requires a new platform session, fresh PlatformStatus at C2 and
+the same effective C2 topic selections verified against the platform's WAN
+writer filters. The bridge compares selections, not legacy override logs.
+For the standalone gateway, the observer and reader use `Control_20` and
+each platform uses its exact system name. Legacy composite names remain
+supported for historical meshes.
 The graph badge reads **RESTARTING** in every browser during both phases,
 without opening the menu. The bridge pushes restart snapshots; the dashboard
 also fetches them on load and every three seconds to catch missed updates.
@@ -468,6 +473,10 @@ enter accounting or delivery events twice. The replay budget is 16 MiB; exceedin
 it fails capture explicitly rather than silently discarding reassembly state.
 Decoder timeouts/failures and missing output rows are explicit capture failures.
 All children and pipes are reaped before monitor shutdown completes.
+When the dashboard replays application audit logs, it prunes expired samples
+every 1,024 records rather than retaining the full historical input until the
+end of each file. This does not bound wire-delivery replay, monitor identity
+history, or the on-disk audit logs.
 Initial continuous-pipe verification on 2026-11-06 crossed the former five-minute restart boundary:
 all seven nodes retained their capture/decoder processes, with zero restarts and
 no gaps in 370–372 settled one-second windows per node. A 315-second browser/API

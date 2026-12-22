@@ -21,10 +21,11 @@ SOURCE = r"source_id = %([0-9]{1,3})"
 TERM = re.compile(r"(?:original_topic = '(\w+)'|\(original_topic = '(\w+)' AND "
                   r"\((source_id = %[0-9]{1,3}(?: OR source_id = %[0-9]{1,3})*)\)\))")
 HOUSEKEEPING = re.compile(r"\((.*)\) OR \(source_id <> %0 AND original_topic = '(RouterHealth|RouterConfig)'\)")
+C2_DESTINATION = " OR ".join(f"audience.destination_ids[{i}] = %0" for i in range(16))
 
 
 def _interests(reader, node):
-    """Recognize only GatewayModel's C2 control-audience SQL; unfamiliar SQL is not proof."""
+    """Recognize only the gateway's known C2 predicates; unfamiliar SQL is not proof."""
     expression, params = reader.get("expression"), reader.get("parameters")
     if not isinstance(expression, str) or len(expression) >= 16384:
         raise ValueError("Invalid native filter expression")
@@ -41,7 +42,11 @@ def _interests(reader, node):
         expression, topic = internal.groups()
         named.add(topic)
         enabled.add(topic)
-    if expression != "source_id <> %0 AND (original_topic = '')":
+    if expression == ("source_id <> %0 AND (((original_topic = 'PlatformCommandAck') "
+                      f"AND (({C2_DESTINATION}))))"):
+        named.add("PlatformCommandAck")
+        enabled.add("PlatformCommandAck")
+    elif expression != "source_id <> %0 AND (original_topic = '')":
         group = re.fullmatch(
             r"source_id <> %0 AND \(\(\((.*)\) AND \(\(audience\.(?:control|global) = TRUE\)\)\)\)",
             expression)
@@ -85,7 +90,9 @@ def _observations(mesh, node, age_ms):
     router = mesh.get("observer_router")
     health = mesh.get("observer_health") or {}
     c2_age = mesh.get("observer_health_age_ms")
-    if (not router or health.get("role") != "control" or health.get("router") != "Control_20/" + router
+    single_name = router == "Control_20"
+    identity = router if single_name else f"Control_20/{router}"
+    if (not router or health.get("role") != "control" or health.get("router") != identity
             or type(c2_age) is not int or not 0 <= c2_age <= HEALTH_MS - age_ms):
         raise ValueError("C2 router identity unavailable")
     peers = [p for p in mesh.get("peers", []) if
@@ -98,7 +105,9 @@ def _observations(mesh, node, age_ms):
     # RouterConfig is TRANSIENT_LOCAL and event-driven (published on change per
     # session_id), so a non-negative filter_age stays valid while the peer's
     # heartbeat (health_age) is live.
-    if (peer["health"].get("role") != "platform" or not peer["health"]["router"].partition("/")[2]
+    peer_id = peer["health"]["router"]
+    valid_peer = peer_id == node if single_name else bool(peer_id.partition("/")[2])
+    if (peer["health"].get("role") != "platform" or not valid_peer
             or type(health_age) is not int or not 0 <= health_age <= HEALTH_MS - age_ms
             or type(filter_age) is not int or filter_age < 0):
         raise ValueError("Platform health or writer snapshot missing or stale")

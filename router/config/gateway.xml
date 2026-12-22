@@ -37,9 +37,10 @@ to use the software.
        at runtime via the LAN-only GatewayControl RPC service.
 
   Required environment variables (set by node-entrypoint.sh or launcher):
-    NODE_NAME        Logical node identity (e.g. Control_20, Platform_30)
+    ROUTER_NAME      Unique system identity (e.g. Control_20, Platform_30)
+    DESTINATION_FIELD  Top-level string member for automatic addressed routing
+    TEAMS            Optional comma-separated additional destination IDs
     ROLE             Gateway role: control | platform
-    ROUTER_NAME      Router instance name (e.g. control-20-gateway)
     LAN_DOMAIN       Local LAN DDS domain ID (e.g. 20, 30, 31)
     WAN_DOMAIN       Shared WAN DDS domain ID (e.g. 200)
     LAN_QOS_PROFILE  LAN participant QoS profile in ACT_QOS_LIB
@@ -61,8 +62,18 @@ to use the software.
            CFT self-exclusion and peer presence).
            Allowed: non-empty string, 1-64 chars [A-Za-z0-9._-] (e.g. Control_20, Platform_30). -->
       <element>
-        <name>NODE_NAME</name>
+        <name>ROUTER_NAME</name>
         <value>Platform_30</value>
+      </element>
+
+      <element>
+        <name>DESTINATION_FIELD</name>
+        <value>act_dest</value>
+      </element>
+
+      <element>
+        <name>TEAMS</name>
+        <value></value>
       </element>
 
       <!-- Gateway role in the mesh.
@@ -70,14 +81,6 @@ to use the software.
       <element>
         <name>ROLE</name>
         <value>platform</value>
-      </element>
-
-      <!-- Unique gateway instance name within the node (used in participant name
-           and GwStatus identity).
-           Allowed: non-empty string, 1-64 chars [A-Za-z0-9._-] (e.g. platform-30-gateway). -->
-      <element>
-        <name>ROUTER_NAME</name>
-        <value>platform-30-gateway</value>
       </element>
 
       <!-- Local LAN DDS domain ID where local applications publish/subscribe.
@@ -129,7 +132,8 @@ to use the software.
       </element>
 
       <!-- ── 6 per-channel WAN topic allow-lists ─────────────────────────── -->
-      <!-- Comma-separated topic names or fnmatch wildcards (*, ?).
+      <!-- Comma-separated names or patterns (e.g. Sensor*,Sensor[12]Status).
+           Routing Service 7.7 rejects ? in allow_topic_name_filter.
            IMPORTANT: NO spaces around commas (Routing Service does not trim
            whitespace in <allow_topic_name_filter>; GatewayProcessor rejects
            leading/trailing spaces or duplicate assignments at startup).
@@ -225,7 +229,7 @@ to use the software.
         <domain_id>$(LAN_DOMAIN)</domain_id>
         <participant_qos base_name="$(LAN_QOS_PROFILE)">
           <participant_name>
-            <name>$(NODE_NAME)/$(ROUTER_NAME)/lan</name>
+            <name>$(ROUTER_NAME)/lan</name>
           </participant_name>
         </participant_qos>
         <register_type name="RouterStatus" type_ref="RouterStatus"/>
@@ -240,7 +244,7 @@ to use the software.
             <element>ACT_QOS_LIB::rs_priority_participant</element>
           </base_name>
           <participant_name>
-            <name>$(NODE_NAME)/$(ROUTER_NAME)</name>
+            <name>$(ROUTER_NAME)</name>
           </participant_name>
         </participant_qos>
         <register_type name="WanFrame" type_ref="WanFrame"/>
@@ -258,29 +262,23 @@ to use the software.
 
         <!--
           wan_hub: owns the 6 shared WAN channels (High/Low x Event/State/Periodic),
-          the LAN-only GwStatus publisher + GatewayControl RPC replier, and dynamic
-          LAN topic auto-discovery (auto_discover=true).
+          the LAN-only GwStatus publisher and GatewayControl RPC replier.
+          lan_auto below supplies all application endpoints.
         -->
         <topic_route name="wan_hub">
           <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
             <property>
               <value>
                 <element><name>version</name><value>1</value></element>
-                <element><name>node</name><value>$(NODE_NAME)</value></element>
                 <element><name>role</name><value>$(ROLE)</value></element>
                 <element><name>router</name><value>$(ROUTER_NAME)</value></element>
+                <element><name>destination_field</name><value>$(DESTINATION_FIELD)</value></element>
+                <element><name>teams</name><value>$(TEAMS)</value></element>
                 <element><name>types_uri</name><value>$(TYPES_XML)</value></element>
                 <element><name>wan_contract</name><value>six_channel</value></element>
                 <element><name>monitoring</name><value>true</value></element>
-                <element><name>auto_discover</name><value>true</value></element>
                 <element><name>receive_policy</name><value>dynamic</value></element>
-                <element><name>runtime_mode</name><value>independent</value></element>
                 <element><name>route_role</name><value>hub</value></element>
-                <element><name>admin_participant</name><value>lan</value></element>
-                <element><name>lan_participant</name><value>lan</value></element>
-                <element><name>wan_participant</name><value>wan</value></element>
-                <element><name>lan_domain</name><value>$(LAN_DOMAIN)</value></element>
-                <element><name>wan_domain</name><value>$(WAN_DOMAIN)</value></element>
                 <element><name>topics.High_Event</name><value>$(HIGH_EVENT_TOPICS)</value></element>
                 <element><name>topics.Low_Event</name><value>$(LOW_EVENT_TOPICS)</value></element>
                 <element><name>topics.High_State</name><value>$(HIGH_STATE_TOPICS)</value></element>
@@ -301,7 +299,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -314,7 +312,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -327,7 +325,7 @@ to use the software.
             <content_filter>
               <expression>(original_topic = 'RouterConfig') AND source_id &lt;&gt; %0</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -340,7 +338,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -353,7 +351,7 @@ to use the software.
             <content_filter>
               <expression>(original_topic = 'RouterHealth') AND source_id &lt;&gt; %0</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -366,7 +364,7 @@ to use the software.
             <content_filter>
               <expression>source_id &lt;&gt; %0 AND (1 = 0)</expression>
               <expression_parameters>
-                <element>'$(NODE_NAME)'</element>
+                <element>'$(ROUTER_NAME)'</element>
               </expression_parameters>
             </content_filter>
           </input>
@@ -434,7 +432,6 @@ to use the software.
           <processor plugin_name="ACTGatewayPlugins::ACTGatewayProcessor">
             <property>
               <value>
-                <element><name>runtime_mode</name><value>independent</value></element>
                 <element><name>route_role</name><value>auto_lan</value></element>
               </value>
             </property>

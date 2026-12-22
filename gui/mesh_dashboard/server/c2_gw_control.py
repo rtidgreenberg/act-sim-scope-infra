@@ -51,6 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from example.receive_policy import ReceivePolicyHistory
+from example.routing_history import MAX_GAP_NS
 from example.scripts.gw_orchestrator_policy import (
     C2MissionTracker,
     MissionPolicy,
@@ -383,7 +384,7 @@ class DdsBridge(EmaneControllerMixin):
         self.audit_sent = {}  # (run_id, topic, source, sequence) -> sent event
         self.audit_received = {}  # (run_id, topic, source, sequence, receiver) -> receive event
         self.audit_versions = {}  # (topic, source, recipient) -> [sent, received]
-        self.audit_policy_history = ReceivePolicyHistory()
+        self.audit_policy_history = ReceivePolicyHistory(os.environ.get("ROUTER_BACKEND") == "routing_service")
         self.audit_policy_errors = set()
         self.audit_policy_record_errors = {}
         self.wire_delivery = WireDelivery()
@@ -449,7 +450,8 @@ class DdsBridge(EmaneControllerMixin):
                 target_node = sample.get("target_node") or sample.get("observer_node", "?")
                 target_router = sample.get("target_router") or ""
                 observer_router = sample.get("observer_router") or target_router or target_node
-                full_router_id = f"{target_node}/{target_router}" if target_router else observer_router
+                full_router_id = (f"{target_node}/{target_router}"
+                                  if target_router and target_router != target_node else observer_router)
                 mesh_sample = {
                     "observer_node": target_node,
                     "observer_router": observer_router,
@@ -675,6 +677,18 @@ class DdsBridge(EmaneControllerMixin):
         if gateway_topics is None and (run != self.audit_run_id or self.audit_policy_record_errors.get(run)):
             raise RuntimeError("Current receive policy audit is unavailable or invalid")
         records = self.audit_policy_history.records.get((run, "Control_20"), ())
+        observed = self.audit_policy_history.routing.records.get((run, "Control_20"), ())
+        if observed and gateway_topics is None:
+            stamp, state = observed[-1]
+            if not 0 <= time.time_ns() - stamp <= MAX_GAP_NS:
+                raise RuntimeError("C2 routing observation is stale")
+            gateway_topics = [
+                dict(topic_name=name, direction="rx", enabled=rule["enabled"],
+                     all_sources=rule["sources"] is None, source_nodes=rule["sources"] or [],
+                     wan_channel=rule["channel"], audience_scope=";".join(rule["audience"]),
+                     lan_matched=rule["matched"])
+                for name, rule in state["rx"].items()
+            ]
         mission_active, known_platform = self._c2_tracker_state(node)
         snapshot = self.report_samples.snapshot(
             run, node, records,
@@ -1349,6 +1363,7 @@ class DdsBridge(EmaneControllerMixin):
 
     def poll_audit_events(self):
         changed = False
+        processed = 0
         for path in self._active_audit_event_paths():
             offset = self.audit_offsets.get(path, 0)
             if path.stat().st_size < offset:
@@ -1374,7 +1389,15 @@ class DdsBridge(EmaneControllerMixin):
                         continue
                     key = (event["run_id"], *sample_key(event))
                     with self.cache_lock:
-                        if event["event"] == "receive_policy":
+                        if event["event"] == "routing_snapshot":
+                            try:
+                                self.audit_policy_history.routing.add(event)
+                            except (KeyError, TypeError, ValueError) as error:
+                                self.audit_policy_record_errors.setdefault(event["run_id"], set()).add(str(error))
+                                logger.error("Invalid routing snapshot: %s", error)
+                            self.report_changed.notify_all()
+                            changed = True
+                        elif event["event"] == "receive_policy":
                             try:
                                 self.audit_policy_history.add(event)
                             except ValueError as error:
@@ -1386,11 +1409,12 @@ class DdsBridge(EmaneControllerMixin):
                             if key in self.audit_sent:
                                 continue
                             self.audit_sent[key] = event
-                            for recipient in self._expected_recipients(event):
-                                version = self._audit_version((event["topic"], event["source_node"], recipient))
-                                version[0] += 1
-                                if key + (recipient,) in self.audit_received:
-                                    version[1] += 1
+                            if not self.audit_policy_history.routing.enabled:
+                                for recipient in self._expected_recipients(event):
+                                    version = self._audit_version((event["topic"], event["source_node"], recipient))
+                                    version[0] += 1
+                                    if key + (recipient,) in self.audit_received:
+                                        version[1] += 1
                             changed = True
                         elif event["event"] == "received":
                             received_key = key + (event["node"],)
@@ -1398,9 +1422,13 @@ class DdsBridge(EmaneControllerMixin):
                                 continue
                             self.audit_received[received_key] = event
                             sent = self.audit_sent.get(key)
-                            if sent and event["node"] in self._expected_recipients(sent):
+                            if (not self.audit_policy_history.routing.enabled and sent
+                                    and event["node"] in self._expected_recipients(sent)):
                                 self._audit_version((sent["topic"], sent["source_node"], event["node"]))[1] += 1
                             changed = True
+                        processed += 1
+                        if processed % 1024 == 0:
+                            self._prune_audit_events(time.time_ns() - 60_000_000_000)
                 with self.cache_lock:
                     self._prune_audit_events(time.time_ns() - 60_000_000_000)
         return changed
@@ -1456,10 +1484,35 @@ class DdsBridge(EmaneControllerMixin):
             self.audit_policy_errors = set(self.audit_policy_record_errors.get(self.audit_run_id, ()))
             flows = {}
             node_modes = {}
+            routing = self.audit_policy_history.routing
+            nodes = self._audit_nodes_for_run(self.audit_run_id) if routing.enabled else []
+            unexpected = []
+            indeterminate = pending_routes = 0
+            sampled_health = {"sent": 0, "received": 0}
             for key, sent in self.audit_sent.items():
                 if sent["sent_at_ns"] < earliest_ns:
                     continue
-                for recipient in self._expected_recipients(sent):
+                if sent.get("sampled") and sent["topic"] == "RouterHealth":
+                    sampled_health["sent"] += 1
+                    sampled_health["received"] += sum(key + (node,) in self.audit_received for node in nodes)
+                    continue
+                if routing.enabled:
+                    try:
+                        recipients = routing.recipients(sent, nodes)
+                    except ValueError as error:
+                        if now_ns - sent["sent_at_ns"] < MAX_GAP_NS:
+                            pending_routes += 1
+                        else:
+                            indeterminate += 1
+                            self.audit_policy_errors.add(str(error))
+                        continue
+                    for node in nodes:
+                        if node not in recipients and key + (node,) in self.audit_received:
+                            unexpected.append({"topic": sent["topic"], "source": sent["source_node"],
+                                               "sequence": sent["sequence"], "recipient": node})
+                else:
+                    recipients = self._expected_recipients(sent)
+                for recipient in recipients:
                     flows.setdefault((sent["topic"], sent["source_node"], recipient), []).append((key, sent))
             rows = []
             for (topic, source, recipient), events in flows.items():
@@ -1481,7 +1534,12 @@ class DdsBridge(EmaneControllerMixin):
                     elapsed_ns = events[-1][1]["sent_at_ns"] - events[0][1]["sent_at_ns"]
                     if elapsed_ns > 0:
                         rate_hz = (len(events) - 1) * 1_000_000_000 / elapsed_ns
-                sent_version, received_version = self._audit_version((topic, source, recipient))
+                if routing.enabled:
+                    sent_version = events[-1][1]["sent_at_ns"]
+                    received_version = max((event["sent_at_ns"] for key, event in events
+                                            if key + (recipient,) in self.audit_received), default=0)
+                else:
+                    sent_version, received_version = self._audit_version((topic, source, recipient))
                 settled_window_ms = max(1, window_ms - settle_ms)
                 required_samples = self._required_samples_for_full_set(rate_hz, settled_window_ms)
                 percentage_ready = len(settled_events) >= required_samples
@@ -1516,9 +1574,14 @@ class DdsBridge(EmaneControllerMixin):
                     "last_updated_ms": events[-1][1]["sent_at_ns"] // 1_000_000,
                 })
             return {
+                "scope": "application",
                 "window_ms": window_ms,
                 "node_modes": node_modes,
                 "coverage_complete": not self.audit_policy_errors,
+                "indeterminate": indeterminate,
+                "pending_routes": pending_routes,
+                "unexpected": unexpected,
+                "sampled_health": sampled_health,
                 "evidence_errors": sorted(self.audit_policy_errors),
                 "rows": sorted(rows, key=lambda row: (row["topic"], row["source"], row["recipient"])),
             }
@@ -2268,6 +2331,7 @@ class DdsBridge(EmaneControllerMixin):
                 self.audit_sent.clear()
                 self.audit_received.clear()
                 self.audit_versions.clear()
+                self.audit_policy_history.routing.records.clear()
                 self.mission_commands.clear()
                 self.mission_active_commands.clear()
                 self.mission_acks.clear()

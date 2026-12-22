@@ -16,7 +16,7 @@ to use the software.
 <head>
 <meta charset="utf-8">
 <title>Connext ACT</title>
-<link rel="stylesheet" href="dashboard.css?v=20261216-radio-popup">
+<link rel="stylesheet" href="dashboard.css?v=20261217-scale-badge">
 </head>
 <body>
 <div id="title"><span class="brand-connext">Connext</span> <span class="brand-mesh">ACT</span></div>
@@ -27,6 +27,7 @@ to use the software.
   <button type="button" data-tab="config" aria-selected="false">Config</button>
   <span id="peer-summary" title="Last reported router presence, not application delivery"></span>
   <span id="transport-badge" data-state="connecting">Connecting…</span>
+  <button type="button" id="tour-btn" class="tour-trigger" aria-expanded="false" aria-controls="tour-card" title="Open interactive demo walkthrough">Guide</button>
 </nav>
   <div id="emane-widget">
     <div class="network-summary">
@@ -104,6 +105,22 @@ to use the software.
       </details>
     </div>
   </div>
+<aside id="tour-card" class="tour-card" role="dialog" aria-labelledby="tour-title" hidden>
+  <div class="tour-header">
+    <span id="tour-step-badge" class="tour-step-badge">Step 1 of 6</span>
+    <button type="button" id="tour-close" class="tour-close" aria-label="Close guide">×</button>
+  </div>
+  <h2 id="tour-title">Welcome to Connext ACT</h2>
+  <p id="tour-body"></p>
+  <p class="tour-try"><strong>Try it:</strong> <span id="tour-try"></span></p>
+  <div class="tour-actions">
+    <button type="button" id="tour-skip" class="tour-btn subtle">Skip</button>
+    <div class="tour-nav">
+      <button type="button" id="tour-back" class="tour-btn">← Back</button>
+      <button type="button" id="tour-next" class="tour-btn primary">Next →</button>
+    </div>
+  </div>
+</aside>
 <div id="statusbar" role="status" aria-live="polite"><span id="status-text">connecting…</span></div>
 <div id="detail"></div>
 <section id="edge-detail-panel" aria-live="polite">
@@ -208,7 +225,7 @@ to use the software.
       </div>
       <div class="gw-role-band">
         <div class="gw-grid" style="margin:0;">
-          <label class="gw-field">Node Name (NODE_NAME)
+          <label class="gw-field">System Name (ROUTER_NAME)
             <input id="gw-node-name" type="text" placeholder="Platform_30">
           </label>
           <label class="gw-field">LAN Domain (0–232)
@@ -393,9 +410,10 @@ to use the software.
 <script src="platform_restart.js?v=20261214-license"></script>
   <script src="mesh_graph.js?v=20261216-mission-first"></script>
 <script src="traffic_chart.js?v=20261216-mission-first"></script>
-  <script src="operator_tabs.js?v=20261216-mission-first"></script>
-<script src="config_tab.js?v=20261214-license"></script>
+  <script src="operator_tabs.js?v=20261217-tour-8"></script>
+<script src="config_tab.js?v=20261218-identity"></script>
 <script src="mission_map.js?v=20261214-license"></script>
-  <script src="mission.js?v=20261215-fleet"></script>
+  <script src="mission.js?v=20261217-scale-badge"></script>
+  <script src="guided_tour.js?v=20261217-tour"></script>
 </body>
 </html>

@@ -233,8 +233,15 @@ wan_peer_yaml() {
     done
 }
 
-platform_router_name_yaml() {
-    printf '      NODE_ROUTER_NAME: platform-%s-control-platform\n' "$1"
+node_identity_yaml() {
+    if [[ "$ROUTER_BACKEND" == routing_service ]]; then
+        printf '      ROUTER_NAME: %s_%s\n' "$1" "$2"
+    else
+        printf '      NODE_NAME: %s_%s\n' "$1" "$2"
+        if [[ "$1" == Platform ]]; then
+            printf '      NODE_ROUTER_NAME: platform-%s-control-platform\n' "$2"
+        fi
+    fi
 }
 
 emane_environment_yaml() {
@@ -289,6 +296,7 @@ startup_delay_sec() {
 
 system_config_environment_yaml() {
     cat <<EOF
+      DESTINATION_FIELD: "${DESTINATION_FIELD:-destination}"
       HIGH_EVENT_TOPICS: "${HIGH_EVENT_TOPICS:-Mission,PlatformCommandAck}"
       LOW_EVENT_TOPICS: "${LOW_EVENT_TOPICS:-}"
       HIGH_STATE_TOPICS: "${HIGH_STATE_TOPICS:-Team,ContactReport}"
@@ -338,7 +346,7 @@ $(container_user_yaml)
     environment:
       NODE_ROLE: control
       NODE_ID: "20"
-      NODE_NAME: Control_20
+$(node_identity_yaml Control 20)
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
@@ -385,9 +393,8 @@ $(container_user_yaml)
     environment:
       NODE_ROLE: platform
       NODE_ID: "${id}"
-      NODE_NAME: Platform_${id}
+$(node_identity_yaml Platform "$id")
       PLATFORM_DDS_RESTART: "$((EMANE_ENABLED && WITH_DASHBOARD))"
-$(platform_router_name_yaml "$id")
       NODE_DEBUG_DIR: /node-debug
       NODE_CONFIG_PATH: /run/node-config.yaml
       ROUTER_BACKEND: ${ROUTER_BACKEND}
@@ -486,6 +493,7 @@ release_audit_start() {
         for log in "$REPO_ROOT/debug/control_20_debug/logs/router.log"; do
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
                 grep -q 'event=rs.gateway.started .*mode=mesh' "$log" 2>/dev/null || ready=false
+                grep -q '"event":"routing_snapshot"' "$REPO_ROOT/debug/control_20_debug/events.jsonl" 2>/dev/null || ready=false
             else
                 grep -q "$ready_event .*route=control_command" "$log" 2>/dev/null || ready=false
                 grep -q "$ready_event .*route=platform_init_status" "$log" 2>/dev/null || ready=false
@@ -495,6 +503,7 @@ release_audit_start() {
             log="$REPO_ROOT/debug/platform_${id}_debug/logs/router.log"
             if [[ "$ROUTER_BACKEND" == routing_service ]]; then
                 grep -q 'event=rs.gateway.started .*mode=mesh' "$log" 2>/dev/null || ready=false
+                grep -q '"event":"routing_snapshot"' "$REPO_ROOT/debug/platform_${id}_debug/events.jsonl" 2>/dev/null || ready=false
             else
                 grep -q "$ready_event .*route=control_command" "$log" 2>/dev/null || ready=false
                 grep -q "$ready_event .*route=platform_init_status" "$log" 2>/dev/null || ready=false
@@ -577,13 +586,14 @@ up() {
         render_config "$id" "$WORKDIR/control-platform-${id}.yaml"
         printf ',"platform_%s"' "$id" >> "$REPO_ROOT/debug/test_controller_debug/manifest.json"
     done
-    local shared_locations=true receive_policy=static
+    local shared_locations=true receive_policy=static routing_snapshots=false
     [[ "$ROUTER_BACKEND" != "routing_service" ]] || {
         shared_locations=false
         receive_policy=mission
+        routing_snapshots=true
     }
-    printf '],"shared_platform_locations":%s,"platform_receive_policy":"%s","router_health_scope":"full_mesh","topics":{"Mission":{"priority":"high","minimum_sent":3,"completion_threshold_percent":100},"PlatformStatus":{"priority":"normal","minimum_sent":3,"completion_threshold_percent":100}}}\n' \
-        "$shared_locations" "$receive_policy" \
+    printf '],"routing_snapshots":%s,"shared_platform_locations":%s,"platform_receive_policy":"%s","router_health_scope":"full_mesh","topics":{"Mission":{"priority":"high","minimum_sent":3,"completion_threshold_percent":100},"PlatformStatus":{"priority":"normal","minimum_sent":3,"completion_threshold_percent":100}}}\n' \
+        "$routing_snapshots" "$shared_locations" "$receive_policy" \
         >> "$REPO_ROOT/debug/test_controller_debug/manifest.json"
     python3 "$V2_ROOT/scripts/compile_delivery_expectations.py" \
         --manifest "$REPO_ROOT/debug/test_controller_debug/manifest.json" \

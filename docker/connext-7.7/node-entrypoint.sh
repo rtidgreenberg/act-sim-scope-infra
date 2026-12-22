@@ -13,7 +13,6 @@ set -euo pipefail
 
 : "${NODE_ROLE:?NODE_ROLE is required (control or platform)}"
 : "${NODE_ID:?NODE_ID is required}"
-: "${NODE_NAME:?NODE_NAME is required}"
 : "${NODE_DEBUG_DIR:?NODE_DEBUG_DIR is required}"
 
 WORKSPACE="${ACT_WORKSPACE:-/workspace}"
@@ -26,12 +25,11 @@ if [[ ! "$WAN_STARTUP_DELAY_SEC" =~ ^(0(\.[0-9]{1,9})?|1(\.0{1,9})?)$ ]]; then
     exit 1
 fi
 case "$ROUTER_BACKEND" in
-    custom) ;;
+    custom) : "${NODE_NAME:?NODE_NAME is required}" ;;
     routing_service)
         CONFIG_PATH="${GATEWAY_XML_PATH:-${WORKSPACE}/router/config/gateway.xml}"
-        export NODE_NAME="${NODE_NAME:-$NODE_NAME}"
+        export NODE_NAME="${ROUTER_NAME:?ROUTER_NAME is required}"
         export ROLE="${ROLE:-$NODE_ROLE}"
-        export ROUTER_NAME="${ROUTER_NAME:-${PLATFORM_ROUTER_NAME:-${NODE_ROLE}-${NODE_ID}-control-platform}}"
         export LAN_DOMAIN="${LAN_DOMAIN:-$NODE_ID}"
         export WAN_DOMAIN="${WAN_DOMAIN:-200}"
         if [[ "$NODE_ROLE" == control ]]; then
@@ -83,11 +81,16 @@ dds_worker() {
                 --role "$NODE_ROLE" --node-name "$NODE_NAME" --admin-participant "${NODE_ROLE}_lan"
             ;;
         journal_subscriber)
+            local audit_args=()
+            if [[ "$ROUTER_BACKEND" == routing_service && -n "$RUN_ID" ]]; then
+                audit_args=(--audit-run "$RUN_ID" --wait 0)
+            fi
             export ACT_PARTICIPANT_NAME="${NODE_NAME}/router_journal_subscriber"
             export ACT_PARTICIPANT_ROLE="act.journal_subscriber"
             exec -a "${NODE_NAME}-journal-subscriber" python3 "$WORKSPACE/example/scripts/monitors/router_journal_subscriber.py" \
                 --domain "$NODE_ID" --node-name "$NODE_NAME" --participant-name "$ACT_PARTICIPANT_NAME" \
-                --participant-role "$ACT_PARTICIPANT_ROLE" --output "$NODE_DEBUG_DIR/journal.jsonl"
+                --participant-role "$ACT_PARTICIPANT_ROLE" --output "$NODE_DEBUG_DIR/journal.jsonl" \
+                "${audit_args[@]}"
             ;;
         simulator)
             export ACT_PROCESS_NAME="${NODE_NAME}-${NODE_ROLE}-sim"
@@ -95,10 +98,12 @@ dds_worker() {
             export ACT_PARTICIPANT_ROLE="act.${NODE_ROLE}_sim"
             if [[ "$NODE_ROLE" == control ]]; then
                 exec bash "$WORKSPACE/example/scripts/start_control_sim.sh" --id "$NODE_ID" \
+                    --router-name "$NODE_NAME" \
                     --destination "${SIM_DESTINATION:-Platform_30}" --verbosity "${SIM_VERBOSITY:-1}" \
                     --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
             fi
             exec bash "$WORKSPACE/example/scripts/start_platform_sim.sh" --id "$NODE_ID" \
+                --router-name "$NODE_NAME" \
                 --destination "${SIM_DESTINATION:-Control_20}" --verbosity "${SIM_VERBOSITY:-1}" \
                 --run-id "$RUN_ID" --audit-start-file "$NODE_DEBUG_DIR/audit-start"
             ;;
@@ -107,7 +112,7 @@ dds_worker() {
             export ACT_PARTICIPANT_NAME="${NODE_NAME}/platform_gw_control"
             export ACT_PARTICIPANT_ROLE="gw.platform_control"
             exec -a "${NODE_NAME}-gw-control" python3 "$WORKSPACE/example/scripts/platform_gw_control.py" \
-                --domain "$NODE_ID" --node "$NODE_NAME" --router-name "$NODE_ROUTER_NAME"
+                --domain "$NODE_ID" --node "$NODE_NAME" --router-name "${NODE_ROUTER_NAME:-$NODE_NAME}"
             ;;
         *) return 2 ;;
     esac
@@ -269,7 +274,6 @@ sleep "$WAN_STARTUP_DELAY_SEC"
 
 workers=(router journal_subscriber simulator)
 if [[ "$NODE_ROLE" == platform ]]; then
-    : "${NODE_ROUTER_NAME:?NODE_ROUTER_NAME is required for platform nodes}"
     workers+=(mesh_control)
 fi
 if [[ "$NODE_ROLE" == platform && "${EMANE_ENABLED:-0}" == 1 && "${PLATFORM_DDS_RESTART:-0}" == 1 ]]; then

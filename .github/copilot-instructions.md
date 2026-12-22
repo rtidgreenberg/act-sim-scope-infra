@@ -30,6 +30,167 @@ across forced termination; use the owned harness lifecycle for cleanup.
 
 ## Active work handoff: two-topic WAN refactor (2026-11-09)
 
+**2026-12-22 default PlatformStatus example.**
+Use a 2 Hz simulator source with the original 1000 ms gateway cap.
+Keep the 50 ms hub timer. The [rate comparison](../docs/gateway-processor-simplification-plan.md#december-22-decision--demonstrate-downsampling)
+measured 1795 writes, 900 forwards and 900 unique Control receipts.
+WAN delivery passed with 3480/3480 observed over 150 s across 42 directions.
+The separate uncapped end-to-end test passed 1109/1109. Default run passed 5 missions, 10 UI cases,
+restart, 42 peer directions and seven-radio isolation. All test fleets
+removed. No deployment.
+
+**2026-12-22 standalone gateway Phase F follow-up.**
+The [LAN reader comparison](../docs/gateway-processor-simplification-plan.md#december-22-follow-up--lan-reader-filter)
+matched all three reproduced status omissions to native time-based
+filter drops. Seven nodes delivered 1081/1084 statuses at 1000 ms and
+1081/1081 with only PlatformStatus separation cleared. Keep polling.
+The later 2 Hz example supersedes the proposed per-topic exemption.
+
+**2026-12-22 standalone gateway Phase F failed nominal delivery.**
+Private run `container-20261222T103130-503368` delivered 1076/1079.
+Control missed PlatformStatus 82 from Platform_30, 61 from Platform_34
+and 138 from Platform_35. Source TX counts stalled at each gap.
+Missions 5/5, UI 10/10, live directions 42/42, domain 200 only on
+all seven radios. Owned teardown verified. No deployment.
+Local evidence in `debug/test_reports/gateway_phase_f_20261222.qhvRoaAD/`.
+
+**2026-12-22 standalone gateway Phase E, source only.**
+Keep the hub pump. Reject retained Event rate caps, restore live reader
+QoS on failed policy updates and share coincident status snapshots.
+Private Connext 7.7 build, 1 C++ target, 2 native cases and 5 launcher
+checks passed. Next is [Phase F fleet qualification](../docs/gateway-processor-simplification-plan.md).
+No deployment or EMANE rerun.
+
+**2026-12-21 standalone gateway Phase D, source only.**
+Separate hub and LAN processors preserve an enabled sibling port across
+route STOP. Retain receive policy and the writer-local handle cache.
+Private 7.7 build, 1 C++ target, 2 native cases and 5 launcher checks
+passed. No EMANE rerun or deployment. See the [processor plan](../docs/gateway-processor-simplification-plan.md).
+
+**2026-12-21 investigation closed.** Keep the combined LAN routes, six
+shared WAN pairs and hub pump on WAN input and the 50 ms timer.
+See [RTI capability requests and replay failure controls](../adoc/investigation/gateway-event-driven-routing.adoc).
+[S01–S15 results](../spikes/rs_capabilities/SUMMARY.md) narrow the
+wildcard RX failure and demonstrate a one-shot adapter wakeup. Retain
+the explicit KEEP_ALL reader override. See LP-12 in docs/product-gaps.md.
+No production change in the capability trials.
+
+**2026-12-18 private mixed-port trial:** Connext 7.7 rejected hybrid
+automatic/fixed ports both ways. Two explicit routes forwarded two named,
+runtime-discovered LAN types over one envelope pair without polling, but
+an absent second topic blocked startup. Keep the existing gateway.
+See [mixed-port results](../docs/gateway-processor-simplification-plan.md).
+
+**2026-12-18 private split-route trial:** Input-only TX callbacks worked
+without a local reader. Output-only RX attached 1/4 telemetry topics;
+adding an excluded RX input restored forwarding but duplicated gateway
+readers for bidirectional topics. Keep the combined route and hub pump.
+See [split-route results](../docs/gateway-processor-simplification-plan.md).
+No production changes or deployment.
+
+**2026-12-18 private gateway processor Phase C:** TX-only LAN callbacks
+did not fire; with local readers they reduced 100 Hz/topic p95 from 54.8
+to 12.8 ms. Keep hub polling, query/key checks, snapshot and recursive
+lock. Added sibling disposal and reader-gap regressions. Uninstrumented
+Connext 7.7: 1 C++ target, 2 native cases and 5 launcher checks passed.
+No deployment or EMANE rerun. Next: [Phase D](../docs/gateway-processor-simplification-plan.md).
+
+**2026-12-18 source only, gateway processor Phase B:** Registration rollback,
+independent installed-filter snapshots and lifecycle checks. Private Connext
+7.7 build, 1 C++ target, 2 native cases and 5 launcher checks passed. Separate
+native SQL rejection verified six-channel restore and retry by readback.
+No deployment or EMANE rerun. Next: [Phase C measurements](../docs/gateway-processor-simplification-plan.md).
+
+**2026-12-18 source only, gateway processor Phase A:** Shared registration,
+typed detach, named pump stages, channel-first match checks and payload-free
+LAN lifecycle dispatch. Fresh private Connext 7.7 build, 1 C++ test, 2 native
+gateway cases and 5 launcher checks passed. No deployment or EMANE rerun.
+Next: [Phase B](../docs/gateway-processor-simplification-plan.md) registration
+and installed-filter rollback, plus lifecycle tests.
+
+**2026-12-18 source only, application-owned keys:** The standalone gateway
+no longer rewrites `ContactReport.source`. This supersedes the historical
+source restoration rule for this gateway. WAN identity and destination
+extraction are unchanged. Private Connext 7.7 build, 1 C++ test, 2 native
+gateway cases (distinct producer keys for the same contact ID) and 23 audit
+tests passed. No deployment or EMANE rerun.
+
+**2026-12-18 source only, standalone gateway M18-M20:** The model now
+distinguishes LAN delivery families from physical WAN channels, exposes
+read-only topic policies and shares source allow-lists with filter synthesis.
+Pending rules use the same per-entry logic as live batches without a nested
+model copy. Fresh private Connext 7.7 build, 1 C++ test, 2 native gateway
+cases and 5 launcher tests passed. No XML/wire changes, deployment or fleet
+rerun. The EMANE baseline below predates these changes.
+
+**2026-12-18 EMANE requalification:** Dashboard verification now checks
+single system names and addressed acknowledgments. Restart compares effective
+C2 selections, not legacy audit records. Private seven-node run
+`container-20261218T144710-1319423`: 1062/1062 nominal deliveries at the
+unchanged 1000 ms separation, 5/5 missions, 9/10 first UI pass then 10/10
+after replacing fixed target sleeps with confirmation checks. All 42 peer
+directions alive before owned teardown. The original missing status did not
+recur; cause still unknown. See `debug/test_reports/emane_fix_20261218.sysRT7Az`.
+No persistent rebuild or deployment.
+
+**2026-12-18 source only, external delivery verification:** The container
+journal subscriber records local `GwStatus` routing snapshots. The report
+and application API use send-time history; the default dashboard remains
+wire-only. Standalone gateways no longer inspect application audit fields
+or write experiment logs. Heartbeat observations are sampled, not exact
+delivery counters. See [design](../docs/external-delivery-verification.md).
+Private Connext 7.7 build and 48 focused checks passed, including native
+team observation, CLI and dashboard replay. No live fleet run or restart.
+
+**2026-12-18 source only, shared destination IDs:** `TEAMS` now connects
+dashboard exports and gateway XML to the initial additional addresses.
+Platform `GW_SET_TEAMS` replaces or clears them without changing the direct
+address. Private Connext 7.7 build and 17 focused checks passed, including
+real delivery to a startup alias. No deployment or restart.
+
+**2026-12-18 source only, automatic destination addressing:** `DESTINATION_FIELD`
+defaults to `act_dest`; the ACT mesh sets `destination`. A matching top-level
+string selects addressed TX/RX at discovery; absence defaults to global.
+Regenerate matching bundles and use the same field across peers. Private
+Connext 7.7 build and 17 focused checks passed, including two real gateway
+runs with default and overridden fields. No deployment or restart.
+
+**2026-12-18 source only, standalone gateway identity:** `ROUTER_NAME`
+replaces `NODE_NAME` plus the router suffix. Use the old node ID as the
+system name; regenerate bundles and upgrade peers together. Native WAN
+participant, source, direct address, health and control use the same ID.
+Auto topics still default to global. Private Connext 7.7 build, 17 focused
+checks including direct/team filtering and a Chrome config form check
+passed. No deployment or service restart.
+
+**2026-12-18 source only, standalone gateway M15-M17:** ApplicationMetadata.hpp
+isolates valid-sample addressing, audit fields and ContactReport source restoration.
+The model reports configured audience selectors rather than reconstructing
+them from team membership. Private Connext 7.7 build and 15 focused checks
+passed. No deployment or service restart.
+
+**2026-12-18 source only, standalone gateway M12-M14:** Native participant
+QoS and domains replace five hub properties. LAN auto routes share the
+status participant; WAN name must match node/router. Team tags have one
+owner. OpenSSL libcrypto replaces local SHA-256; the domain-aware fingerprint
+changes on migration. Regenerate bundles with the matching plugin. Private
+Connext 7.7 build and 15 focused checks passed. No deployment or restart.
+
+**2026-12-18 source only, standalone gateway M10-M11:** Simplified hub
+property parsing without changing the XML contract. Topic policy changes use
+publication/subscription batches only; use a one-entry patch for single topics.
+Private Connext 7.7 build, C++ rollback checks, native gateway test and 13
+launcher/dashboard checks passed. No deployment or service restart.
+
+**2026-12-18 source only, standalone gateway M1-M9:** LAN applications
+require native auto-topic routes and discoverable types. Regenerate bundles
+with the matching plugin; no static application bindings or union fallback.
+Six schema-5 binary channels share one ordered name list. Routing Service
+admits topics; POSIX fnmatch selects a channel after exact lookup. Native
+7.7 XML rejects `?`; `Custom[ST]ensor*` passed forwarding and status checks
+with a test-only writer priority of 517. See [migration notes](../router/README.md).
+Persistent binaries and running services were not changed.
+
 **2026-11-25 source-only common six-topic type:** all six WAN names now use
 schema-4 `WanFrame` with one flat sixteen-branch payload union. P2_State alone
 uses transient-local WAN writer/reader durability; writer KEEP_LAST(1), reader
@@ -810,18 +971,15 @@ binary remain unchanged. See [checkpoint 3.55](../docs/two-topic-wan-migration-p
   otherwise a later one-way reset can leave the reverse path impaired while the dashboard shows
   only the last zeroed command. This especially affects reliable DDS because ACKNACK/NACK and
   heartbeat repair traffic needs the reverse WAN path to get through.
-- Delivery dashboard counts are sequence-matched audit facts from `events.jsonl`, not inferred
-  packet counters: sent/received keys are `(run_id, topic, source_node, sequence)` plus receiver.
-  `ControlCommand`, `PlatformCommandAck`, and `RouterHealth` use a 15 s grace window before
-  missing samples count as lost; periodic status/report topics use 2 s. A 100% loss row under
-  sustained bidirectional impairment can be real app-level non-delivery while DDS repair traffic is
-  itself impaired, not necessarily a dashboard accounting bug.
-- `RouterHealth` is now emitted into the same delivery-audit stream by the C++ router presence
-  path, not by the Python sims: `heartbeat_seq` is the audit `sequence`, `send_timestamp` is
-  `sent_at_ns`, and `source_node` is the node prefix before `/` in the router identity. The
-  dashboard should expect control-to-platform and platform-to-control health flows; do not infer
-  all platform-to-platform RouterHealth deliveries unless that routing/visibility is explicitly
-  added and verified.
+- The Delivery tab and default `/api/delivery_stats` measure WAN interface to
+  WAN interface using `wan_events.jsonl`. Match complete RTPS samples per
+  run, domain, writer GUID, sequence and source/destination IP pair.
+  Count retransmissions once. Allow 15 s for reliable traffic and 2 s
+  otherwise. Incomplete capture coverage makes loss unknown.
+- Keep `run_mesh.sh audit --emane` and `?scope=application` separate as
+  end-to-end diagnostics using `events.jsonl`. LAN writes suppressed before
+  WAN transmission never enter the WAN denominator. Sampled health summaries
+  are diagnostics. Never use them to infer WAN delivery.
 - When an EMANE experiment disrupts mesh discovery, do not attempt incremental manual repairs
   or recreate one router. Recreating only `control-20` can leave DDS discovery empty even when
   EMANE telemetry is fresh. Use the owned `run_container_baseline.sh down` then `up` lifecycle

@@ -12,6 +12,8 @@ import asyncio
 import io
 import json
 import os
+from pathlib import Path
+import tempfile
 import threading
 import time
 import unittest
@@ -149,6 +151,49 @@ class InspectorHttpTests(unittest.IsolatedAsyncioTestCase):
         sample.info.valid = True
         sample.data = {"accepted": accepted, "message": message}
         return sample
+
+    async def test_application_scope_replays_lan_observations_and_real_receipts(self):
+        b = self.bridge
+        b.audit_sent, b.audit_received, b.audit_versions, b.audit_offsets = {}, {}, {}, {}
+        b._audit_nodes_for_run = lambda run: ["Control_20", NODE, "Platform_31"]
+        stamp = time.time_ns() - 3_000_000_000
+        sent = dict(event="sent", source_node="Control_20", node="Control_20",
+                    topic="Mission", sequence=7, run_id="run", sent_at_ns=stamp, destination="TEAM_A")
+        events = [sent, dict(sent, event="received", node=NODE),
+                  dict(sent, event="received", node="Platform_31")]
+        rule = dict(enabled=True, matched=True, channel="High_Event", audience=["addressed"])
+        for node in b._audit_nodes_for_run("run"):
+            state = dict(observer=node, revision=1, aliases=["TEAM_A"] if node == NODE else [],
+                         tx={"Mission": dict(rule, min_separation_ms=0)} if node == "Control_20" else {},
+                         rx={"Mission": dict(rule, sources=None)} if node != "Control_20" else {})
+            for offset in (-200_000_000, 200_000_000):
+                events.append(dict(sent, event="routing_snapshot", topic="GwStatus", node=node,
+                                   source_node=node, sent_at_ns=stamp + offset, routing=state))
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "events.jsonl"
+            path.write_text("".join(json.dumps(e) + "\n" for e in events))
+            b._active_audit_event_paths = lambda: [path]
+            self.assertTrue(b.poll_audit_events())
+        response = await self.client.get("/api/delivery_stats?scope=application")
+        self.assertEqual(response.status, 200)
+        snapshot = await response.json()
+        self.assertTrue(snapshot["coverage_complete"])
+        self.assertEqual([(r["recipient"], r["received"]) for r in snapshot["rows"]], [(NODE, 1)])
+        self.assertEqual([e["recipient"] for e in snapshot["unexpected"]], ["Platform_31"])
+
+    async def test_restart_compares_effective_selections_without_legacy_audit(self):
+        b = self.bridge
+        b.audit_policy_history.records.clear()
+        b.cache["Control_20"]["peers"] = [
+            dict(presence="PRESENCE_ALIVE", health=dict(router=NODE, session_id=12))]
+        b._live_c2_topics = Mock(return_value=[
+            dict(topic_name=DETAIL, direction="rx", enabled=True, all_sources=False, source_nodes=[NODE])])
+        manager = self.module.RestartExperiments(b, Path("/tmp"))
+        session, _, selections = manager._evidence("run", NODE)
+        self.assertEqual(session, 12)
+        self.assertTrue(selections[DETAIL])
+        b._live_c2_topics.return_value[0]["source_nodes"] = ["Platform_31"]
+        self.assertFalse(manager._evidence("run", NODE)[2][DETAIL])
 
     async def test_observers_receive_restart_state_without_opening_platform_menu(self):
         manager = self.module.RestartExperiments

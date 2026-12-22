@@ -106,7 +106,8 @@ def _load_native_xml(path, text, provider_factory):
 
     processors = [(route, processor, processor_properties(processor))
                   for route in routes for processor in route.findall("processor")]
-    independent = any(properties.get("runtime_mode") == "independent"
+    independent = any(properties.get("route_role") == "hub"
+                      or properties.get("runtime_mode") == "independent"
                       for _, _, properties in processors)
     if independent:
         hubs = [entry for entry in processors if entry[2].get("route_role") == "hub"]
@@ -172,11 +173,21 @@ def _load_native_xml(path, text, provider_factory):
     monitoring = required("monitoring")
     if monitoring not in ("true", "false"):
         raise ValueError(f"{path}: monitoring must be true or false")
-    wan = required("wan_participant")
-    lan = required("lan_participant")
-    if required("admin_participant") != lan:
-        raise ValueError(f"{path}: monitoring must use the declared LAN participant")
-    node, role = required("node"), required("role")
+    if independent and contract == "six_channel" and "admin_participant" not in properties:
+        outputs = {port.get("name"): port.get("participant") for port in route.findall("output")}
+        lan = outputs.get("monitor_status")
+        wan = outputs.get("wan_out_High_Periodic")
+        if not lan or not wan:
+            raise ValueError(f"{path}: missing LAN or WAN hub output participant")
+        if lan == wan:
+            raise ValueError(f"{path}: LAN and WAN participants must differ")
+    else:
+        wan = required("wan_participant")
+        lan = required("lan_participant")
+        if required("admin_participant") != lan:
+            raise ValueError(f"{path}: monitoring must use the declared LAN participant")
+    node = required("node" if "node" in properties else "router")
+    role = required("role")
     receive_policy = properties.get("receive_policy", "static")
     if receive_policy not in ("mission", "static", "dynamic"):
         raise ValueError(f"{path}: receive_policy must be static or dynamic")
@@ -390,8 +401,12 @@ def _load_native_xml(path, text, provider_factory):
             config["routes"].append({"name": name, "enabled": enabled == "true",
                                      "topics": [{"name": binding["topic_name"]}],
                                      "forwarding_mode": "dynamic_data"})
-    if not native["bindings"] and properties.get("auto_discover") != "true":
-        raise ValueError(f"{path}: no explicit native bindings")
+    auto_lan = any(
+        processor_properties(child).get("route_role") == "auto_lan"
+        for child in domain.findall("./session/auto_topic_route/processor")
+    )
+    if not native["bindings"] and not auto_lan:
+        raise ValueError(f"{path}: missing LAN auto-topic route")
     if independent:
         expected = {(binding["direction"], binding["topic"])
                     for binding in native["bindings"] if not binding.get("internal")}

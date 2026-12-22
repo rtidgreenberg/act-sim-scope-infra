@@ -39,32 +39,19 @@ struct WanInterest {
     std::vector<std::string> destination_ids;  ///< Explicit team or node IDs (`<= 16`).
 };
 
-/// Derive `WanInterest` for `topic` from a `RouterRouteSpec` and `wan` partition state.
-WanInterest wan_interest(const RouterRouteSpec& route, const ParticipantState& wan,
-                         const std::string& node, bool source, const std::string& topic);
-
 /**
  * @brief Build the Connext SQL Content-Filtered Topic expression and parameter
  * vector (`%0 = '<node>'`, `%1..%D = destinations`, `%(D+1).. = source_filters`)
- * for `family`, excluding self-originated frames (`source_id <> %0`).
+ * for a single channel, excluding self-originated frames (`source_id <> %0`).
  * @throws std::runtime_error if names contain SQL-unsafe characters or exceed
  * the 16-entry / 16,384-byte CFT limits.
  */
 WanReceiveFilter wan_receive_filter(
-        const std::string& family,
         const std::string& node,
         const std::vector<WanInterest>& interests,
-        bool separate_contacts = false,
-        const std::vector<WanMapping>& mappings = {},
         const std::map<std::string, std::set<std::string>>& source_filters = {});
 
 /// Validate all destination IDs in `interests` (exact names, `<= 255` bytes, `<= 16` per topic).
 void validate_wan_source_interests(const std::vector<WanInterest>& interests);
-
-/// Populate outbound `WanMetadata` from `interest` and built-in ACT payload fields in `data`.
-WanMetadata wan_source_metadata(const WanInterest& interest,
-                               const dds::core::xtypes::DynamicData& data,
-                               const std::string& node, const std::string& router,
-                               const std::string& role, uint64_t revision);
 
 } // namespace router

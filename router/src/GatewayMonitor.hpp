@@ -52,7 +52,7 @@ public:
             Route &route,
             GatewayModel &model,
             router::WanCodec &codec,
-            GatewayPorts *ports = nullptr);
+            GatewayPorts &ports);
     ~GatewayMonitor();
 
     /// Periodic control-plane tick: drain RPC requests, check deadlines, publish `GwStatus` & `RouterHealth`.
@@ -84,14 +84,12 @@ public:
      */
     static void apply_model(
             Route &route,
+            GatewayPorts &ports,
             GatewayModel &current,
             GatewayModel next);
 
     /// Bump `revision_` and force immediate `GwStatus` and `RouterHealth` publication on the next `tick()`.
     void policy_changed();
-
-    /// Emit a `receive_policy` audit record when active teams, publications, or subscriptions change.
-    void policy_applied();
 
     // -- router::WanPresenceTransport overrides ----------------------------
 
@@ -164,16 +162,12 @@ private:
     static std::string key(const std::string &topic, bool source);
 
     Route &route_;
-    GatewayPorts *ports_;
+    GatewayPorts &ports_;
     GatewayModel &model_;
     router::WanCodec &codec_;
+    std::string config_hash_;
     std::shared_ptr<router::WanStatusCallbacks> status_callbacks_;
     std::shared_ptr<router::WanConfigCallbacks> config_callbacks_;
-    bool policy_audited_ = false;
-    std::string audited_profile_;
-    std::vector<std::string> audited_teams_;
-    std::map<std::string, SourceSubscription> audited_subscriptions_;
-    std::vector<std::string> audited_publications_;
     std::unique_ptr<router::PresenceMonitor> presence_;
     std::unique_ptr<router::LinkStatsCollector> links_;
     std::unique_ptr<

@@ -139,8 +139,15 @@ class MeshLauncherTests(unittest.TestCase):
             gw_xml = ROOT / "router/config/gateway.xml"
             self.assertTrue(gw_xml.is_file())
             rendered_xml = gw_xml.read_text()
-            self.assertIn("$(NODE_NAME)", rendered_xml)
-            self.assertIn("<name>auto_discover</name><value>true</value>", rendered_xml)
+            for service, identity in (("control-20", "Control_20"), ("platform-30", "Platform_30")):
+                env = compose[service]["environment"]
+                self.assertEqual(env["ROUTER_NAME"], identity)
+                self.assertEqual(env["DESTINATION_FIELD"], "destination")
+                self.assertNotIn("NODE_NAME", env)
+                self.assertNotIn("NODE_ROUTER_NAME", env)
+            self.assertNotIn("$(NODE_NAME)", rendered_xml)
+            self.assertIn("<name>$(ROUTER_NAME)</name>", rendered_xml)
+            self.assertIn('<auto_topic_route name="lan_auto">', rendered_xml)
             self.assertNotIn("binding.", rendered_xml)
             self.assertIn("$(LAN_DOMAIN)", rendered_xml)
             for family in ("High_Event", "High_State", "High_Periodic", "Low_Event", "Low_State", "Low_Periodic"):

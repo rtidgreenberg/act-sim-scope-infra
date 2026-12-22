@@ -16,12 +16,15 @@ import html
 import json
 import os
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from example.receive_policy import ReceivePolicyHistory
+from example.routing_history import MAX_GAP_NS
+from example.scripts.compile_delivery_expectations import event_node_name
 from example.sims.delivery_audit import sample_key
 
 
@@ -72,7 +75,10 @@ def load_manifest(path, run_id):
             return {}, [f"manifest topic {topic} has no integer minimum_sent"]
         if not isinstance(requirement.get("completion_threshold_percent"), (int, float)):
             return {}, [f"manifest topic {topic} has no completion threshold"]
-    return {"nodes": nodes, "topics": topics}, []
+    observed = manifest.get("routing_snapshots", False)
+    if not isinstance(observed, bool):
+        return {}, ["manifest routing_snapshots must be a boolean"]
+    return {"nodes": nodes, "topics": topics, "routing_snapshots": observed}, []
 
 
 def load_expectations(path, manifest, run_id):
@@ -126,8 +132,14 @@ def expected_receivers(event, expectation, policies=None):
 def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id):
     requirements = manifest.get("topics", {})
     errors = list(evidence_errors)
-    policies = ReceivePolicyHistory()
+    policies = ReceivePolicyHistory(manifest.get("routing_snapshots", False))
+    routing = policies.routing
     for event in events:
+        if event.get("event") == "routing_snapshot":
+            try:
+                routing.add(event)
+            except (KeyError, TypeError, ValueError) as error:
+                errors.append(f"invalid routing snapshot: {error}")
         if event.get("event") == "receive_policy":
             try:
                 policies.add(event)
@@ -142,15 +154,41 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
         for event in receives)
     expected = []
     not_expected = []
+    uncertain = set()
+    conflicts = []
+    nodes = []
+    if routing.enabled:
+        try:
+            nodes = [event_node_name(node) for node in manifest.get("nodes", [])]
+        except ValueError as error:
+            errors.append(str(error))
     for sent in sends:
         expectation = expectations[sent["topic"]]
         if sent["source_node"] not in expectation["source_nodes"]:
             errors.append(f"unexpected source {sent['source_node']} for {sent['topic']}")
             continue
         try:
-            receivers = expected_receivers(sent, expectation, policies)
+            if routing.enabled and sent["topic"] != "RouterHealth":
+                receivers = routing.recipients(sent, nodes)
+                rule = expectation["recipient_rule"]
+                if not expectation["enabled"]:
+                    required = set()
+                elif rule["kind"] == "mission_navigation":
+                    required = {"Control_20"}
+                else:
+                    required = set(expected_receivers(sent, expectation))
+                dynamic = expectation["enabled"] and (
+                    rule["kind"] == "mission_navigation" or
+                    (rule["kind"] == "sample_destination" and sent.get("destination") not in nodes))
+                if not required.issubset(receivers) or (not dynamic and required != set(receivers)):
+                    conflicts.append({"topic": sent["topic"], "source_node": sent["source_node"],
+                                      "sequence": sent["sequence"], "required": sorted(required),
+                                      "configured": receivers})
+            else:
+                receivers = expected_receivers(sent, expectation, policies)
         except ValueError as error:
             errors.append(str(error))
+            uncertain.add(sample_key(sent))
             continue
         if not receivers:
             not_expected.append({"topic": sent["topic"], "source_node": sent["source_node"],
@@ -173,7 +211,8 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
     unexpected = [
         {"topic": topic, "source_node": source, "sequence": sequence,
          "receiver_node": receiver, "count": count}
-        for (topic, source, sequence, _, receiver), count in sorted(received_keys.items())
+        for (topic, source, sequence, stamp, receiver), count in sorted(received_keys.items())
+        if (topic, source, sequence, stamp) not in uncertain
     ]
     topic_names = sorted(requirements)
     topics = {}
@@ -190,7 +229,7 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
         topic_verdict = "pass"
         if errors or len(topic_sends) < requirement["minimum_sent"]:
             topic_verdict = "inconclusive"
-        elif topic_missing or topic_duplicates or topic_unexpected \
+        elif topic_missing or topic_duplicates or topic_unexpected or any(c["topic"] == topic for c in conflicts) \
                 or (topic_expected and completion_percent
                     < requirement["completion_threshold_percent"]):
             topic_verdict = "fail"
@@ -227,6 +266,8 @@ def analyze(events, event_paths, evidence_errors, manifest, expectations, run_id
         "duplicates": duplicates,
         "unexpected": unexpected,
         "not_expected": not_expected,
+        "configuration_conflicts": conflicts,
+        "indeterminate": len(uncertain),
         "topics": topics,
         "completion_percent": (100 * (len(expected) - len(missing)) / len(expected))
         if expected else 0,
@@ -280,8 +321,20 @@ def main():
     manifest, manifest_errors = load_manifest(arguments.manifest, arguments.run_id)
     expectations, expectation_errors = load_expectations(arguments.expectations, manifest,
                                                           arguments.run_id)
+    cutoff = time.time_ns()
+    if manifest.get("routing_snapshots"):
+        # Allow the observers to close the final interval while producers continue.
+        time.sleep(MAX_GAP_NS / 1_000_000_000)
     events, paths, evidence_errors = load_events(arguments.debug_root, arguments.run_id,
                                                  manifest.get("nodes", []))
+    if manifest.get("routing_snapshots"):
+        eligible = []
+        for event in events:
+            if type(event.get("sent_at_ns")) is not int:
+                evidence_errors.append(f"invalid send timestamp for {event['node']}")
+            elif event["event"] == "routing_snapshot" or event["sent_at_ns"] <= cutoff:
+                eligible.append(event)
+        events = eligible
     report = analyze(events, paths, evidence_errors + manifest_errors + expectation_errors,
                      manifest, expectations,
                      arguments.run_id)

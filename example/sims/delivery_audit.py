@@ -27,6 +27,7 @@ class DeliveryAudit:
         self.path = Path(debug_dir, "events.jsonl") if debug_dir else None
         self.node_name = node_name
         self.run_id = run_id
+        self.previous_send = {}
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -43,6 +44,13 @@ class DeliveryAudit:
             "sent_at_ns": int(sample["sent_at_ns"]),
             "recorded_at_ns": time.time_ns(),
         }
+        if event == "sent":
+            # An ACK payload echoes the command timestamp, not the time of this write.
+            if topic == "PlatformCommandAck":
+                record["sent_at_ns"] = record["recorded_at_ns"]
+            key = (record["run_id"], topic, record["source_node"])
+            record["previous_sent_at_ns"] = self.previous_send.get(key, 0)
+            self.previous_send[key] = record["sent_at_ns"]
         for field in ("source", "destination", "command_id"):
             try:
                 record[field] = sample[field]

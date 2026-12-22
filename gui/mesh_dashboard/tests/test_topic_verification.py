@@ -65,6 +65,27 @@ class WriterVerificationTests(unittest.TestCase):
         self.reader["parameters"][1:] = ["'Platform_30'", "'Platform_31'"]
         self.assertEqual(self.rows()[DETAIL]["verification"], "mismatch")
 
+    def test_single_system_identity_and_addressed_ack_require_exact_evidence(self):
+        self.mesh["observer_router"] = self.mesh["observer_health"]["router"] = "Control_20"
+        self.a["health"]["router"] = A
+        self.reader["peer_router"] = "Control_20"
+        self.assertEqual(self.rows()[STATUS]["verification"], "verified")
+        self.a["health"]["router"] = A + "/old"
+        self.assertEqual(self.rows()[STATUS]["verification"], "unknown")
+        self.a["health"]["router"] = A
+        ack = "PlatformCommandAck"
+        self.writer["topic_name"] = "High_Event"
+        destinations = " OR ".join(f"audience.destination_ids[{i}] = %0" for i in range(16))
+        self.reader.update(parameters=["'Control_20'"], expression=(
+            f"source_id <> %0 AND (((original_topic = '{ack}') AND (({destinations}))))"))
+        snapshot = dict(platform_node=A, mission_state="Idle",
+                        topics=[dict(name=ack, selected=True, wan_channel="High_Event")])
+        verify_topics(snapshot, self.mesh, 0, {}, 0, NOW)
+        self.assertEqual(snapshot["topics"][0]["verification"], "verified")
+        self.reader["expression"] = self.reader["expression"].replace("[15]", "[14]")
+        verify_topics(snapshot, self.mesh, 0, {}, 0, NOW)
+        self.assertEqual(snapshot["topics"][0]["verification"], "unknown")
+
     def test_empty_and_internal_only_are_not_blanket_approvals(self):
         self.writer["topic_name"] = "Periodic"
         topics = self.delivery["topics"]

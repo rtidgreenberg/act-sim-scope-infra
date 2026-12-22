@@ -77,15 +77,6 @@ int64_t unix_ns()
             .count();
 }
 
-/// Return true if any binding in `bindings` is currently enabled.
-bool active(const std::vector<Binding> &bindings)
-{
-    return std::any_of(
-            bindings.begin(),
-            bindings.end(),
-            [](const Binding &binding) { return binding.enabled; });
-}
-
 }  // namespace
 
 // Wire up `PresenceMonitor`, `LinkStatsCollector`, and the LAN `GatewayControl` replier.
@@ -93,20 +84,22 @@ GatewayMonitor::GatewayMonitor(
         Route &route,
         GatewayModel &model,
         router::WanCodec &codec,
-        GatewayPorts *ports)
+        GatewayPorts &ports)
         : route_(route), ports_(ports), model_(model), codec_(codec)
 {
     auto status_out = route_.output<Data>("monitor_status").dds_data_writer();
     auto lan_participant = status_out.publisher().participant();
+    config_hash_ = model_.config_hash(
+            lan_participant.domain_id(),
+            status_writer().publisher().participant().domain_id());
     presence_.reset(new router::PresenceMonitor(
-            model_.config.node_name,
             model_.config.router_name,
             status_reader().qos(),
             *this,
             codec_));
     links_.reset(new router::LinkStatsCollector(
-            model_.config.node_name + "/" + model_.config.router_name,
-            model_.wan.name,
+            model_.config.router_name,
+            "wan",
             model_.config.link_stats_period_ms));
     links_->register_source(this);
     links_->register_source(presence_.get());
@@ -118,7 +111,6 @@ GatewayMonitor::GatewayMonitor(
     control_replier_.reset(new rti::request::Replier<
                            GatewayControlRequest,
                            GatewayControlReply>(replier_params));
-    policy_applied();
 }
 
 // Stop the `GatewayControl` replier before shutting down link stats and presence callbacks.
@@ -146,14 +138,14 @@ void GatewayMonitor::bind_config(
 // Return the shared `wan_out_High_Periodic` `DataWriter`.
 dds::pub::DataWriter<GatewayMonitor::Data> GatewayMonitor::status_writer() const
 {
-    return route_.output<Data>("wan_out_" + model_.health_family())
+    return route_.output<Data>("wan_out_" + model_.health_channel())
             .dds_data_writer();
 }
 
 // Return the shared `wan_in_High_Periodic` `DataReader`.
 dds::sub::DataReader<GatewayMonitor::Data> GatewayMonitor::status_reader() const
 {
-    return route_.input<Data>("wan_in_" + model_.health_family())
+    return route_.input<Data>("wan_in_" + model_.health_channel())
             .dds_data_reader();
 }
 
@@ -166,7 +158,7 @@ void GatewayMonitor::write_status(const Data &frame)
 // Write a packed `RouterConfig` frame onto `wan_out_High_State` (`TRANSIENT_LOCAL`).
 void GatewayMonitor::write_config(const Data &frame)
 {
-    route_.output<Data>("wan_out_" + model_.config_family())
+    route_.output<Data>("wan_out_" + model_.config_channel())
             .dds_data_writer()
             .write(frame);
 }
@@ -176,7 +168,7 @@ std::vector<RouterWriterFilterObservation> GatewayMonitor::
         writer_filter_observations() const
 {
     std::vector<RouterWriterFilterObservation> observations;
-    for (const auto &family : model_.families()) {
+    for (const auto &family : model_.wan_channels()) {
         observations.push_back(
                 router::observe_wan_writer(
                         route_.output<Data>("wan_out_" + family)
@@ -188,7 +180,7 @@ std::vector<RouterWriterFilterObservation> GatewayMonitor::
 // Poll RTPS writer and reader protocol deltas across all 6 WAN channels into `sink`.
 void GatewayMonitor::collect_wan_stats(router::LinkStatsSink &sink)
 {
-    for (const auto &family : model_.families()) {
+    for (const auto &family : model_.wan_channels()) {
         auto writer =
                 route_.output<Data>("wan_out_" + family).dds_data_writer();
         auto reader = route_.input<Data>("wan_in_" + family).dds_data_reader();
@@ -241,7 +233,7 @@ void GatewayMonitor::failed(
 }
 
 // Build `GatewayPublication` and `GatewaySubscription` summaries from `model_`
-// and optionally query live LAN reader/writer match counts under `ports_->mutex`.
+// and optionally query live LAN reader/writer match counts under `ports_.mutex`.
 template <typename PubSeq, typename SubSeq>
 void GatewayMonitor::populate_endpoint_summaries(
         bool query_matched,
@@ -250,42 +242,39 @@ void GatewayMonitor::populate_endpoint_summaries(
 {
     publications.clear();
     subscriptions.clear();
-    std::unique_lock<std::recursive_mutex> ports_lock;
-    if (ports_) {
-        ports_lock = std::unique_lock<std::recursive_mutex>(ports_->mutex);
-    }
-    for (const auto &item : model_.sources) {
+    std::lock_guard<std::recursive_mutex> ports_lock(ports_.mutex);
+    for (const auto &item : model_.publications()) {
         const auto &name = item.first;
         GatewayPublication pub;
         pub.topic_name = name;
-        pub.enabled = active(item.second);
-        pub.wan_channel = model_.transport_mapping(name).family;
+        pub.enabled = item.second.enabled;
+        pub.wan_channel = model_.channel(name);
         pub.min_separation_ms =
                 static_cast<int32_t>(model_.tx_min_separation_ms(name));
-        pub.audience_scope = model_.audience_scope(name, true);
-        pub.lan_matched = query_matched && ports_
-                && ports_->inputs.count(name) > 0
-                && ports_->inputs.at(name)
+        pub.audience_scope = item.second.audience;
+        pub.lan_matched = query_matched
+                && ports_.inputs.count(name) > 0
+                && ports_.inputs.at(name)
                                 .subscription_matched_status()
                                 .current_count()
                         > 0;
         publications.push_back(pub);
     }
-    for (const auto &item : model_.destinations) {
+    for (const auto &item : model_.subscriptions()) {
         const auto &name = item.first;
-        const auto sub_state = model_.subscription_state(name);
+        const auto &sources = model_.allowed_sources(name);
         GatewaySubscription sub;
         sub.topic_name = name;
-        sub.enabled = active(item.second);
-        sub.all_sources = sub_state.all_sources;
-        for (const auto &src : sub_state.source_nodes) {
+        sub.enabled = item.second.enabled;
+        sub.all_sources = sources.empty();
+        for (const auto &src : sources) {
             sub.source_nodes.push_back(src);
         }
-        sub.wan_channel = model_.transport_mapping(name).family;
-        sub.audience_scope = model_.audience_scope(name, false);
-        sub.lan_matched = query_matched && ports_
-                && ports_->outputs.count(name) > 0
-                && ports_->outputs.at(name)
+        sub.wan_channel = model_.channel(name);
+        sub.audience_scope = item.second.audience;
+        sub.lan_matched = query_matched
+                && ports_.outputs.count(name) > 0
+                && ports_.outputs.at(name)
                                 .publication_matched_status()
                                 .current_count()
                         > 0;
@@ -299,28 +288,23 @@ void GatewayMonitor::populate_endpoint_summaries(
 RouterStatus GatewayMonitor::snapshot() const
 {
     RouterStatus result;
-    result.target_node = model_.config.node_name;
+    result.target_node = model_.config.router_name;
     result.target_router = model_.config.router_name;
     result.status_id = std::to_string(revision_);
     result.state_revision = revision_;
     result.caused_by_command_id = command_id_;
-    for (const auto &participant : model_.config.participants) {
-        RouterParticipantStatus status;
-        status.name = participant.name;
-        status.domain = participant.domain;
-        status.qos_profile_alias = participant.qos_profile_alias;
-        const auto &state =
-                participant.name == model_.wan.name ? model_.wan : participant;
-        for (const auto &name : state.participant_partition)
-            status.participant_partition.push_back(name);
-        for (const auto &name : state.team_partition)
-            status.team_partition.push_back(name);
-        result.participants.push_back(status);
-    }
-    std::unique_lock<std::recursive_mutex> ports_lock;
-    if (ports_) {
-        ports_lock = std::unique_lock<std::recursive_mutex>(ports_->mutex);
-    }
+    RouterParticipantStatus lan, wan;
+    lan.name = "lan";
+    lan.domain = route_.output<Data>("monitor_status")
+                         .dds_data_writer().publisher().participant().domain_id();
+    wan.name = "wan";
+    wan.domain = status_writer().publisher().participant().domain_id();
+    for (const auto &name : model_.team_tags)
+        wan.team_partition.push_back(name);
+    result.participants.push_back(lan);
+    result.participants.push_back(wan);
+    std::lock_guard<std::recursive_mutex> ports_lock(ports_.mutex);
+    std::map<std::string, int32_t> priorities;
     for (const auto &spec : model_.config.routes) {
         RouterRouteStatus route;
         route.route_name = spec.route_name;
@@ -330,19 +314,25 @@ RouterStatus GatewayMonitor::snapshot() const
         route.discovery_state = RouterRouteDiscoveryState::DISCOVERY_READY;
         route.state = RouterRouteOperationalState::ROUTE_ENABLED;
         bool any_enabled = false;
-        const bool source = spec.output.participant == model_.wan.name;
-        const auto &bindings = source ? model_.sources : model_.destinations;
+        const bool source = spec.output.participant == wan.name;
+        const auto &bindings = source ? model_.publications() : model_.subscriptions();
         for (const auto &topic : spec.topics) {
             const auto found = bindings.find(topic.name);
             if (found == bindings.end())
                 continue;
-            const bool enabled = active(found->second);
+            const bool enabled = found->second.enabled;
             any_enabled = any_enabled || enabled;
             RouterRouteTopicStatus status;
             status.name = topic.name;
-            status.wan_family = model_.transport_mapping(topic.name).family;
-            status.publication_priority =
-                    model_.publication_priority(topic.name);
+            status.wan_family = model_.channel(topic.name);
+            auto priority = priorities.emplace(status.wan_family, 0);
+            if (priority.second) {
+                const auto qos = route_.output<Data>("wan_out_" + status.wan_family)
+                                         .dds_data_writer().qos();
+                priority.first->second =
+                        qos.policy<rti::core::policy::PublishMode>().priority();
+            }
+            status.publication_priority = priority.first->second;
             status.type_resolved = true;
             status.discovery_state = RouterRouteDiscoveryState::DISCOVERY_READY;
             status.topic_state = enabled
@@ -355,21 +345,12 @@ RouterStatus GatewayMonitor::snapshot() const
                 status.output_write_timeouts = count->second.timeouts;
                 status.last_error = count->second.error;
             }
-            const bool internal_diagnostics = source && ports_
-                    && model_.input_port(topic.name) == "monitor_diagnostics";
-            const bool registered = internal_diagnostics || !ports_
-                    || (source ? ports_->inputs.count(topic.name)
-                               : ports_->outputs.count(topic.name));
+            const bool registered = source ? ports_.inputs.count(topic.name)
+                                           : ports_.outputs.count(topic.name);
             if (source) {
-                if (!ports_) {
+                if (registered) {
                     status.input_matched =
-                            route_.input<Data>(model_.input_port(topic.name))
-                                    .dds_data_reader()
-                                    .subscription_matched_status()
-                                    .current_count();
-                } else if (registered && !internal_diagnostics) {
-                    status.input_matched =
-                            ports_->inputs.at(topic.name)
+                            ports_.inputs.at(topic.name)
                                     .subscription_matched_status()
                                     .current_count();
                 }
@@ -384,33 +365,22 @@ RouterStatus GatewayMonitor::snapshot() const
                                 .dds_data_reader()
                                 .subscription_matched_status()
                                 .current_count();
-                if (!ports_) {
+                if (registered) {
                     status.output_matched =
-                            route_.output<Data>(model_.output_port(topic.name))
-                                    .dds_data_writer()
-                                    .publication_matched_status()
-                                    .current_count();
-                } else if (registered) {
-                    status.output_matched =
-                            ports_->outputs.at(topic.name)
+                            ports_.outputs.at(topic.name)
                                     .publication_matched_status()
                                     .current_count();
                 }
             }
             status.reader_qos_summary =
-                    source ? found->second.front().qos : status.wan_family;
+                    source ? "" : status.wan_family;
             status.writer_qos_summary =
-                    source ? status.wan_family : found->second.front().qos;
+                    source ? status.wan_family : "";
             status.match_reason = source
                     ? "WAN matches are shared-family connectivity"
                     : "Native LAN output";
-            if (internal_diagnostics)
-                status.match_reason =
-                        "Internal diagnostics producer; shared WAN output";
             const bool available = registered
-                    && (internal_diagnostics || !ports_
-                        || (source ? status.input_matched > 0
-                                   : status.output_matched > 0));
+                    && (source ? status.input_matched > 0 : status.output_matched > 0);
             if (!available) {
                 status.topic_state = RouterRouteTopicState::TOPIC_IDLE;
                 status.type_resolved = false;
@@ -467,11 +437,10 @@ void GatewayMonitor::update_teams(const std::vector<std::string> &teams)
 {
     auto next = model_;
     next.update_teams(teams);
-    if (next.wan.team_partition != model_.wan.team_partition
+    if (next.team_tags != model_.team_tags
         || !model_.receive_filter_error.empty()) {
-        apply_model(route_, model_, std::move(next));
+        apply_model(route_, ports_, model_, std::move(next));
         policy_changed();
-        policy_applied();
     }
 }
 
@@ -480,11 +449,13 @@ void GatewayMonitor::update_teams(const std::vector<std::string> &teams)
 // writers suppress excluded topics and non-member teams at the sender.
 void GatewayMonitor::apply_model(
         Route &route,
+        GatewayPorts &ports,
         GatewayModel &current,
         GatewayModel next)
 {
     current.apply_filters(
             std::move(next),
+            ports.installed_filters,
             [&](const std::string &family,
                 const router::WanReceiveFilter &filter) {
                 auto description = route.input<Data>("wan_in_" + family)
@@ -508,44 +479,6 @@ void GatewayMonitor::policy_changed()
     last_heartbeat_ = { };
 }
 
-// Write a deduplicated `receive_policy` JSONL audit event when policy state changes.
-void GatewayMonitor::policy_applied()
-{
-    auto teams = model_.active_teams();
-    auto subs = model_.active_subscriptions();
-    auto pubs = model_.active_publications();
-    if (policy_audited_ && audited_profile_ == model_.receive_profile()
-        && audited_teams_ == teams && audited_subscriptions_ == subs
-        && audited_publications_ == pubs)
-        return;
-    std::vector<std::string> subscribed_topics;
-    std::map<std::string, std::map<std::string, bool>> source_map;
-    std::set<std::string> all_sources_seen;
-    for (const auto &entry : subs) {
-        subscribed_topics.push_back(entry.first);
-        if (!entry.second.all_sources) {
-            for (const auto &src : entry.second.source_nodes) {
-                source_map[src][entry.first] = true;
-                all_sources_seen.insert(src);
-            }
-        }
-    }
-    std::vector<std::string> observed_sources(
-            all_sources_seen.begin(),
-            all_sources_seen.end());
-    presence_->log_receive_policy_audit(
-            model_.receive_profile(),
-            teams,
-            subscribed_topics,
-            source_map,
-            observed_sources);
-    policy_audited_ = true;
-    audited_profile_ = model_.receive_profile();
-    audited_teams_ = std::move(teams);
-    audited_subscriptions_ = std::move(subs);
-    audited_publications_ = std::move(pubs);
-}
-
 // Dispatch one LAN `GatewayControlRequest` (`GW_SET_TEAMS`, `GW_SET_SUBSCRIPTIONS`,
 // `GW_SET_PUBLICATIONS`, `GW_SET_BANDWIDTH_BPS`, `GW_GET_TOPICS`) and send its
 // correlated `GatewayControlReply` with the post-operation gateway state.
@@ -554,11 +487,11 @@ void GatewayMonitor::control_request(
         const dds::sub::SampleInfo &request_info)
 {
     if (!request.target_node.empty()
-        && request.target_node != model_.config.node_name)
+        && request.target_node != model_.config.router_name)
         return;
     GatewayControlReply reply;
     reply.request_id = request.request_id;
-    reply.source_node = model_.config.node_name;
+    reply.source_node = model_.config.router_name;
     reply.accepted = false;
     auto populate_reply_state = [&]() {
         reply.active_teams.clear();
@@ -570,7 +503,7 @@ void GatewayMonitor::control_request(
     try {
         const auto op = request.body._d();
         if (op == GatewayControlOp::GW_SET_TEAMS) {
-            if (!model_.wan.team_scoped) {
+            if (model_.config.node_role != "platform") {
                 throw std::runtime_error(
                         "GW_SET_TEAMS is only supported on team-scoped nodes");
             }
@@ -585,9 +518,8 @@ void GatewayMonitor::control_request(
                     update.subscriptions.end());
             auto next = model_;
             next.apply_subscriptions(subs, update.replace_all);
-            apply_model(route_, model_, std::move(next));
+            apply_model(route_, ports_, model_, std::move(next));
             policy_changed();
-            policy_applied();
             reply.message = "subscriptions updated";
         } else if (op == GatewayControlOp::GW_SET_PUBLICATIONS) {
             const auto &update = request.body.publications();
@@ -597,28 +529,16 @@ void GatewayMonitor::control_request(
             auto next = model_;
             const auto rate_changes =
                     next.apply_publications(pubs, update.replace_all);
-            apply_model(route_, model_, std::move(next));
-            if (!rate_changes.empty() && ports_) {
-                std::lock_guard<std::recursive_mutex> lock(ports_->mutex);
-                for (const auto &entry : rate_changes) {
-                    auto found = ports_->inputs.find(entry.first);
-                    if (found != ports_->inputs.end()) {
-                        auto qos = found->second.qos();
-                        qos << dds::core::policy::TimeBasedFilter(
-                                dds::core::Duration::from_millisecs(
-                                        entry.second));
-                        found->second.qos(qos);
-                    }
-                }
-            }
+            GatewayPorts::apply_rates(ports_.inputs, rate_changes, [&] {
+                apply_model(route_, ports_, model_, std::move(next));
+            });
             policy_changed();
-            policy_applied();
             reply.message = "publications updated";
         } else if (op == GatewayControlOp::GW_SET_BANDWIDTH_BPS) {
             auto next = model_;
             next.set_bandwidth_bps(request.body.bandwidth_bps());
             auto participant =
-                    route_.output<Data>("wan_out_" + model_.health_family())
+                    route_.output<Data>("wan_out_" + model_.health_channel())
                             .dds_data_writer()
                             .publisher()
                             .participant();
@@ -705,9 +625,9 @@ void GatewayMonitor::received(
         const Data &frame,
         const dds::sub::SampleInfo &info)
 {
-    if (frame.value<std::string>("source_id") == model_.config.node_name)
+    if (frame.value<std::string>("source_id") == model_.config.router_name)
         return;
-    if (family == model_.health_family() && status_callbacks_) {
+    if (family == model_.health_channel() && status_callbacks_) {
         std::lock_guard<std::mutex> lock(status_callbacks_->mutex);
         if (info.valid() && status_callbacks_->data)
             status_callbacks_->data(frame, info);
@@ -717,7 +637,7 @@ void GatewayMonitor::received(
             status_callbacks_->health_missing(frame);
         }
     } else if (
-            family == model_.config_family()
+            family == model_.config_channel()
             && frame.value<std::string>("original_topic") == "RouterConfig"
             && config_callbacks_) {
         std::lock_guard<std::mutex> lock(config_callbacks_->mutex);
@@ -736,7 +656,7 @@ void GatewayMonitor::check_deadline()
     if (status.total_count() == deadline_total_)
         return;
     deadline_total_ = status.total_count();
-    Data key = route_.input<Data>("wan_in_" + model_.health_family())
+    Data key = route_.input<Data>("wan_in_" + model_.health_channel())
                        .create_data();
     reader.key_value(key, status.last_instance_handle());
     if (key.value<std::string>("original_topic") != "RouterHealth"
@@ -776,33 +696,35 @@ void GatewayMonitor::tick()
         last_link_stats_ = links_->collect_snapshots();
         last_links_ = now;
     }
-    if (now - last_status_
-        >= std::chrono::milliseconds(router::kMeshPublishPeriodMs)) {
-        const auto state = snapshot();
+    const bool status_due = now - last_status_
+            >= std::chrono::milliseconds(router::kMeshPublishPeriodMs);
+    const bool heartbeat_due = now - last_heartbeat_
+            >= std::chrono::milliseconds(router::kHeartbeatPeriodMs);
+    if (!status_due && !heartbeat_due)
+        return;
+    const auto state = snapshot();
+    if (status_due) {
         route_.output<Data>("monitor_status")
                 .dds_data_writer()
                 .write(rti::core::xtypes::convert(state));
         last_status_ = now;
     }
-    if (now - last_heartbeat_
-        >= std::chrono::milliseconds(router::kHeartbeatPeriodMs)) {
-        const auto state = snapshot();
+    if (heartbeat_due) {
         RouterHealth health;
-        health.router =
-                model_.config.node_name + "/" + model_.config.router_name;
+        health.router = model_.config.router_name;
         health.role = model_.config.node_role;
         health.router_backend = "routing_service";
         health.reporting_policy = "always_on";
-        health.receive_profile = model_.receive_profile();
+        health.receive_profile = "dynamic";
         health.receive_state = "";
         health.receive_filter_error =
                 diagnostic_message(model_.receive_filter_error);
-        health.config_hash = model_.config.config_hash;
+        health.config_hash = config_hash_;
         health.state_revision = revision_;
         health.heartbeat_seq = ++heartbeat_;
         health.send_timestamp = unix_ns();
         health.n_routes = state.routes.size();
-        for (const auto &team : model_.wan.team_partition)
+        for (const auto &team : model_.team_tags)
             health.team_partition.push_back(team);
         for (const auto &status : state.routes) {
             RouterCompactRouteHealth route;
@@ -841,7 +763,7 @@ void GatewayMonitor::tick()
         dispatch_max_us_ = 0;
         uint32_t writer_q = 0;
         uint32_t reader_q = 0;
-        for (const auto &family : model_.families()) {
+        for (const auto &family : model_.wan_channels()) {
             try {
                 auto w = route_.output<Data>("wan_out_" + family)
                                  .dds_data_writer();

@@ -802,6 +802,44 @@ class ContainerDiscoveryTests(unittest.TestCase):
 
 
 class WireBridgeTests(unittest.TestCase):
+    def test_audit_replay_prunes_during_historical_input(self):
+        bridge = self.make_bridge()
+        from example.receive_policy import ReceivePolicyHistory
+
+        bridge.audit_run_id = "test"
+        bridge.audit_offsets = {}
+        bridge.audit_sent = {}
+        bridge.audit_received = {}
+        bridge.audit_versions = {}
+        bridge.audit_policy_history = ReceivePolicyHistory()
+        bridge.audit_policy_record_errors = {}
+        bridge._expected_recipients = lambda event: ["Platform_30"]
+        now = NOW + 1000_000_000_000
+        sizes = []
+        original = bridge._prune_audit_events
+
+        def measure(cutoff):
+            sizes.append(len(bridge.audit_sent))
+            original(cutoff)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "events.jsonl"
+            with path.open("w") as stream:
+                for sequence in range(1, 5001):
+                    event = {"event": "sent", "run_id": "test", "node": "Control_20",
+                             "topic": "Mission", "source_node": "Control_20",
+                             "sequence": sequence, "sent_at_ns": now - 61_000_000_000}
+                    stream.write(json.dumps(event) + "\n")
+                event.update(sequence=5001, sent_at_ns=now)
+                stream.write(json.dumps(event) + "\n")
+            bridge._active_audit_event_paths = lambda: [path]
+            with patch.object(bridge, "_prune_audit_events", side_effect=measure), \
+                    patch("time.time_ns", return_value=now):
+                bridge.poll_audit_events()
+        self.assertLessEqual(max(sizes), 1024)
+        self.assertEqual(len(bridge.audit_sent), 1)
+        self.assertEqual(next(iter(bridge.audit_sent.values()))["sequence"], 5001)
+
     def test_quiet_delivery_window_is_pushed_after_grace_and_expiry(self):
         bridge = self.make_bridge()
         bridge.wire_delivery.ingest(observation(timestamp=NOW, reliability="best_effort"))

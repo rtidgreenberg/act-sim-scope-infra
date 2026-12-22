@@ -35,7 +35,7 @@ const int kLinkStatsPeriodMs = 1000;  ///< Default RTPS link-stats sampling inte
  */
 class LinkStatsCollector : public IWanStatsRegistry {
 public:
-    /// Construct collector tagged with `observer_router` (`<node>/<router>`) and `network` (`wan`).
+    /// Construct collector tagged with `observer_router` (`ROUTER_NAME`) and `network` (`wan`).
     LinkStatsCollector(const std::string &observer_router,
                        const std::string &network,
                        int period_ms = kLinkStatsPeriodMs);

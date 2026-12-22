@@ -293,7 +293,7 @@ class DashboardUiE2ETests(unittest.TestCase):
                 if d.get("observer_node") == "Control_20":
                     for peer in d.get("peers") or []:
                         h = peer.get("health") or {}
-                        if str(h.get("router", "")).startswith("Platform_30/"):
+                        if h.get("router") == "Platform_30":
                             if "TEAM_A" in (h.get("team_partition") or []):
                                 teamed = True
             if teamed:
@@ -338,20 +338,21 @@ class DashboardUiE2ETests(unittest.TestCase):
     def test_03_mission_tab_controls_validate_go_rtb_cancel(self):
         self._switch_tab("mission")
 
-        # Target toggles (idempotent flip check)
+        from playwright.sync_api import expect
+
+        # The button reflects DDS confirmation, not completion of the HTTP request.
         t1 = self.page.locator("#mission-target-1")
         t2 = self.page.locator("#mission-target-2")
         t1_before = t1.get_attribute("aria-pressed")
+        self.assertIn(t1_before, ("true", "false"))
         t1.click()
-        self.page.wait_for_timeout(500)
-        self.assertNotEqual(t1.get_attribute("aria-pressed"), t1_before)
+        expect(t1).to_have_attribute("aria-pressed", "false" if t1_before == "true" else "true")
         t2_before = t2.get_attribute("aria-pressed")
+        self.assertIn(t2_before, ("true", "false"))
         t2.click()
-        self.page.wait_for_timeout(500)
-        self.assertNotEqual(t2.get_attribute("aria-pressed"), t2_before)
+        expect(t2).to_have_attribute("aria-pressed", "false" if t2_before == "true" else "true")
         t2.click()
-        self.page.wait_for_timeout(200)
-        self.assertEqual(t2.get_attribute("aria-pressed"), t2_before)
+        expect(t2).to_have_attribute("aria-pressed", t2_before)
 
         # Time scale select + Apply button (change 20 -> 1 -> 20 so Apply button reveals)
         ts_sel = self.page.locator("#mission-time-scale")
@@ -538,6 +539,51 @@ class DashboardUiE2ETests(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertEqual(posts[0]["unicast_bps"], 64000)
 
+    def test_04c_guided_tour_walkthrough(self):
+        page = self.context.new_page()
+        self.addCleanup(page.close)
+        page.set_viewport_size({"width": 1440, "height": 960})
+        page.goto(f"{DASHBOARD_URL}/")
+        page.evaluate("localStorage.removeItem('act_tour_seen_v1')")
+        page.reload(wait_until="load")
+
+        # Auto-opens on first visit at Step 1 on Mission, pinned top-right
+        self.assertEqual(page.locator("#tour-btn").inner_text().strip(), "Guide")
+        card = page.locator("#tour-card")
+        self.assertTrue(card.is_visible())
+        self.assertEqual(page.locator("#tour-step-badge").inner_text(), "STEP 1 OF 6")
+        self.assertEqual(page.locator('[data-tab="mission"]').get_attribute("aria-selected"), "true")
+        start_box = card.bounding_box()
+        self.assertLess(start_box["y"], 140)
+
+        # Step through all 6 steps and verify tab switches without card moving
+        expected_tabs = ["mission", "mission", "mesh", "delivery", "config"]
+        for idx, tab in enumerate(expected_tabs, start=2):
+            page.locator("#tour-next").click()
+            self.assertEqual(page.locator("#tour-step-badge").inner_text(), f"STEP {idx} OF 6")
+            self.assertEqual(page.locator(f'[data-tab="{tab}"]').get_attribute("aria-selected"), "true")
+            box = card.bounding_box()
+            self.assertAlmostEqual(box["x"], start_box["x"], delta=1)
+            self.assertAlmostEqual(box["y"], start_box["y"], delta=1)
+
+        # Back button works, then Next -> Finish returns to Mission and persists dismissal
+        page.locator("#tour-back").click()
+        self.assertEqual(page.locator("#tour-step-badge").inner_text(), "STEP 5 OF 6")
+        page.locator("#tour-next").click()
+        self.assertEqual(page.locator("#tour-next").inner_text(), "Finish")
+        page.locator("#tour-next").click()
+        self.assertTrue(card.is_hidden())
+        self.assertEqual(page.locator('[data-tab="mission"]').get_attribute("aria-selected"), "true")
+
+        # Reload stays dismissed; clicking Guide re-opens at Step 1
+        page.reload(wait_until="load")
+        self.assertTrue(card.is_hidden())
+        page.locator("#tour-btn").click()
+        self.assertTrue(card.is_visible())
+        self.assertEqual(page.locator("#tour-step-badge").inner_text(), "STEP 1 OF 6")
+        page.locator("#tour-close").click()
+        self.assertTrue(card.is_hidden())
+
     def test_05_emane_experiment_tab_apply_and_reset(self):
         self._switch_tab("mesh")
         # Open the read-only Radio config popup from the Network conditions bar
@@ -655,7 +701,7 @@ class DashboardUiE2ETests(unittest.TestCase):
             if d.get("observer_node") == "Control_20":
                 for peer in d.get("peers") or []:
                     h = peer.get("health") or {}
-                    if str(h.get("router", "")).startswith("Platform_30/"):
+                    if h.get("router") == "Platform_30":
                         before_session = h.get("session_id")
         self.assertIsNotNone(before_session, "Platform_30 not found in /api/mesh_status")
 
@@ -691,7 +737,7 @@ class DashboardUiE2ETests(unittest.TestCase):
                 if d.get("observer_node") == "Control_20":
                     for peer in d.get("peers") or []:
                         h = peer.get("health") or {}
-                        if str(h.get("router", "")).startswith("Platform_30/"):
+                        if h.get("router") == "Platform_30":
                             sid = h.get("session_id")
                             if sid and sid != before_session and peer.get("presence") == "PRESENCE_ALIVE":
                                 new_session = sid

@@ -29,6 +29,14 @@ endif()
 list(APPEND CMAKE_MODULE_PATH "${CONNEXTDDS_DIR}/resource/cmake")
 
 find_package(RTIConnextDDS "7.7.0" REQUIRED COMPONENTS core routing_service messaging_api)
+if(NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
+    file(GLOB bundled_openssl "${CONNEXTDDS_DIR}/third_party/openssl-*/${CONNEXTDDS_ARCH}/release")
+    list(LENGTH bundled_openssl openssl_count)
+    if(openssl_count EQUAL 1)
+        set(OPENSSL_ROOT_DIR "${bundled_openssl}")
+    endif()
+endif()
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 include(ConnextDdsCodegen)
 
 connextdds_rtiddsgen_run(
@@ -45,14 +53,13 @@ target_link_libraries(act_rs_types PUBLIC RTIConnextDDS::cpp2_api)
 
 add_library(act_rs_model STATIC
     src/GatewayModel.cxx
-    src/config/Sha256.cxx
     src/core/WanCodec.cxx
     src/core/WanInterests.cxx)
 set_target_properties(act_rs_model PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_include_directories(act_rs_model PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_BINARY_DIR}/generated")
-target_link_libraries(act_rs_model PUBLIC act_rs_types)
+target_link_libraries(act_rs_model PUBLIC act_rs_types PRIVATE OpenSSL::Crypto)
 
 add_library(act_gateway_processor SHARED
     src/GatewayProcessor.cxx

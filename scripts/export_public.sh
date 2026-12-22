@@ -41,6 +41,7 @@ copy_tree "router"
 copy_tree "example"
 copy_tree "gui/mesh_dashboard"
 copy_tree "docker/connext-7.7"
+cp "$REPO_ROOT/docs/external-delivery-verification.md" "$TARGET/docs/"
 
 # Curated public slides: v2 ACT overview deck + assets only
 cp "$REPO_ROOT/docs/slides/v2/connext-act-overview.md" "$TARGET/docs/slides/"

@@ -14,7 +14,7 @@
 # environment variables (or pass `--env /path/to/gateway.env`) and run:
 #
 #   ./router/start_gateway.sh
-#   NODE_NAME=Control_20 ROLE=control LAN_DOMAIN=20 ./router/start_gateway.sh
+#   ROUTER_NAME=Control_20 ROLE=control LAN_DOMAIN=20 ./router/start_gateway.sh
 
 set -euo pipefail
 
@@ -33,9 +33,12 @@ fi
 : "${NDDSHOME:?Set NDDSHOME to your RTI Connext DDS 7.7.0 installation directory}"
 
 # ── Node identity & domains ──────────────────────────────────────────────────
-export NODE_NAME="${NODE_NAME:-Platform_30}"
+if [[ -n "${NODE_NAME:-}" && "$NODE_NAME" != "${ROUTER_NAME:-}" ]]; then
+    echo "Replace NODE_NAME with ROUTER_NAME as the unique system identity" >&2
+    exit 2
+fi
+export ROUTER_NAME="${ROUTER_NAME-Platform_30}"
 export ROLE="${ROLE:-platform}"
-export ROUTER_NAME="${ROUTER_NAME:-${NODE_NAME}-gateway}"
 export LAN_DOMAIN="${LAN_DOMAIN:-30}"
 export WAN_DOMAIN="${WAN_DOMAIN:-200}"
 

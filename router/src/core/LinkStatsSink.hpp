@@ -21,7 +21,7 @@
  * Each stats source (`GatewayMonitor` for the 6 WAN channels and
  * `PresenceMonitor` for passive heartbeat RTT) implements `IWanStatsSource`
  * and folds interval deltas into `LinkStatsSink`, which `LinkStatsCollector`
- * aggregates by peer router name (`<node>/<router>`) for `GwStatus`.
+ * aggregates by peer router name (`ROUTER_NAME`) for `GwStatus`.
  */
 
 #pragma once

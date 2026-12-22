@@ -20,8 +20,6 @@
 
 #include <dds/sub/ddssub.hpp>
 #include <rti/sub/discoveryImpl.hpp>
-#include <cstdlib>
-#include <fstream>
 #include <random>
 #include <set>
 #include <sstream>
@@ -72,71 +70,14 @@ const char *presence_name(RouterPresenceState s) {
     return "?";
 }
 
-/// Current wall-clock epoch time in nanoseconds for JSONL delivery-audit records.
-std::int64_t now_unix_ns() {
-    return static_cast<std::int64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::system_clock::now().time_since_epoch()).count());
-}
-
-/// Strip trailing `\r` / `\n` from a single-line file value.
-std::string trim_newline(std::string value) {
-    while (!value.empty() && (value.back() == '\n' || value.back() == '\r')) {
-        value.pop_back();
-    }
-    return value;
-}
-
-/// Read the active test/mesh `run_id` from `ACT_RUN_ID` or `<debug_dir>/run_id`.
-std::string read_run_id(const std::string &debug_dir) {
-    const char *env = std::getenv("ACT_RUN_ID");
-    if (env != nullptr && *env != '\0') {
-        return env;
-    }
-    if (debug_dir.empty()) {
-        return "";
-    }
-    std::ifstream input(debug_dir + "/run_id");
-    std::string value;
-    std::getline(input, value);
-    return trim_newline(value);
-}
-
-/// Escape control characters, quotes, and backslashes for JSON string literals.
-std::string json_escape(const std::string &value) {
-    std::string out;
-    out.reserve(value.size() + 8);
-    for (char c : value) {
-        switch (c) {
-        case '\\': out += "\\\\"; break;
-        case '"': out += "\\\""; break;
-        case '\b': out += "\\b"; break;
-        case '\f': out += "\\f"; break;
-        case '\n': out += "\\n"; break;
-        case '\r': out += "\\r"; break;
-        case '\t': out += "\\t"; break;
-        default: out.push_back(c); break;
-        }
-    }
-    return out;
-}
-
-/// Extract the `<node>` prefix before `'/'` from a `"<node>/<router>"` identity string.
-std::string node_from_router(const std::string &router) {
-    const std::string::size_type slash = router.find('/');
-    return slash == std::string::npos ? router : router.substr(0, slash);
-}
-
 } // namespace
 
 // Validate `act.presence.dead_timeout_sec` > reader `Deadline` and register status/config callbacks.
-PresenceMonitor::PresenceMonitor(const std::string &node_name,
-                                 const std::string &router_name,
+PresenceMonitor::PresenceMonitor(const std::string &router_name,
                                  const dds::sub::qos::DataReaderQos &health_reader_qos,
                                  WanPresenceTransport &shared_status,
                                  const WanCodec &shared_codec)
-        : node_name_(node_name),
-          router_name_(router_name),
-          identity_(node_name + "/" + router_name),
+        : identity_(router_name),
           health_session_(new_health_session()),
           rtt_(health_session_),
           shared_status_(shared_status),
@@ -144,13 +85,6 @@ PresenceMonitor::PresenceMonitor(const std::string &node_name,
           health_writer_(shared_status.status_writer()),
           health_reader_(shared_status.status_reader()),
           shut_down_(false) {
-    const char *debug_dir = std::getenv("NODE_DEBUG_DIR");
-    if (debug_dir != nullptr && *debug_dir != '\0') {
-        audit_run_id_ = read_run_id(debug_dir);
-        if (!audit_run_id_.empty()) {
-            audit_path_ = std::string(debug_dir) + "/events.jsonl";
-        }
-    }
     const auto text = health_reader_qos.policy<rti::core::policy::Property>().get(
             "act.presence.dead_timeout_sec");
     dead_timeout_ = std::chrono::seconds(
@@ -270,10 +204,9 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
         out.routes.clear();
         auto local = rti::core::xtypes::convert(out);
         WanMetadata metadata;
-        metadata.source_id = node_name_;
+        metadata.source_id = identity_;
         metadata.instance_id = identity_;
         metadata.source_role = out.role;
-        metadata.run_id = audit_run_id_;
         metadata.session_id = out.session_id;
         metadata.audit_sequence = out.heartbeat_seq;
         metadata.sent_at_ns = out.send_timestamp;
@@ -299,18 +232,10 @@ void PresenceMonitor::publish_heartbeat(const RouterHealth &hb) {
             }
             rtt_.reserve(out.heartbeat_seq, boundary);
         };
-        if (status_codec_.is_binary()) {
-            stamp(local);
-        }
+        stamp(local);
         auto sample = status_codec_.pack("RouterHealth", local, metadata);
-        if (!status_codec_.is_binary()) {
-            auto payload = sample.loan_value("payload");
-            auto health = payload.get().loan_value("health");
-            stamp(health.get());
-        }
         shared_status_.write_status(sample);
         success = true;
-        log_router_health_audit("sent", out);
     } catch (const dds::core::NotEnabledError &) {
         rti::routing::Logger::instance().debug("heartbeat_skipped_not_enabled");
     } catch (const std::exception &e) {
@@ -358,10 +283,9 @@ void PresenceMonitor::publish_router_config(const RouterHealth& hb) {
                 && same_config_contents(snapshot, last_published_config_)) return;
         }
         WanMetadata metadata;
-        metadata.source_id = node_name_;
+        metadata.source_id = identity_;
         metadata.instance_id = identity_;
         metadata.source_role = hb.role;
-        metadata.run_id = audit_run_id_;
         metadata.session_id = snapshot.session_id;
         metadata.audit_sequence = snapshot.snapshot_seq;
         metadata.sent_at_ns = snapshot.send_timestamp;
@@ -405,7 +329,7 @@ void PresenceMonitor::on_router_config_data(const dds::core::xtypes::DynamicData
         }
         snapshot = rti::core::xtypes::convert<RouterConfig>(local);
         if (snapshot.router.empty() || !snapshot.session_id || !snapshot.snapshot_seq
-            || frame.value<std::string>("source_id") != node_from_router(snapshot.router)
+            || frame.value<std::string>("source_id") != snapshot.router
             || frame.value<uint64_t>("session_id") != snapshot.session_id
             || frame.value<uint64_t>("audit_sequence") != snapshot.snapshot_seq
             || frame.value<int64_t>("sent_at_ns") != snapshot.send_timestamp
@@ -492,7 +416,7 @@ RouterHealth PresenceMonitor::decode_health(
         throw std::runtime_error("presence sample is not RouterHealth");
     }
     const auto health = rti::core::xtypes::convert<RouterHealth>(local);
-    if (sample.value<std::string>("source_id") != node_from_router(health.router) ||
+    if (sample.value<std::string>("source_id") != health.router ||
         sample.value<uint64_t>("session_id") != health.session_id ||
         sample.value<uint64_t>("audit_sequence") != health.heartbeat_seq ||
         sample.value<int64_t>("sent_at_ns") != health.send_timestamp) {
@@ -513,23 +437,17 @@ void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame
     // Any valid `High_Periodic` sample from a peer proves reachability even
     // between 5 s `RouterHealth` heartbeats.
     const auto source = frame.value<std::string>("source_id");
-    std::string identity;
+    bool known;
     {
         std::lock_guard<std::mutex> lock(roster_mutex_);
-        for (const auto& peer : roster_) {
-            if (node_from_router(peer.first) == source) {
-                identity = peer.first;
-                break;
-            }
-        }
+        known = roster_.count(source) != 0;
     }
-    if (identity.empty()) {
+    if (!known) {
         try {
             const auto participant = rti::sub::matched_publication_participant_data(
                     health_reader_, info.publication_handle());
             const auto name = participant->participant_name().name();
-            if (name.is_set()) identity = name.get();
-            if (identity.empty() || node_from_router(identity) != source) {
+            if (source.empty() || !name.is_set() || name.get() != source) {
                 rti::routing::Logger::instance().warn(
                         ("presence_status_source_mismatch source_id=" + source).c_str());
                 return;
@@ -542,15 +460,15 @@ void PresenceMonitor::on_status_data(const dds::core::xtypes::DynamicData& frame
         }
     }
     std::lock_guard<std::mutex> lock(roster_mutex_);
-    auto found = roster_.find(identity);
+    auto found = roster_.find(source);
     if (found == roster_.end()) {
         if (roster_.size() >= HeartbeatRtt::peer_cap) {
             rti::routing::Logger::instance().warn(
-                    ("presence_roster_full router=" + identity).c_str());
+                    ("presence_roster_full router=" + source).c_str());
             return;
         }
-        found = roster_.emplace(identity, PeerEntry{}).first;
-        found->second.last_summary.router = identity;
+        found = roster_.emplace(source, PeerEntry{}).first;
+        found->second.last_summary.router = source;
         found->second.last_summary.role = frame.value<std::string>("source_role");
         ++mesh_revision_;
     } else if (found->second.presence != RouterPresenceState::PRESENCE_ALIVE) {
@@ -571,7 +489,7 @@ void PresenceMonitor::apply_status_deadlines() {
     bool changed = false;
     for (auto& item : roster_) {
         auto& peer = item.second;
-        const auto event = events.find(node_from_router(item.first));
+        const auto event = events.find(item.first);
         // Connext's `RequestedDeadlineMissedStatus` carries only `last_instance_handle()`,
         // which coalesces simultaneous misses inside one poll window. Check both the
         // queued instance-miss event AND `now - last_status_received >= health_deadline_`
@@ -629,7 +547,7 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
             duplicate_identity_warned_ = true;
             rti::routing::Logger::instance().warn(
                     ("presence_duplicate_identity identity=" + identity_
-                     + " reason=another router is heartbeating under this exact <node>/<router> name").c_str());
+                     + " reason=another router is heartbeating under this exact router name").c_str());
         }
         return;
     }
@@ -709,88 +627,8 @@ void PresenceMonitor::on_health_sample(const dds::core::xtypes::DynamicData& fra
         e.last_filters_received = {};
     }
     apply_router_config_locked(e);
-    e.last_status_received = status_deadlines_->received(node_from_router(hb.router));
+    e.last_status_received = status_deadlines_->received(hb.router);
     e.last_health_received = e.last_status_received;
-    log_router_health_audit("received", hb);
-}
-
-// Append a JSONL `receive_policy` record to `<NODE_DEBUG_DIR>/events.jsonl` for delivery auditing.
-void PresenceMonitor::log_receive_policy_audit(const std::string& profile,
-                                              const std::vector<std::string>& members,
-                                              const std::vector<std::string>& report_topics,
-                                              const std::map<std::string, std::map<std::string, bool>>& overrides,
-                                              const std::vector<std::string>& observed_sources) {
-    if (audit_path_.empty() || audit_run_id_.empty()) return;
-    const auto now = now_unix_ns();
-    std::lock_guard<std::mutex> lock(audit_mutex_);
-    std::ofstream output(audit_path_, std::ios::app);
-    output << "{\"event\":\"receive_policy\",\"run_id\":\"" << json_escape(audit_run_id_)
-           << "\",\"node\":\"" << json_escape(node_name_)
-           << "\",\"topic\":\"PlatformStatus\",\"source_node\":\"" << json_escape(node_name_)
-           << "\",\"sequence\":" << ++policy_audit_sequence_
-           << ",\"sent_at_ns\":" << now << ",\"recorded_at_ns\":" << now
-           << ",\"receive_profile\":\"" << json_escape(profile) << "\",\""
-           << (profile == "PerPlatformMission" ? "detail_sources" : "teams") << "\":[";
-    for (size_t i = 0; i < members.size(); ++i) {
-        if (i) output << ',';
-        output << '"' << json_escape(members[i]) << '"';
-    }
-    output << "]";
-    if (profile == "PerPlatformMission" || profile == "dynamic") {
-        output << ",\"observed_sources\":[";
-        for (size_t i = 0; i < observed_sources.size(); ++i) {
-            if (i) output << ',';
-            output << '"' << json_escape(observed_sources[i]) << '"';
-        }
-        output << "],\"report_topics\":[";
-        for (size_t i = 0; i < report_topics.size(); ++i) {
-            if (i) output << ',';
-            output << '"' << json_escape(report_topics[i]) << '"';
-        }
-        output << "],\"report_overrides\":{";
-        for (auto peer = overrides.begin(); peer != overrides.end(); ++peer) {
-            if (peer != overrides.begin()) output << ',';
-            output << '"' << json_escape(peer->first) << "\":{";
-            for (auto it = peer->second.begin(); it != peer->second.end(); ++it) {
-                if (it != peer->second.begin()) output << ',';
-                output << '"' << json_escape(it->first) << "\":" << (it->second ? "true" : "false");
-            }
-            output << '}';
-        }
-        output << '}';
-    }
-    output << "}\n";
-    output.flush();
-    if (!output) {
-        rti::routing::Logger::instance().error(
-                ("rs.receive_policy.audit_failed path=" + audit_path_).c_str());
-    }
-}
-
-// Append a `"sent"` or `"received"` `RouterHealth` sequence record to `<NODE_DEBUG_DIR>/events.jsonl`.
-void PresenceMonitor::log_router_health_audit(const std::string &event,
-                                              const RouterHealth &hb) {
-    if (audit_path_.empty() || audit_run_id_.empty()) {
-        return;
-    }
-    const std::string source_node = node_from_router(hb.router);
-    if (source_node.empty() || hb.heartbeat_seq == 0 || hb.send_timestamp == 0) {
-        return;
-    }
-    std::lock_guard<std::mutex> lk(audit_mutex_);
-    std::ofstream output(audit_path_, std::ios::app);
-    if (!output) {
-        return;
-    }
-    output << "{\"event\":\"" << json_escape(event)
-           << "\",\"node\":\"" << json_escape(node_name_)
-           << "\",\"recorded_at_ns\":" << now_unix_ns()
-           << ",\"run_id\":\"" << json_escape(audit_run_id_)
-           << "\",\"sent_at_ns\":" << hb.send_timestamp
-           << ",\"sequence\":" << hb.heartbeat_seq
-           << ",\"source\":\"" << json_escape(hb.router)
-           << "\",\"source_node\":\"" << json_escape(source_node)
-           << "\",\"topic\":\"RouterHealth\"}\n";
 }
 
 // Forget `DEAD` peers quiet for >= `kDeadPeerRetentionMs` so bounded sequences never fill with ghosts.
@@ -820,8 +658,8 @@ bool PresenceMonitor::prune_dead_locked() {
 // Snapshot observer health and all known peers (aging transitive `peers_seen` deltas).
 RouterMeshStatus PresenceMonitor::build_mesh_locked() {
     RouterMeshStatus mesh;
-    mesh.observer_node = node_name_;
-    mesh.observer_router = router_name_;
+    mesh.observer_node = identity_;
+    mesh.observer_router = identity_;
     mesh.state_revision = mesh_revision_;
     const auto now = std::chrono::steady_clock::now();
     mesh.observer_health = last_published_health_;
