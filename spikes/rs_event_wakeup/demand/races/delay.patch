@@ -1,0 +1,126 @@
+--- AutoProcessor.cxx
++++ AutoProcessor.cxx
+@@ -30,6 +30,8 @@
+     Writer wan{dds::core::null}, out{dds::core::null};
+     dds::core::optional<Type> envelope, local;
+     std::map<int, Data> cache;
++    std::map<int, Data> held;
++    int request = 0;
+     std::map<int, dds::core::InstanceHandle> delivered;
+     int matches = -1, retry = 0;
+ 
+@@ -87,6 +89,12 @@
+             cache.emplace(id, s.data());
+             std::cout << "CACHE " << id << " " << s.data().value<int32_t>("version") << std::endl;
+             send("ProbeState", &s.data());
++            if (!held.empty()) {
++                std::cout << "RELEASE 1" << std::endl;
++                for (auto &kv : held) send("ProbeState", &kv.second);
++                send("Done");
++                held.clear();
++            }
+         }
+     }
+ 
+@@ -96,6 +104,11 @@
+             auto name = s.data().value<std::string>("topic");
+             std::cout << "RX " << name << std::endl;
+             if (name == "Request") {
++                if (++request == 1) {
++                    held = cache;
++                    std::cout << "HOLD 1 " << held.size() << std::endl;
++                    continue;
++                }
+                 for (auto &kv : cache) send("ProbeState", &kv.second);
+                 send("Done");
+             } else if (name == "Done") {
+--- run.py
++++ run.py
+@@ -90,19 +90,18 @@
+             wait(lambda: len(r.matched_publications)==1 and logged("B",f"MATCH {n} FILTER",count))
+             return r
+ 
+-        def read(r, label):
++        def read(r, label, duration=.4):
+             values = []
+-            end = time.monotonic()+1.2
++            end = time.monotonic()+duration
+             while time.monotonic()<end:
+-                for s in r.take():
+-                    if s.info.valid:
+-                        values.append((s.data["id"],s.data["version"]))
+-                time.sleep(.01)
++                for sample in r.take():
++                    if sample.info.valid:
++                        values.append((sample.data["id"],sample.data["version"]))
++                    else:
++                        values.append(str(sample.info.state.instance_state))
++                time.sleep(.003)
+             print(label,values)
+ 
+-        if ORDER=="reader":
+-            r=join(1)
+-            wait(lambda: logged("B","RX Done"))
+         w = d.DynamicData.DataWriter(d.Publisher(a),ta,qos.datawriter_qos_from_profile("Probe::State"))
+         wait(lambda: len(w.matched_subscriptions)==1)
+         def write(key,v):
+@@ -112,32 +111,37 @@
+             wait(lambda: logged("A",f"CACHE {key} {v}"))
+             return data
+         write(1,1)
+-        if ORDER=="cold":
+-            start("B")
+-        if ORDER!="reader":
+-            time.sleep(1)
+-            r=join(1)
+-        read(r,"first")
++        time.sleep(1)
++        r=join(1)
++        wait(lambda: logged("A","HOLD 1 1"))
++        wait(lambda: logged("B","RX Done"))
++        read(r,"retry")
++        write(1,2)
++        wait(lambda: logged("B","RX Done",2))
++        read(r,"delayed")
+         old=write(2,1)
+         read(r,"live")
+-        other=join(2)
+-        r.close()
+-        wait(lambda: logged("B","MATCH 1 FILTER",2))
+-        read(other,"remaining")
+-        other.close()
+-        wait(lambda: logged("B","MATCH 0 FILTER",2))
+-        time.sleep(.5)
+-        write(1,2)
+-        write(1,3)
+         w.dispose_instance(w.lookup_instance(old))
+         wait(lambda: logged("A","ERASE 2"))
+-        time.sleep(.5)
+-        last=join(1,3)
+-        read(last,"rejoin")
+-        write(2,2)
+-        read(last,"revive")
+-        last.close()
+-        wait(lambda: logged("B","MATCH 0 FILTER",3))
++        read(r,"dispose",.8)
++        other=join(2)
++        read(other,"late")
++        other.close()
++        wait(lambda: logged("B","MATCH 1 FILTER",2))
++        for delay in (0, 5, 20, 80):
++            for i in range(5):
++                before=(OUT/"B.txt").read_text()
++                start_time=time.monotonic()
++                r.close()
++                time.sleep(delay/1000)
++                r=join(1)
++                elapsed=round((time.monotonic()-start_time)*1000)
++                read(r,f"gap-{delay}-{i}",.25)
++                after=(OUT/"B.txt").read_text()[len(before):]
++                print("cycle",delay,elapsed,after.count("MATCH 0 FILTER"),
++                      after.count("TX Request"),after.count("RX Done"))
++        r.close()
++        time.sleep(.3)
+         a.close()
+         b.close()
+     finally:

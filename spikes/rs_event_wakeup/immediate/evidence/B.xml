@@ -1,0 +1,162 @@
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_routing_service.xsd">
+  <types>
+    <struct name="WanEnvelope">
+      <member name="topic" type="string" stringMaxLength="255" key="true" />
+      <member name="payload" type="byte" sequenceMaxLength="4096" />
+    </struct>
+  </types>
+
+  <qos_library name="Probe">
+  <qos_profile name="Event">
+   <datawriter_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="State">
+   <datawriter_qos>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="Periodic">
+   <datawriter_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datawriter_qos>
+   <datareader_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datareader_qos>
+  </qos_profile>
+ </qos_library>
+<qos_library name="SpikeQos">
+    <qos_profile name="udpv4_only">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+        </transport_builtin>
+        <discovery_config>
+          <request_types_filter>*</request_types_filter>
+        </discovery_config>
+        <resource_limits>
+          <type_code_max_serialized_length>0</type_code_max_serialized_length>
+          <type_object_max_serialized_length>LENGTH_AUTO</type_object_max_serialized_length>
+        </resource_limits>
+      </domain_participant_qos>
+    </qos_profile>
+  </qos_library>
+
+  <plugin_library name="SpikePlugins">
+    <processor_plugin name="SpikeAuto">
+      <dll>$(SPIKE_PLUGIN_LIB)</dll>
+      <create_function>SpikeAutoPlugin_create_processor_plugin</create_function>
+    </processor_plugin>
+  </plugin_library>
+
+  <routing_service name="SpikeAutoGateway">
+    <administration><enabled>false</enabled></administration>
+    <domain_route name="bridge">
+      <participant name="lan_a">
+        <domain_id>151</domain_id>
+        <participant_qos base_name="SpikeQos::udpv4_only" />
+      </participant>
+      <participant name="wan">
+        <domain_id>152</domain_id>
+        <participant_qos base_name="SpikeQos::udpv4_only" />
+        <register_type name="WanEnvelope" type_ref="WanEnvelope" />
+      </participant>
+
+      <session name="main">
+        <thread_pool><size>1</size></thread_pool>
+
+        
+        <topic_route name="wan_hub">
+          <processor plugin_name="SpikePlugins::SpikeAuto">
+            <property><value>
+              <element><name>spike.role</name><value>hub</value></element>
+            </value></property>
+          </processor>
+          <input name="wan_in" participant="wan">
+            <topic_name>WanEnvelope</topic_name>
+            <registered_type_name>WanEnvelope</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+          <datareader_qos base_name="Probe::Event" /></input>
+          <output name="wan_out" participant="wan">
+            <topic_name>WanEnvelope</topic_name>
+            <registered_type_name>WanEnvelope</registered_type_name>
+            <creation_mode>IMMEDIATE</creation_mode>
+          <datawriter_qos base_name="Probe::Event" /></output>
+        </topic_route>
+
+        
+        <auto_topic_route name="Event">
+          <processor plugin_name="SpikePlugins::SpikeAuto">
+            <property><value>
+              <element><name>spike.role</name><value>auto_tx</value></element>
+            </value></property>
+          </processor>
+          <input participant="lan_a">
+            <allow_topic_name_filter>*Event</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </input>
+        <output participant="lan_a">
+            <allow_topic_name_filter>*Event</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="Probe::Event" /><auto_configure_qos>false</auto_configure_qos>
+          </output>
+        </auto_topic_route>
+
+        
+        <auto_topic_route name="State">
+          <processor plugin_name="SpikePlugins::SpikeAuto">
+            <property><value>
+              <element><name>spike.role</name><value>auto_tx</value></element>
+            </value></property>
+          </processor>
+          <input participant="lan_a">
+            <allow_topic_name_filter>*State</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </input>
+        <output participant="lan_a">
+            <allow_topic_name_filter>*State</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="Probe::State" /><auto_configure_qos>false</auto_configure_qos>
+          </output>
+        </auto_topic_route>
+
+        
+        <auto_topic_route name="Periodic">
+          <processor plugin_name="SpikePlugins::SpikeAuto">
+            <property><value>
+              <element><name>spike.role</name><value>auto_tx</value></element>
+            </value></property>
+          </processor>
+          <input participant="lan_a">
+            <allow_topic_name_filter>*Periodic</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <auto_configure_qos>true</auto_configure_qos>
+          </input>
+        <output participant="lan_a">
+            <allow_topic_name_filter>*Periodic</allow_topic_name_filter>
+            <deny_topic_name_filter>Blocked*,DCPS*</deny_topic_name_filter>
+            <creation_mode>IMMEDIATE</creation_mode>
+            <datawriter_qos base_name="Probe::Periodic" /><auto_configure_qos>false</auto_configure_qos>
+          </output>
+        </auto_topic_route>
+
+        
+        </session>
+    </domain_route>
+  </routing_service>
+</dds>

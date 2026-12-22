@@ -1,0 +1,414 @@
+ROUTER_BUILD_7.7.0.0_20260407T000000Z_RTI_REL
+LOCAL [/routing_services/SpikeAutoGateway|CREATE] 
+WARNING [/routing_services/SpikeAutoGateway|CREATE] load URL group='/opt/rti.com/rti_connext_dds-7.7.0/resource/xml/RTI_ROUTING_SERVICE.xml'
+WARNING [/routing_services/SpikeAutoGateway|CREATE] configuration detected as version=7.7.0.0
+LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:=== Transformed XML:
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../../resource/schema/rti_routing_service.xsd">
+  <?rti-linenumber 9?>
+  <configuration_variables>
+        <value>
+            <element>
+                <name>RWT_PUBLIC_ADDRESS</name>
+                <value>localhost</value>
+            </element>
+            <element>
+                <name>ADMINISTRATION_DOMAIN</name>
+                <value>3</value>
+            </element>
+            <element>
+                <name>ADMINISTRATION_RWT_PUBLIC_PORT</name>
+                <value>30001</value>
+            </element>
+            <element>
+                <name>MONITORING_DOMAIN</name>
+                <value>2</value>
+            </element>
+            <element>
+                <name>MONITORING_RWT_PUBLIC_PORT</name>
+                <value>30002</value>
+            </element>
+            <element>
+                <name>FIRST_DATA_DOMAIN</name>
+                <value>0</value>
+            </element>
+            <element>
+                <name>SECOND_DATA_DOMAIN</name>
+                <value>1</value>
+            </element>
+            <element>
+                <name>DATA_DOMAIN</name>
+                <value>0</value>
+            </element>
+            <element>
+                <name>DATA_RWT_PUBLIC_PORT</name>
+                <value>30003</value>
+            </element>
+        </value>
+    </configuration_variables>
+  <?rti-linenumber END-OF-XML-FRAGMENT?>
+  <?rti-linenumber 50?>
+  <qos_library name="RoutingLibrary">
+        <qos_profile name="RoutingBaseProfile" base_name="BuiltinQosLib::Generic.StrictReliable"/>
+
+        <qos_profile name="RoutingWANProfile" base_name="RoutingBaseProfile">
+            <base_name>
+                <element>BuiltinQosSnippetLib::Transport.UDP.WAN</element>
+            </base_name>
+            <domain_participant_qos>
+                <transport_builtin>
+                    <udpv4_wan>
+                        <public_address>localhost</public_address>
+                    </udpv4_wan>
+                </transport_builtin>
+            </domain_participant_qos>
+        </qos_profile>
+    </qos_library>
+  <?rti-linenumber END-OF-XML-FRAGMENT?>
+  <qos_library name="#rti.routing_service.qos_library"/>
+</dds>LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:
+===
+WARNING [/routing_services/SpikeAutoGateway|CREATE] file USER_ROUTING_SERVICE.xml not found
+WARNING [/routing_services/SpikeAutoGateway|CREATE] load URL group='/workspace/build/B.xml'
+LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:=== Transformed XML:
+<dds xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://community.rti.com/schema/7.7.0/rti_routing_service.xsd">
+  <?rti-linenumber 2?>
+  <types>
+    <struct name="WanEnvelope">
+      <member name="topic" type="string" stringMaxLength="255" key="true"/>
+      <member name="payload" type="byte" sequenceMaxLength="4096"/>
+    </struct>
+  </types>
+  <?rti-linenumber END-OF-XML-FRAGMENT?>
+  <?rti-linenumber 9?>
+  <qos_library name="SpikeQos">
+    <qos_profile name="udpv4_only">
+      <domain_participant_qos>
+        <transport_builtin>
+          <mask>UDPv4</mask>
+        </transport_builtin>
+        <discovery_config>
+          <request_types_filter>*</request_types_filter>
+        </discovery_config>
+        <resource_limits>
+          <type_code_max_serialized_length>0</type_code_max_serialized_length>
+          <type_object_max_serialized_length>LENGTH_AUTO</type_object_max_serialized_length>
+        </resource_limits>
+      </domain_participant_qos>
+    </qos_profile>
+  </qos_library>
+  <?rti-linenumber END-OF-XML-FRAGMENT?>
+  <qos_library name="#rti.routing_service.qos_library"/>
+</dds>LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:
+===
+LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:=== Transformed XML:
+<dds>
+  <qos_library name="#rti.routing_service.qos_library">
+    <qos_profile name="0x1d6520d0">
+      <participant_qos base_name="SpikeQos::udpv4_only"/>
+    </qos_profile>
+  </qos_library>
+</dds>LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:
+===
+LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:=== Transformed XML:
+<dds>
+  <qos_library name="#rti.routing_service.qos_library">
+    <qos_profile name="0x1d6522c0">
+      <participant_qos base_name="SpikeQos::udpv4_only"/>
+    </qos_profile>
+  </qos_library>
+</dds>LOCAL [/routing_services/SpikeAutoGateway|CREATE] RTIXMLUTILSTransformer_transformWithParams:
+===
+WARNING [/routing_services/SpikeAutoGateway|CREATE] product='RTI Routing Service', version=7.7.0.0, config_name=SpikeAutoGateway, app_name='B', arch=x64Linux4gcc8.5.0, build=ROUTER_BUILD_7.7.0.0_20260407T000000Z_RTI_REL, user='', host='0c375baaa27a', process_id=641
+LOCAL [/routing_services/SpikeAutoGateway|START] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/connections/lan_a|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/connections/wan|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE|/auto_routes/combined|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE|/routes/wan_hub|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE|/routes/wan_hub|CREATE|/inputs/wan_in|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE|/routes/wan_hub|CREATE|/outputs/wan_out|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|CREATE|/sessions/main|CREATE|/routes/wan_hub|CREATE] load plugin name=SpikePlugins::SpikeAuto, version=0.0.0, library=/workspace/build/libspike_auto_processor.so
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/connections/lan_a|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/connections/wan|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/connections/wan|ENABLE] registered XML type with name=WanEnvelope
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/sessions/main|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/sessions/main|START] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/sessions/main|START|/auto_routes/combined|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/sessions/main|START|/routes/wan_hub|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|START|/domain_routes/bridge|START|/sessions/main|START|/routes/wan_hub|ENABLE] ROUTERProcessor_enable:CREATE | Processor created from plugin=SpikePlugins::SpikeAuto
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub/inputs/wan_in|ENABLE] stream=WanEnvelope
+RTI Routing Service 7.7.0 executing (with configuration=SpikeAutoGateway)
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub/outputs/wan_out|ENABLE] stream=WanEnvelope
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=WanEnvelope, type_name=WanEnvelope, connection=wan
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/wan_hub] wan_out matched subscription stream=WanEnvelope
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub|START] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=WanEnvelope, type_name=WanEnvelope, connection=wan
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/wan_hub] wan_in matched publication stream=WanEnvelope
+WAN 01012733edf3b461192353ca80000002 01012733edf3b461192353ca80000007
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub|RUN] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=AlphaSensor, type_name=AlphaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM] stream=AlphaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@AlphaSensor|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@AlphaSensor|CREATE|/inputs/Input1|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@AlphaSensor|CREATE|/outputs/Output1|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@AlphaSensor|/inputs/Input1] ROUTERStreamPort_isCompatibleWithType:MATCH | Using a custom processor; skipping type compatibility check; topic route='combined@AlphaSensor', stream name='AlphaSensor'
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@AlphaSensor|/outputs/Output1] ROUTERStreamPort_isCompatibleWithType:MATCH | Using a custom processor; skipping type compatibility check; topic route='combined@AlphaSensor', stream name='AlphaSensor'
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@AlphaSensor] Output1 matched subscription stream=AlphaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@AlphaSensor|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@AlphaSensor|ENABLE] ROUTERProcessor_enable:CREATE | Processor created from plugin=SpikePlugins::SpikeAuto
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@AlphaSensor/outputs/Output1|ENABLE] stream=AlphaSensor
+OUTPUT AlphaSensor 0101f5868d56505fde4fafc880000002
+RX AlphaSensor 100
+RX AlphaSensor 101
+RX AlphaSensor 102
+RX AlphaSensor 103
+RX AlphaSensor 104
+RX AlphaSensor 105
+RX AlphaSensor 106
+RX AlphaSensor 107
+RX AlphaSensor 108
+RX AlphaSensor 109
+RX AlphaSensor 110
+RX AlphaSensor 111
+RX AlphaSensor 112
+RX AlphaSensor 113
+RX AlphaSensor 114
+RX AlphaSensor 115
+RX AlphaSensor 116
+RX AlphaSensor 117
+RX AlphaSensor 118
+RX AlphaSensor 119
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=BetaSensor, type_name=BetaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM] stream=BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@BetaSensor|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@BetaSensor|CREATE|/inputs/Input1|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM|../../routes/combined@BetaSensor|CREATE|/outputs/Output1|CREATE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor|/inputs/Input1] ROUTERStreamPort_isCompatibleWithType:MATCH | Using a custom processor; skipping type compatibility check; topic route='combined@BetaSensor', stream name='BetaSensor'
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor|/outputs/Output1] ROUTERStreamPort_isCompatibleWithType:MATCH | Using a custom processor; skipping type compatibility check; topic route='combined@BetaSensor', stream name='BetaSensor'
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor] Output1 matched subscription stream=BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor|ENABLE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor|ENABLE] ROUTERProcessor_enable:CREATE | Processor created from plugin=SpikePlugins::SpikeAuto
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@BetaSensor/outputs/Output1|ENABLE] stream=BetaSensor
+OUTPUT BetaSensor 0101f5868d56505fde4fafc880002102
+RX BetaSensor 200
+RX AlphaSensor 200
+RX AlphaSensor 201
+RX BetaSensor 201
+RX AlphaSensor 202
+RX BetaSensor 202
+RX AlphaSensor 203
+RX BetaSensor 203
+RX AlphaSensor 204
+RX BetaSensor 204
+RX BetaSensor 205
+RX AlphaSensor 205
+RX AlphaSensor 206
+RX BetaSensor 206
+RX BetaSensor 207
+RX AlphaSensor 207
+RX AlphaSensor 208
+RX BetaSensor 208
+RX AlphaSensor 209
+RX BetaSensor 209
+RX AlphaSensor 210
+RX BetaSensor 210
+RX AlphaSensor 211
+RX BetaSensor 211
+RX AlphaSensor 212
+RX BetaSensor 212
+RX BetaSensor 213
+RX AlphaSensor 213
+RX BetaSensor 214
+RX AlphaSensor 214
+RX BetaSensor 215
+RX AlphaSensor 215
+RX BetaSensor 216
+RX AlphaSensor 216
+RX BetaSensor 217
+RX AlphaSensor 217
+RX BetaSensor 218
+RX AlphaSensor 218
+RX AlphaSensor 219
+RX BetaSensor 219
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED] name=BetaSensor, type_name=BetaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED|/sessions/main|/routes/combined@BetaSensor] Output1 lost subscription stream=BetaSensor
+DISABLE_OUTPUT BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@BetaSensor/outputs/Output1|DISABLE] stream=BetaSensor
+RX AlphaSensor 300
+RX AlphaSensor 301
+RX AlphaSensor 302
+RX AlphaSensor 303
+RX AlphaSensor 304
+RX AlphaSensor 305
+RX AlphaSensor 306
+RX AlphaSensor 307
+RX AlphaSensor 308
+RX AlphaSensor 309
+RX AlphaSensor 310
+RX AlphaSensor 311
+RX AlphaSensor 312
+RX AlphaSensor 313
+RX AlphaSensor 314
+RX AlphaSensor 315
+RX AlphaSensor 316
+RX AlphaSensor 317
+RX AlphaSensor 318
+RX AlphaSensor 319
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=BetaSensor, type_name=BetaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/combined|MATCH STREAM] stream=BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/routes/combined@BetaSensor] Output1 matched subscription stream=BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@BetaSensor/outputs/Output1|ENABLE] stream=BetaSensor
+OUTPUT BetaSensor 0101f5868d56505fde4fafc880004202
+RX BetaSensor 400
+RX AlphaSensor 400
+RX BetaSensor 401
+RX AlphaSensor 401
+RX BetaSensor 402
+RX AlphaSensor 402
+RX AlphaSensor 403
+RX BetaSensor 403
+RX BetaSensor 404
+RX AlphaSensor 404
+RX AlphaSensor 405
+RX BetaSensor 405
+RX AlphaSensor 406
+RX BetaSensor 406
+RX BetaSensor 407
+RX AlphaSensor 407
+RX BetaSensor 408
+RX AlphaSensor 408
+RX BetaSensor 409
+RX AlphaSensor 409
+RX AlphaSensor 410
+RX BetaSensor 410
+RX BetaSensor 411
+RX AlphaSensor 411
+RX AlphaSensor 412
+RX BetaSensor 412
+RX AlphaSensor 413
+RX BetaSensor 413
+RX AlphaSensor 414
+RX BetaSensor 414
+RX AlphaSensor 415
+RX BetaSensor 415
+RX BetaSensor 416
+RX AlphaSensor 416
+RX AlphaSensor 417
+RX BetaSensor 417
+RX AlphaSensor 418
+RX BetaSensor 418
+RX AlphaSensor 419
+RX BetaSensor 419
+RX AlphaSensor 500
+RX BetaSensor 500
+RX AlphaSensor 501
+RX BetaSensor 501
+RX AlphaSensor 502
+RX BetaSensor 502
+RX AlphaSensor 503
+RX BetaSensor 503
+RX AlphaSensor 504
+RX BetaSensor 504
+RX AlphaSensor 505
+RX BetaSensor 505
+RX BetaSensor 506
+RX AlphaSensor 506
+RX BetaSensor 507
+RX AlphaSensor 507
+RX AlphaSensor 508
+RX BetaSensor 508
+RX AlphaSensor 509
+RX BetaSensor 509
+RX AlphaSensor 510
+RX BetaSensor 510
+RX AlphaSensor 511
+RX BetaSensor 511
+RX AlphaSensor 512
+RX BetaSensor 512
+RX AlphaSensor 513
+RX BetaSensor 513
+RX AlphaSensor 514
+RX BetaSensor 514
+RX BetaSensor 515
+RX AlphaSensor 515
+RX AlphaSensor 516
+RX BetaSensor 516
+RX AlphaSensor 517
+RX BetaSensor 517
+RX BetaSensor 518
+RX AlphaSensor 518
+RX BetaSensor 519
+RX AlphaSensor 519
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED] name=AlphaSensor, type_name=AlphaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED|/sessions/main|/routes/combined@AlphaSensor] Output1 lost subscription stream=AlphaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED] name=BetaSensor, type_name=BetaSensorType, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISPOSED|/sessions/main|/routes/combined@BetaSensor] Output1 lost subscription stream=BetaSensor
+DISABLE_OUTPUT AlphaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@AlphaSensor/outputs/Output1|DISABLE] stream=AlphaSensor
+DISABLE_OUTPUT BetaSensor
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/combined@BetaSensor/outputs/Output1|DISABLE] stream=BetaSensor
+Stopping RTI Routing Service...
+LOCAL [/routing_services/SpikeAutoGateway|STOP] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/auto_routes/combined|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@AlphaSensor|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@AlphaSensor|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@AlphaSensor|DELETE|/inputs/Input1|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@AlphaSensor|DELETE|/outputs/Output1|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@BetaSensor|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@BetaSensor|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@BetaSensor|DELETE|/inputs/Input1|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/combined@BetaSensor|DELETE|/outputs/Output1|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub|PAUSE] 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub|STOP] 
+DISABLE_INPUT 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub/inputs/wan_in|DISABLE] stream=WanEnvelope
+DISABLE_OUTPUT 
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes/wan_hub/outputs/wan_out|DISABLE] stream=WanEnvelope
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|STOP|/routes/wan_hub|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/sessions/main|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/connections/lan_a|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|STOP|/connections/wan|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/sessions/main|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/sessions/main|DELETE|/auto_routes/combined|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/sessions/main|DELETE|/routes/wan_hub|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/sessions/main|DELETE|/routes/wan_hub|DELETE|/inputs/wan_in|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/sessions/main|DELETE|/routes/wan_hub|DELETE|/outputs/wan_out|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/connections/lan_a|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/connections/lan_a|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/connections/wan|DISABLE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP|/domain_routes/bridge|DELETE|/connections/wan|DELETE] 
+LOCAL [/routing_services/SpikeAutoGateway|STOP] unload plugins
+RTI Routing Service stopped
+LOCAL [/routing_services/SpikeAutoGateway|DELETE] 
+2026-12-21T18:04:46.372946464Z main ERROR Could not determine local host name
+java.net.UnknownHostException: 0c375baaa27a: 0c375baaa27a: Temporary failure in name resolution
+	at java.base/java.net.InetAddress.getLocalHost(Unknown Source)
+	at org.apache.logging.log4j.core.util.NetUtils.getHostname(NetUtils.java:71)
+	at org.apache.logging.log4j.core.util.NetUtils.getLocalHostname(NetUtils.java:56)
+	at org.apache.logging.log4j.core.LoggerContext.lambda$setConfiguration$2(LoggerContext.java:691)
+	at java.base/java.util.concurrent.ConcurrentHashMap.computeIfAbsent(Unknown Source)
+	at org.apache.logging.log4j.core.LoggerContext.setConfiguration(LoggerContext.java:691)
+	at org.apache.logging.log4j.core.LoggerContext.reconfigure(LoggerContext.java:786)
+	at org.apache.logging.log4j.core.LoggerContext.reconfigure(LoggerContext.java:808)
+	at org.apache.logging.log4j.core.LoggerContext.start(LoggerContext.java:311)
+	at org.apache.logging.log4j.core.impl.Log4jContextFactory.getContext(Log4jContextFactory.java:264)
+	at org.apache.logging.log4j.core.impl.Log4jContextFactory.getContext(Log4jContextFactory.java:48)
+	at org.apache.logging.log4j.LogManager.getContext(LogManager.java:119)
+	at com.rti.tools.telemetry.utils.LoggerCreator.createRootLogger(LoggerCreator.java:41)
+	at com.rti.tools.telemetry.utils.LoggerCreator.getLogger(LoggerCreator.java:124)
+	at com.rti.tools.telemetry.Main.initializeResources(Main.java:105)
+	at com.rti.tools.telemetry.Main.main(Main.java:114)
+Caused by: java.net.UnknownHostException: 0c375baaa27a: Temporary failure in name resolution
+	at java.base/java.net.Inet6AddressImpl.lookupAllHostAddr(Native Method)
+	at java.base/java.net.Inet6AddressImpl.lookupAllHostAddr(Unknown Source)
+	at java.base/java.net.InetAddress$PlatformResolver.lookupByName(Unknown Source)
+	at java.base/java.net.InetAddress.getAddressesFromNameService(Unknown Source)
+	at java.base/java.net.InetAddress$NameServiceAddresses.get(Unknown Source)
+	at java.base/java.net.InetAddress.getAllByName0(Unknown Source)
+	... 16 more
+

@@ -1,0 +1,7 @@
+first [(1, 1)]
+live [(2, 1)]
+remaining [(1, 1), (2, 1)]
+rejoin [(1, 3)]
+revive [(2, 2)]
+exit 0
+exit 0

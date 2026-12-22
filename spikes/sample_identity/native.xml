@@ -1,0 +1,34 @@
+<?xml version="1.0"?>
+<dds>
+  <routing_service name="IdentityControl">
+    <administration><enabled>false</enabled></administration>
+    <domain_route name="control">
+      <participant name="source">
+        <domain_id>81</domain_id>
+        <participant_qos base_name="SerializedSpike::udp"/>
+      </participant>
+      <participant name="sink">
+        <domain_id>84</domain_id>
+        <participant_qos base_name="SerializedSpike::udp"/>
+      </participant>
+      <session name="native">
+        <auto_topic_route name="original">
+          <publish_with_original_info>true</publish_with_original_info>
+          <publish_with_original_timestamp>true</publish_with_original_timestamp>
+          <propagate_dispose>true</propagate_dispose>
+          <propagate_unregister>true</propagate_unregister>
+          <input participant="source">
+            <allow_topic_name_filter>Probe</allow_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <datareader_qos base_name="SerializedSpike::sample"/>
+          </input>
+          <output participant="sink">
+            <allow_topic_name_filter>Probe</allow_topic_name_filter>
+            <creation_mode>ON_DOMAIN_MATCH</creation_mode>
+            <datawriter_qos base_name="SerializedSpike::sample"/>
+          </output>
+        </auto_topic_route>
+      </session>
+    </domain_route>
+  </routing_service>
+</dds>

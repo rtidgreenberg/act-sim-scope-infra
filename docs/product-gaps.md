@@ -99,6 +99,16 @@
 ---
 
 ## 🟡 LP-9 — Routing Service discovery-driven QoS selection needs qualification
+
+**2026-12-21 qualification update.** Keep the explicit LAN reader history
+override when using automatic QoS. In the [50 ms history controls](../spikes/rs_capabilities/s11_periods/REPORT.md)
+the automatic reader resolved to KEEP_LAST(1) and delivered 21/100 unkeyed
+IDs. With the gateway's KEEP_ALL override it delivered 100/100. The
+[burst control](../spikes/rs_capabilities/s13_fairness/REPORT.md) delivered
+all 3,100 IDs with the override. This supports the current XML choice.
+The remaining ask is documentation of inferred policies and override
+precedence. The setup workflow below is separate from this native result.
+
 - **What it is:** Routing Service 7.7.0 includes `auto_configure_qos`. The [2026-11-16 native qualification](../router/routing_service/README.md#native-lan-auto-qos-qualification) proved reliability/durability inference and exact-payload forwarding with our custom processor using `ON_DOMAIN_MATCH`; finite deadline requirements still needed an explicit policy. Enabled `IMMEDIATE` cases did not create a LAN endpoint within 10 seconds, and an absent configured input under discovery-triggered creation prevented the shared processor route from starting and forwarding other data. Our renderer therefore remains unchanged on explicit profiles with auto-QoS disabled. Resolve this startup barrier and qualify policy-specific profile interactions, replacement and multiple-endpoint conflicts before enabling the native mechanism by default or building a duplicate selector.
 - **Why it matters:** users should describe route intent without manually reproducing every application's endpoint QoS. Automatic discovery/type routing alone does not ensure the generated endpoints will match the application's requested/offered policies.
 - **Required project work (agreed, not implemented):** provide discovery-driven QoS selection in the configuration generator's setup workflow: discover endpoints, inspect their QoS, reuse qualified service auto-configuration where appropriate or select compatible external XML profiles, validate compatibility and generate router/Routing Service configuration. Freeze the resulting configuration for the run; continuous runtime adaptation is not required for this workflow.
@@ -117,6 +127,15 @@
 
 ## 🟡 LP-10 — Native many-topic consolidation into shared WAN topics
 
+**2026-12-21 qualification update.** [Explicit route controls](../spikes/rs_capabilities/s08_explicit/REPORT.md)
+localized the startup dependency. A missing required output prevented
+START in the same route. Independent routes kept Alpha active even in
+one session. [Live administration](../adoc/investigation/gateway-event-driven-routing.adoc)
+created additional WAN endpoints. The remaining request is independently
+activated LAN ports using a fixed shared WAN pool. One configured RX
+factory per known name is a narrower option for a fixed catalog.
+
+
 - **Required capability:** consolidate multiple original DDS topics/types into a single shared WAN topic, using either typed-union branches or a fixed envelope containing serialized binary payloads; restore each original topic/type on the destination LAN. Our deployment groups these into three WAN families, not one WAN endpoint per original topic.
 - **Why it matters:** minimize custom plugin responsibilities and WAN discovery/endpoint overhead. One configured AutoTopicRoute can select multiple topics, but it generates individual routes; it does not by itself aggregate their different payload types into one shared envelope writer. Fewer XML declarations are not the same as fewer DDS endpoints.
 - **Product ask:** provide a supported native consolidation/deconsolidation facility, or identify an existing supported combination of Routing Service features that achieves it. Let Routing Service own the shared DDS endpoints, discovery, matching, lifecycle and resource management. Keep our plugin limited to application-specific metadata/routing behavior rather than requiring it to implement a shared endpoint manager.
@@ -133,6 +152,46 @@
 - **Why it matters:** reduce discovery bursts when multiple gateways start together on a constrained WAN.
 - **Evidence:** no selective switch was found in the [Connext 7.7.0 reader protocol reference](https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/api/connext_dds/api_c/structDDS__RtpsReliableReaderProtocol__t.html). In [controlled packet captures](../spikes/preemptive_acknack/README.md#participant-scoped-follow-up-2026-11-20), the SPDP2 configuration writer (`0x00010182`) received two startup ACKNACKs per trial with the participant-level `disable_preemptive_nack` property either off or on. The working application-reader setting does not establish support for this built-in reader.
 - **Mitigation for now:** [stagger gateway starts and spread heartbeat-triggered replies over 0–1 second](startup-optimization.md#current-wan-qos-discovery-response-spreading). Neither measure selectively disables the initial request. Keep this verify-first until RTI confirms the supported scope.
+
+---
+
+## 🟠 LP-12 — Independent LAN wakeup and output-only discovery in Routing Service 7.7
+
+**Impact.** The standalone gateway uses a
+combined LAN route and a running hub with WAN callbacks and a 50 ms timer.
+A publisher without a local subscriber can have an enabled reader while
+the LAN route still waits for its output. This constrains event-driven
+forwarding. The polling path remains available.
+
+**Reproducer.** [S01](../spikes/rs_capabilities/s01_output_only/REPORT.md)
+discovered and matched four streams but enabled one output per wildcard
+factory across four runs. [S02](../spikes/rs_capabilities/s02_factories/REPORT.md)
+enabled four with four exact factories. [S03](../spikes/rs_capabilities/s03_sessions/REPORT.md)
+showed the same distinction alongside working TX. Separating sessions
+did not restore wildcard coverage. [S06](../spikes/rs_capabilities/s06_creation_modes/REPORT.md)
+found no publisher-only START without an output in the 25 mode pairs.
+
+**Questions for RTI engineering**
+
+1. Does a custom processor support one output-only AutoTopicRoute creating
+   multiple output routes for distinct discovered names? Reconcile
+   [Table 9.17](https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/configuration.html)
+   with the [generated route model](https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/core_concepts.html)
+   and explain the missing output-enable callbacks.
+2. Can a running hub access native DDS handles obtained from enabled sibling
+   ports in a single-thread session? [S04](../spikes/rs_capabilities/s04_handles/REPORT.md)
+   and [S14](../spikes/rs_capabilities/s14_lifecycle/REPORT.md) worked with
+   per-port release. Confirm synchronization and the required teardown order.
+3. Can the service signal a running hub directly when an enabled LAN input
+   has data before its own START? [S09](../spikes/rs_capabilities/s09_adapter/REPORT.md)
+   woke the hub once using a ReadCondition worker and a custom adapter.
+   Confirm whether this is supported and how to quiesce pending notifications
+   before reader disable or hub deletion.
+
+**Scope.** These are capability and support questions. [Direct DDS TopicQuery](../spikes/rs_capabilities/s10_state/REPORT.md)
+backfill is promising for retained State, but it does not settle the
+Routing Service questions. The experimental cache's stale replay and
+disposal failures are excluded from product defect claims.
 
 ---
 
@@ -156,3 +215,4 @@
 9. **LP-9** first qualifies Routing Service's existing `auto_configure_qos` setting. Our required setup workflow still captures endpoint QoS and validates generated configurations, reusing native behavior where qualified; LAN compatibility must not implicitly change WAN delivery policies.
 10. **LP-10** requests native many-topic consolidation/deconsolidation using typed unions or binary envelopes, with shared WAN endpoints and independent topic activation. Reuse existing features first; avoid making the plugin own an endpoint manager merely to reduce WAN endpoint count.
 11. **LP-11** asks for a supported way to suppress SPDP2 startup ACKNACKs without disabling reliable discovery repair.
+12. **LP-12** asks RTI to clarify output-only wildcard discovery and support an independent input wakeup with safe native handle lifetimes.

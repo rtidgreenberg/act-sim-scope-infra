@@ -1,0 +1,29 @@
+<dds>
+ <qos_library name="Probe">
+  <qos_profile name="Event">
+   <datawriter_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="State">
+   <datawriter_qos>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="Periodic">
+   <datawriter_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datawriter_qos>
+   <datareader_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datareader_qos>
+  </qos_profile>
+ </qos_library>
+</dds>

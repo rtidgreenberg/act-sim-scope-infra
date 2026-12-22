@@ -1,0 +1,14 @@
+hub-wait publisher-only {'AlphaSensor': 20}
+hub-wait added {'AlphaSensor': 20, 'BetaSensor': 20}
+hub-wait removed {'AlphaSensor': 20}
+hub-wait returned {'AlphaSensor': 20, 'BetaSensor': 20}
+hub-wait local-reader {'AlphaSensor': 20, 'BetaSensor': 20}
+exit 0
+exit 0
+owned-wait publisher-only {'AlphaSensor': 20}
+owned-wait added {'AlphaSensor': 20, 'BetaSensor': 20}
+owned-wait removed {'AlphaSensor': 20}
+owned-wait returned {'AlphaSensor': 20, 'BetaSensor': 20}
+owned-wait local-reader {'AlphaSensor': 20, 'BetaSensor': 20}
+exit 0
+exit 0

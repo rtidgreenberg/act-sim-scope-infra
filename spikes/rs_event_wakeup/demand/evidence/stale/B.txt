@@ -1,0 +1,22 @@
+START hub
+WAN 010138f8cd772dea8e9f960780000002 010138f8cd772dea8e9f960780000007
+MATCH 0 FILTER topic = 'Request'
+OUTPUT 0101c4bbd2a3a27b2e9b33bc80000002
+MATCH 1 FILTER topic = 'Request' OR topic = 'ProbeState' OR topic = 'Done'
+TX Request peers 1
+RX ProbeState
+WRITE 1 1
+RX Done
+RX ProbeState
+WRITE 2 1
+MATCH 2 FILTER topic = 'Request' OR topic = 'ProbeState' OR topic = 'Done'
+MATCH 1 FILTER topic = 'Request' OR topic = 'ProbeState' OR topic = 'Done'
+MATCH 0 FILTER topic = 'Request'
+MATCH 1 FILTER topic = 'Request' OR topic = 'ProbeState' OR topic = 'Done'
+TX Request peers 1
+RX ProbeState
+WRITE 1 3
+RX Done
+RX ProbeState
+WRITE 2 2
+MATCH 0 FILTER topic = 'Request'

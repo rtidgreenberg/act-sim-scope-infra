@@ -1,0 +1,7 @@
+run mode sent tx no_peer rx observed missing duplicate backlog wake callback
+initial hub-callback 160 100 0 61 61 99 0 41 0 21
+initial owned-callback 160 100 0 97 97 63 0 77 0 21
+initial hub-wait 160 160 0 160 160 0 0 0 163 21
+initial owned-wait 160 160 17 143 143 17 0 0 161 21
+settled hub-wait 160 160 0 160 160 0 0 0 163 21
+settled owned-wait 160 160 0 160 160 0 0 0 163 21

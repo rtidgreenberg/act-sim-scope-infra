@@ -1,0 +1,28 @@
+hub-callback publisher-only {'AlphaSensor': 0}
+hub-callback added {'AlphaSensor': 0, 'BetaSensor': 0}
+hub-callback removed {'AlphaSensor': 0}
+hub-callback returned {'AlphaSensor': 0, 'BetaSensor': 0}
+hub-callback local-reader {'AlphaSensor': 61, 'BetaSensor': 0}
+exit 0
+exit 0
+hub-wait publisher-only {'AlphaSensor': 20}
+hub-wait added {'AlphaSensor': 20, 'BetaSensor': 20}
+hub-wait removed {'AlphaSensor': 20}
+hub-wait returned {'AlphaSensor': 20, 'BetaSensor': 20}
+hub-wait local-reader {'AlphaSensor': 20, 'BetaSensor': 20}
+exit 0
+exit 0
+owned-callback publisher-only {'AlphaSensor': 0}
+owned-callback added {'AlphaSensor': 0, 'BetaSensor': 0}
+owned-callback removed {'AlphaSensor': 0}
+owned-callback returned {'AlphaSensor': 0, 'BetaSensor': 0}
+owned-callback local-reader {'AlphaSensor': 97, 'BetaSensor': 0}
+exit 0
+exit 0
+owned-wait publisher-only {'AlphaSensor': 3}
+owned-wait added {'AlphaSensor': 20, 'BetaSensor': 20}
+owned-wait removed {'AlphaSensor': 20}
+owned-wait returned {'AlphaSensor': 20, 'BetaSensor': 20}
+owned-wait local-reader {'AlphaSensor': 20, 'BetaSensor': 20}
+exit 0
+exit 0

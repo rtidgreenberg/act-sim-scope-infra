@@ -1,0 +1,487 @@
+= Event-driven LAN forwarding in RTI Routing Service 7.7
+:toc:
+
+*Closed December 21, 2026. Keep the polled gateway.* Routing Service owns
+the combined automatic LAN routes and six fixed WAN pairs. Only the hub
+drains LAN data, on WAN input and the 50 ms session timer. LAN route
+callbacks do not accelerate production forwarding. The timer is a
+scheduling interval, not a delivery deadline. Keep automatic QoS and
+demand-driven LAN outputs. Do not add worker threads, subscriber polling
+or a custom snapshot protocol to replace this pump.
+
+The deciding case is a publisher with no local subscriber. Its LAN
+reader already holds data while the combined route waits for an output.
+The hub can drain that reader. Forcing the output into existence makes
+the callback run but loses the distinction between an available writer
+and a requested subscription. Restoring that distinction and State
+freshness introduces more work than the polling it replaces.
+
+== Follow-up capability matrix, December 21
+
+The link:../../spikes/rs_capabilities/SUMMARY.md[15-spike review]
+supersedes the earlier list of untested alternatives below. The minimal
+output-only wildcard enabled one of four topics. Four exact factories
+enabled all four, including alongside wildcard TX. Splitting sessions
+alone did not help. A one-shot ReadCondition worker successfully signalled
+a custom adapter on a running hub without a local subscriber. The hub
+took the sample. No repeated wakeup or teardown guarantee follows.
+The automatic input with production KEEP_ALL history delivered 100/100
+at 50 ms. Keep the polling decision and track
+link:../../docs/product-gaps.md[LP-9, LP-10 and LP-12].
+
+== Product feedback for RTI Routing Service 7.7
+
+These are capability requests and a support question. No product defect
+is established. The link:../../spikes/rs_event_wakeup/README.md[small reproducer]
+and link:../../spikes/rs_event_wakeup/evidence/initial/hub-callback-A.txt[callback trace]
+are the starting point for RTI.
+
+. *Wake a running processor when an independently enabled input has
+  data.* With automatic QoS and ON_DOMAIN_MATCH on both ports, put a
+  publisher on LAN A and its subscriber only on LAN B. The A input
+  enables, but the combined route waits for its local output. The
+  callback controls delivered 0/120 before a local reader joined.
+  Ask for an opt-in way to notify the shared hub without enabling a
+  dummy output or changing the existing RUNNING callback contract.
+  Success means TX with no local reader and RX with no local publisher.
+. *Preserve independent discovery and shared endpoints.* Ask for
+  dynamically discovered LAN ports on a running route with fixed WAN
+  ports, or equivalent sharing across routes. Mixed declarations were
+  rejected. Administrative route creation worked but added WAN endpoints.
+  Adding and removing Beta should preserve Alpha traffic and WAN handles,
+  with one LAN endpoint per active direction and automatic QoS.
+. *Clarify native reader lifetime and synchronization.* Can a worker
+  attach a ReadCondition at input enable, take before START and write
+  through another route's native writer? Which callback permits safe
+  cancellation, detach and join during disable, deletion or service stop?
+  The hub WaitSet delivered 160/160 twice. That does not establish a
+  supported shutdown contract. Keep this alternative parked.
+
+Reopen only for a supported mechanism or a measured latency or CPU
+requirement that the current pump misses. Apply the acceptance criteria
+below before adoption. The private tests did not requalify production
+or EMANE. The separate link:../../docs/gateway-processor-simplification-plan.md[Phase D review] retained interests and writer-local handles.
+
+=== Coverage review, December 21
+
+Asked Connext AI for less obvious public 7.7 data notifications and
+which work before START. This was an API survey, not an external review
+of the design. Checked against the installed Modern C++ headers:
+
+* The https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/api/routing_service/api_cpp/group__RTI__RoutingServiceProcessorModule.html[processor API]
+  gates periodic and data events on RUNNING. A custom adapter's
+  https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/api/routing_service/api_c/structRTI__RoutingServiceStreamReaderListener.html[stream reader listener]
+  signals its session. Discovery listeners report streams. Neither
+  supplies a documented pre-START processor callback. The answer also
+  mentioned a TypedInput has_data check we could not locate in the
+  installed C++ headers. No conclusion depends on it.
+* Input.hpp and Output.hpp explicitly require invalidating native DDS
+  handles before port disable. Processor.hpp puts the disable callbacks
+  immediately before that boundary. The unresolved issue is safe
+  concurrent access and quiescence across routes, not when access ends.
+* Coverage is sufficient for the polling decision. The strongest
+  unresolved alternative is the input-only TX and output-only RX split.
+  Ask RTI why only one of four RX topics registered before claiming the
+  split cannot work. The later S09 test exercised a one-shot adapter bridge. Safe reader
+  access remains a support question.
+
+=== Direct 7.7 documentation review
+
+Cross-checked the installed version 7.7.0 User's Manual and C++ headers
+against the online reference. This narrows the RTI questions above.
+
+* https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/configuration.html[Configuration, Table 9.17]
+  gives both AutoTopicRoute ports multiplicity 0..1. Sections 3.2 and
+  11.1.7 describe a generated route with one of each. Subscription discovery
+  can trigger creation, but this does not specify repeated output-only
+  behavior. Ask RTI whether omitting the input with a custom processor is
+  supported for multiple distinct topic names and whether each should
+  receive an output-enable callback. Section 15.6 lists no matching issue.
+* https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/core_concepts.html[Core concepts, Sections 11.1.5–11.1.9]
+  distinguish serialized route events from concurrent work across routes.
+  Table 11.6 confirms the START and RUNNING gates. The adapter example
+  in chapter 4 sends data events to the reader's parent route. Section
+  4.4 changes timer cadence. Neither documents a sibling wakeup.
+* Inputs and Outputs are scoped to their parent route. This matters for
+  the current pump too. It keeps native DDS handles from LAN callbacks
+  and uses them in the hub within a single-thread session. The manual
+  restricts sharing route ports. It does not expressly settle whether
+  this restriction extends to the underlying enabled DDS handles.
+  Ask RTI to confirm this existing pattern separately from the proposed
+  worker. Successful tests do not establish a vendor support guarantee.
+* Section 11.1.7 distinguishes a generated route's lifetime from port
+  lifetime. Stream disappearance alone does not delete the generated
+  route. Section 9.2 describes endpoint removal when a match condition
+  ceases to hold. An IMMEDIATE writer can therefore retain stale history
+  across subscriber gaps. Section 9.4 describes type availability through
+  `route_types`, not an exception to the dispatch rules.
+
+== Closing tests of the experimental replay path
+
+The link:../../spikes/rs_event_wakeup/demand/races/README.md[failure controls]
+ran twice with a single State topic. All four services exited zero.
+The four generated configurations passed the installed 7.7 XSD.
+These are prototype limitations, separate from the RTI requests above.
+
+* *Overlapping update and delayed snapshot.* A held the first snapshot,
+  answered the retry, forwarded live version 2 and then released the old
+  version 1 and Done. Both times B wrote versions 1, 2, 1 and the
+  application saw version 1 after the delayed response. The
+  link:../../spikes/rs_event_wakeup/demand/races/long/B.txt[writer trace]
+  reflects the deliberately injected send order. The prototype accepts
+  obsolete completions and has no generation or freshness guard.
+* *Live disposal.* A erased key 2. The prototype sends no live disposal,
+  so B's reader saw no invalid notification in 800 ms. A second reader
+  received key 2 from retained history in both runs.
+* *Reader replacement.* Each run repeated four requested close-to-create
+  pauses five times each. Counts below are observed transitions to zero,
+  each followed by one request and one Done. The pauses exclude discovery
+  time. Cases share history within a run.
+
+[cols="1,1,1",options="header"]
+|===
+|Requested pause |link:../../spikes/rs_event_wakeup/demand/races/race/app.txt[250 ms read window] |link:../../spikes/rs_event_wakeup/demand/races/long/app.txt[1.2 s read window]
+|0 ms |0/5 |0/5
+|5 ms |0/5 |0/5
+|20 ms |3/5 |2/5
+|80 ms |5/5 |5/5
+|===
+
+In the longer run all ten replacements at 0 and 5 ms saw stale key 1
+and disposed key 2. All ten at 20 and 80 ms saw only key 1 version 2.
+A previous successful refresh can mask a later missed transition.
+In the shorter run four of five 80 ms cycles saw no application sample
+within the window despite Done. This does not establish permanent loss.
+Stop here. Adding generations, lifecycle propagation and reliable
+completion tracking would expand the protocol beyond the simplification goal.
+
+== Reader demand and State replay, December 21
+
+Ask Connext (December 21 follow-up on 7.7 filter widening, match counts
+and writer history) advised explicit snapshots, warned that widening
+a content filter is no history guarantee and identified stale local
+history as a risk. It suggested sampling native writer matches in the
+https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/api/routing_service/api_cpp/classrti_1_1routing_1_1processor_1_1Processor.html[periodic processor callback].
+The following tests verify this configuration only.
+
+The link:../../spikes/rs_event_wakeup/demand/README.md[private probe]
+kept one service-owned WAN pair per gateway, a single session thread,
+IMMEDIATE State output and callback-only data takes. Every 50 ms the hub
+sampled the LAN writer's publication match count. A ignored its own
+output and stayed at zero. B read back its installed WAN filter at
+counts 0, 1, 2, 1, 0, 1, 0 in all five runs. At zero only Request
+was admitted. At one and two the expression also admitted ProbeState
+and Done. This checks local reader installation, not propagation timing
+or on-wire suppression. The probe still calls WAN write during gaps.
+
+B requested a snapshot on each observed zero-to-positive transition.
+A returned its latest valid sample per key (eight-key limit) and Done
+over the same volatile reliable envelope. On last departure B normally
+disposed its delivered instances locally to clear transient-local
+history. The application observed valid samples for 1.2 seconds per phase.
+
+[cols="2,3,4",options="header"]
+|===
+|Case |First reader |Rejoin after gap
+|link:../../spikes/rs_event_wakeup/demand/evidence/publisher/app.txt[Publisher first]
+|Key 1 version 1, one application write |Only key 1 version 3
+|link:../../spikes/rs_event_wakeup/demand/evidence/reader/app.txt[Reader first]
+|Version 1 live after empty snapshot |Only key 1 version 3
+|link:../../spikes/rs_event_wakeup/demand/evidence/cold/A.txt[Destination gateway started late]
+|Version 1 recovered after original TX with zero peers |Only key 1 version 3
+|link:../../spikes/rs_event_wakeup/demand/evidence/stale/app.txt[Keep destination history]
+|Version 1 |Disposed key 2 version 1 appeared alongside key 1 version 3
+|link:../../spikes/rs_event_wakeup/demand/evidence/filter/app.txt[Filter change only]
+|No sample |No sample
+|===
+
+During the gap A wrote versions 2 and 3 for key 1 and disposed key 2.
+In all cases key 2 revived at version 2 after rejoin. The stale control
+shows why replaying only surviving keys cannot retract local history.
+The filter-only control still delivered live writes. All ten services
+exited zero and the generated XML passed the installed 7.7 schema.
+Launcher hostname warnings persisted.
+
+== Immediate output trial, December 21
+
+=== Ask Connext and local checks
+
+The Connext question, XML and Modern C++ tools were available. The shared
+known-issues checkout was current and had no matching correction.
+Ask Connext (December 21, Routing Service 7.7, combined response) advised:
+
+* All ports must enable for START. Data callbacks require RUNNING.
+  `enable_data_on_inputs` controls dispatch only. The installed
+  `Processor.hpp` comments on `on_start` and `on_data_available` and
+  `rti_routing_service.xsd` agree. The earlier callback control below
+  demonstrates the wait. See the https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/api/routing_service/api_cpp/classrti_1_1routing_1_1processor_1_1Processor.html[Processor reference].
+* Use explicit writer QoS with immediate creation and measure subscriber
+  demand separately. See https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/configuration.html[creation modes]
+  and https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/routing_data.html[routing data].
+  The native results below bound what transient-local retention can do.
+* The answer established no supported lifetime or teardown guarantee
+  for a worker taking from a service reader before START or writing
+  through a service-owned hub. It suggested application-owned entities
+  or handing work to a running callback. The processor lifecycle comments
+  do not resolve concurrent worker access. Seek RTI confirmation before
+  qualifying that path. See the Processor reference above.
+
+=== Two private Connext 7.7.0 runs
+
+The link:../../spikes/rs_event_wakeup/immediate/README.md[reproducer]
+retains the fixed service hub, callback-only LAN take and self-ignore.
+The link:../../spikes/rs_event_wakeup/immediate/evidence/B.xml[receiver XML]
+uses disjoint suffixes, inferred ON_DOMAIN_MATCH inputs and IMMEDIATE
+outputs with inference off. Event uses reliable KEEP_ALL, State reliable
+transient-local KEEP_LAST(1), Periodic best effort. The single volatile
+WAN envelope uses reliable KEEP_ALL, unlike the earlier WaitSet control.
+All four generated files passed the installed 7.7 XSD locally and ran.
+Automatic review blocked sending local configuration to the external XML
+validator. The service launcher logged hostname lookup warnings.
+
+* In the link:../../spikes/rs_event_wakeup/immediate/evidence/warm.txt[two-service run],
+  readiness probe 20 had zero WAN matches. Probe 21 arrived. In the
+  link:../../spikes/rs_event_wakeup/immediate/evidence/cold.txt[cold run],
+  A sent 0 before B launched. IDs 0, 20 and 21 had zero matches and
+  were absent at B. Probe 22 arrived. Only then did each measured burst
+  begin. Each delivered Event IDs 100–227 exactly once in order and
+  Periodic IDs 0–9. All four services exited zero.
+* The link:../../spikes/rs_event_wakeup/immediate/evidence/warm-A.txt[A trace]
+  shows INPUT, OUTPUT, START and CALLBACK for all four topics without
+  a local application reader. Each gateway bound one WAN pair. Neither
+  run showed reverse TX or self-delivery. B had no application publisher.
+* Both link:../../spikes/rs_event_wakeup/immediate/evidence/warm-B.txt[warm B]
+  and link:../../spikes/rs_event_wakeup/immediate/evidence/cold-B.txt[cold B]
+  logged `NO_OUTPUT LateJoinState` before OUTPUT. The first reader
+  saw nothing in the one-second observation. The probe drops that frame
+  before any LAN writer can retain it. For GapState a prior reader
+  established the output and closed. B logged `RX GapState 1 readers 0`
+  and the replacement reader received 1 without a rewrite. Each topic
+  used a single keyed ID as the version marker.
+* The envelope probe has no production filters. In a disposable copy of
+  `test_full_type_bindings`, after TX registration of DeviceCommands,
+  the High_Event receive expression excluded that topic. Registering
+  the same topic as RX on a model copy included it (1/1 target passed).
+  `GatewayProcessor::attach_auto_rx` registers on output enable and
+  `GatewayModel::receive_filter` includes enabled subscriptions. Thus
+  adopting this XML alone would broaden default interests. This was
+  a model check, not live six-channel filter readback.
+
+The earlier hub WaitSet delivered 160/160 twice with different traffic
+and WAN QoS. Neither result establishes first-reader replay. The missing
+output is a limitation of this probe. No RTI defect is established.
+
+== LAN wakeup and WAN ownership, December 21
+
+The link:../../spikes/rs_event_wakeup/README.md[reproducer and RTI questions]
+and link:../../spikes/rs_event_wakeup/evidence/summary.txt[checked results]
+compare two WAN owners and two LAN triggers in separate gateway processes.
+Both callback controls delivered 0 of 120 writes before a local Alpha
+subscriber appeared. Only then did the Alpha output enable, the route
+start and queued data flow. Beta had no local subscriber and never fired.
+
+With a ReadCondition, the service-owned hub delivered 160/160 twice.
+Plugin-owned WAN endpoints delivered 143/160 initially. All 17 missing
+IDs were written with zero WAN matches. With longer startup the plugin
+delivered 160/160. Both designs kept one WAN pair per gateway through
+Beta removal and recreation. The driver paused between phases.
+
+The remaining product question is whether RTI supports dispatch before
+all combined route ports enable and guarantees worker access to the
+native reader during that interval. Confirm the threading contract and
+test bounded dispatch, teardown under load and the acceptance criteria
+below before replacing the pump. The proof uses a thread per reader.
+
+== Live administration trial, December 21
+
+*Routing Service 7.7 can add and delete entire routes while Alpha runs.
+Each new explicit route creates its own WAN endpoint.* This fails the
+fixed-pair requirement. The separate ReadCondition trial above retains the shared hub.
+
+The https://community.rti.com/static/documentation/connext-dds/7.7.0/doc/manuals/connext_dds_professional/services/routing_service/remote_admin.html[7.7 remote administration reference]
+lists CREATE on the session's routes collection and UPDATE on named
+inputs and outputs. The installed schema's `topicRouteUpdate` does not
+include port declarations. The processor header exposes indexed access
+to configured ports. We checked the boundary with actual CommandRequest
+and CommandReply samples on private domain 113.
+
+Use `application_name` to target ProbeT or ProbeR. The resource prefix
+below uses the XML service name even with a different `-appName`.
+Using ProbeT or ProbeR in the path produced entity lookup errors.
+
+....
+/routing_services/SpikeAutoGateway/domain_routes/bridge/sessions/main/routes
+....
+
+[cols="2,3",options="header"]
+|===
+|Operation relative to prefix |Result in both startup orders
+|CREATE on `/tx/inputs` or `/rx/outputs` with the Beta port XML
+|Error, `unsupported parent entity`.
+|UPDATE on `/tx` or `/rx` with a `topic_route` wrapping the new port
+|Error validating `topic_route_update`. The schema rejected the input
+or output element. Beta remained unmatched.
+|CREATE on the prefix with a complete `topic_route` named `beta`
+|Success on both services. One new LAN reader and writer, plus a second
+WanEnvelope writer and reader.
+|DELETE on `/beta`, close and reopen both Beta application endpoints,
+then repeat CREATE
+|Success. Beta lost both LAN matches after DELETE and regained them
+with fresh handles. Alpha's LAN handles stayed unchanged.
+|===
+
+Two isolated processes ran the modified hybrid callback probe with
+UDPv4 on domains 150-152. The driver supplied topic and registered type
+names and issued the commands manually in sequence. DDS discovered the
+type definitions, including an extra integer field on Beta. There was
+no automatic discovery controller. TX took one input per callback and
+RX discarded envelopes for the other route before decoding.
+No gateway timer drained LAN data.
+
+[cols="2,2,3,2,2",options="header"]
+|===
+|Application order |Alpha IDs |Beta IDs |TX / RX callbacks |Largest Alpha observation interval
+|Publisher first |1–182 |91–110, 164–182 |223 / 233 |50.96 ms
+|Subscriber first |1–181 |91–110, 163–181 |222 / 246 |50.97 ms
+|===
+
+No duplicate IDs or gaps inside these ranges. Beta's break spans the
+intentional removal and rediscovery. The driver sampled every 50 ms
+and stopped without a final drain. These are observed sequences and
+application take intervals, not loss or latency bounds.
+
+In both runs the WAN writer match count went 1 → 2 → 1 → 2.
+Within each participant the writer handle suffixes for Alpha, Beta
+and recreated Beta were `80000002`, `80002102`, `80004202`.
+Reader suffixes were `80000007`, `80000107`, `80000207`.
+Alpha enabled once per side. Identical topic names did not share
+endpoints. Both services exited cleanly in each run.
+
+Local ignored evidence in `debug/test_reports/admin_Btazr38o/` includes
+`probe.py`, modified `AutoProcessor.cxx`, `TR.txt`, `RT.txt`, per-service
+logs and `stats.py`. TR denotes publisher first. In a disposable copy
+with the built plugin and generated ServiceAdmin and ServiceCommon XML,
+run `ORDER=TR python3 -Bu probe.py >TR.txt`, repeat with RT in both
+places, then run `python3 stats.py`. Inspect replies and PORT lines
+alongside counts. The shared-pair failure stops qualification before
+bidirectional self-forwarding, six-channel and fleet tests.
+
+== Current design
+
+The target is the standalone link:../../router/[gateway], not the legacy
+custom router. In link:../../router/config/gateway.xml[gateway.xml],
+`lan_auto` uses `ON_DOMAIN_MATCH` and automatic quality of service (QoS)
+on both LAN ports. Its input is the reader for local publishers; its output
+is the writer that delivers remote data to local subscribers. It is not a
+disposable output. `wan_hub` owns six fixed schema-5 `WanFrame` pairs:
+High and Low priority for each of Event, State and Periodic.
+
+link:../../router/src/GatewayProcessor.cxx[GatewayProcessor.cxx] registers
+the enabled LAN handles in link:../../router/src/GatewayPorts.hpp[GatewayPorts].
+Only the hub pumps data, on WAN input or the 50 ms session timer. With a
+publisher alone the LAN reader can receive data even though the combined
+LAN route did not fire a data callback. Production forwarding still works.
+Removing LAN polling does not mean removing periodic health, control or
+filter maintenance. Never retain a sibling route's callback reference.
+
+Candidate data path, with one shared WAN pair shown:
+
+....
+LAN A, B readers -> TX dispatch -> one envelope writer
+                                           |
+                                          WAN
+                                           |
+LAN A, B writers <- RX callback <- one envelope reader
+....
+
+== What the native trials established
+
+[cols="1,3",options="header"]
+|===
+|Trial |Observed result
+|Combined route
+|No publisher-only LAN callbacks in two repeats. With local readers too,
+the callback prototype reduced mean run p95 from 54.8 to 12.8 ms at
+100 Hz/topic. The hub fallback remained enabled.
+|Immediate LAN output
+|Automatic QoS required `ON_DOMAIN_MATCH`. Disabling output inference
+enabled callbacks and delivered 1,200/1,200 telemetry writes, but the
+first transient-local State value did not arrive.
+|Separate input-only TX and output-only RX
+|TX fired without local subscribers. RX registered only 1 of 4 telemetry
+topics despite discovery matches. Root cause unresolved. Reversing order,
+naming the port, disabling type propagation and generic `auto_route` did
+not fix it.
+|Split with an excluded input on RX
+|All four topics and retained State worked. On bidirectional topics each
+local writer matched three readers: one application reader and two gateway
+readers. The additional gateway reader disqualifies this workaround.
+|Automatic LAN plus fixed WAN
+|Both directions failed XML validation: automatic routes rejected
+`topic_name`; explicit routes rejected `allow_topic_name_filter`.
+Literal `*` did not match either sensor. A WAN name filter did not rename
+the topics: two sensor writers appeared instead of one envelope writer.
+|Two explicit routes
+|Separate TX and RX services delivered AlphaSensor ID 20 and BetaSensor
+ID 21 through one `WanEnvelope` pair using only data callbacks. Topic and
+registered type *names* were configured; type definitions were discovered
+at runtime. Preloading also worked. Omitting type names did not enable LAN
+ports. With Beta absent, Alpha matched on both LANs but neither route ran
+in the five-second observation. This was a one-pair prototype, not the
+production codec or a six-channel qualification.
+|===
+
+The latency comparison used four topics, 16 rotating keys per topic,
+three-second loopback runs and two opposite-order repeats. It is not a
+fleet latency guarantee. Direct TX iteration, cached queries and a
+channel-wide scan did not justify replacing the snapshot, per-instance
+query/key check or recursive lock. Shutdown entered `stop()` on two
+threads. See the link:../../docs/gateway-processor-simplification-plan.md[processor plan]
+for the full measurements, registration rollback and lifecycle tests.
+
+== Acceptance criteria for future designs
+
+. Separate application discovery from WAN peer discovery. Demonstrate
+  that adding, removing and rediscovering Beta preserves Alpha delivery
+  and both WAN endpoint identities in both application startup orders.
+. Require exactly one gateway reader per active TX topic and one writer
+  per active RX topic, including simultaneous local publication and
+  subscription. Confirm no self-forwarding, no dummy endpoints and no
+  per-topic WAN pairs. Disable the LAN polling fallback in the proof or
+  show by counters that it drained no samples.
+. Before proposing integration, verify all six WAN pairs, independent
+  topic startup, sender filtering, original application keys, reliable
+  bursts, disposal/revival, reader gaps, retained State and restart.
+  Keep fixed QoS in XML. Compare latency, CPU and per-topic delivery with
+  the same workload. A successful single-topic test is insufficient.
+
+== Evidence and workspace
+
+The December 18 work was based on a modified checkout at `82410f6`, not
+that commit alone. Check current status before editing; do not reset it.
+The following reports are ignored local files, not required for understanding
+the findings and not guaranteed to exist in another checkout:
+
+* `debug/test_reports/phase_c_EVX13641/`: callback and workload patches,
+  latency and lifecycle traces.
+* `debug/test_reports/split_routes_M4A7WzaL/`: split XML, patches and
+  endpoint-match results.
+* `debug/test_reports/hybrid_kbBoJ2Kx/`: private C++ probe, XML, CMake,
+  `test.py`, `pair.txt`, `partial.txt` and `trace.txt`. For a repeat, copy
+  into a disposable directory mounted at `/workspace`, build with
+  `cmake -S . -B build && cmake --build build -j2`, then run
+  `python3 -B test.py` there. Compare the printed IDs, ports and errors;
+  the runner includes deliberate negative cases, not a pass/fail oracle.
+  Without local evidence, start from link:../../spikes/rs_auto_topic_route/[the original spike],
+  which uses a separate hub rather than the explicit two-route control.
+
+Use a fresh private network and IPC namespace in `connext:7.7.0`, UDPv4
+loopback and domains 150-152 for the envelope control. Follow the
+link:../../.github/copilot-instructions.md[repository runtime and license instructions].
+Check process ownership and shared memory before and after. No prior
+temporary build is needed.
+
+The uninstrumented Phase C baseline passed one C++ target, two native
+gateway cases and five launcher checks. The earlier seven-node EMANE run
+predates the processor changes. Repeat fleet qualification before deployment.
+See the processor plan for the subsequent Phase D lifecycle fix.

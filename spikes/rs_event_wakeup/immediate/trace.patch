@@ -1,0 +1,19 @@
+--- AutoProcessor.cxx
++++ AutoProcessor.cxx
+@@ -121,7 +121,7 @@
+             Data local(it->second.second);
+             rti::core::xtypes::from_cdr_buffer(local, std::vector<char>(bytes.begin(), bytes.end()));
+             it->second.first.write(local);
+-            std::cout << "RX " << name << " " << local.value<int32_t>("id") << std::endl;
++            std::cout << "RX " << name << " " << local.value<int32_t>("id") << " readers " << it->second.first.publication_matched_status().current_count() << std::endl;
+         }
+     }
+ };
+@@ -134,6 +134,7 @@
+ public:
+     Processor(std::shared_ptr<Bus> b, bool h) : bus(b), hub(h) {}
+     void on_start(Route &r) override {
++        std::cout << "START " << (hub ? "hub" : input) << std::endl;
+         if (!hub) return;
+         auto out = r.output<Data>(0);
+         bus->bind(out.dds_data_writer(), r.input<Data>(0).dds_data_reader(),

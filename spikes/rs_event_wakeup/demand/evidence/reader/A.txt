@@ -1,0 +1,21 @@
+START hub
+WAN 0101c25f88e9fc084fc60e9380000002 0101c25f88e9fc084fc60e9380000007
+MATCH 0 FILTER topic = 'Request'
+RX Request
+TX Done peers 1
+OUTPUT 0101a60c69e7ac5ca0a7162b80000002
+START LAN
+CACHE 1 1
+TX ProbeState peers 1
+CACHE 2 1
+TX ProbeState peers 1
+CACHE 1 2
+TX ProbeState peers 1
+CACHE 1 3
+TX ProbeState peers 1
+ERASE 2
+RX Request
+TX ProbeState peers 1
+TX Done peers 1
+CACHE 2 2
+TX ProbeState peers 1

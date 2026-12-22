@@ -1,0 +1,8 @@
+            <datareader_qos>
+              <!-- History QoS is not propagated in SEDP; KEEP_ALL prevents bursts of
+                   same-key commands (e.g., multi-platform Mission dispatches) from
+                   overwriting earlier samples between 50 ms hub pump ticks. -->
+              <history>
+                <kind>KEEP_ALL_HISTORY_QOS</kind>
+              </history>
+            </datareader_qos>

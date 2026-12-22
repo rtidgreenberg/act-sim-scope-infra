@@ -1,0 +1,181 @@
+START hub
+WAN 0101c016ab0a36cef1c4d53880000002 0101c016ab0a36cef1c4d53880000007
+INPUT AlphaEvent 0101f3e5b1ff693b237d323e80000007
+OUTPUT AlphaEvent 0101f3e5b1ff693b237d323e80000002
+START AlphaEvent
+CALLBACK AlphaEvent
+TX AlphaEvent 0 peers 0
+CALLBACK AlphaEvent
+TX AlphaEvent 20 peers 0
+CALLBACK AlphaEvent
+TX AlphaEvent 21 peers 0
+CALLBACK AlphaEvent
+TX AlphaEvent 22 peers 1
+CALLBACK AlphaEvent
+TX AlphaEvent 100 peers 1
+TX AlphaEvent 101 peers 1
+TX AlphaEvent 102 peers 1
+TX AlphaEvent 103 peers 1
+TX AlphaEvent 104 peers 1
+TX AlphaEvent 105 peers 1
+TX AlphaEvent 106 peers 1
+TX AlphaEvent 107 peers 1
+TX AlphaEvent 108 peers 1
+TX AlphaEvent 109 peers 1
+TX AlphaEvent 110 peers 1
+TX AlphaEvent 111 peers 1
+TX AlphaEvent 112 peers 1
+TX AlphaEvent 113 peers 1
+TX AlphaEvent 114 peers 1
+TX AlphaEvent 115 peers 1
+TX AlphaEvent 116 peers 1
+TX AlphaEvent 117 peers 1
+TX AlphaEvent 118 peers 1
+TX AlphaEvent 119 peers 1
+TX AlphaEvent 120 peers 1
+TX AlphaEvent 121 peers 1
+TX AlphaEvent 122 peers 1
+TX AlphaEvent 123 peers 1
+TX AlphaEvent 124 peers 1
+TX AlphaEvent 125 peers 1
+TX AlphaEvent 126 peers 1
+CALLBACK AlphaEvent
+TX AlphaEvent 127 peers 1
+TX AlphaEvent 128 peers 1
+TX AlphaEvent 129 peers 1
+TX AlphaEvent 130 peers 1
+TX AlphaEvent 131 peers 1
+TX AlphaEvent 132 peers 1
+TX AlphaEvent 133 peers 1
+TX AlphaEvent 134 peers 1
+TX AlphaEvent 135 peers 1
+TX AlphaEvent 136 peers 1
+TX AlphaEvent 137 peers 1
+TX AlphaEvent 138 peers 1
+TX AlphaEvent 139 peers 1
+TX AlphaEvent 140 peers 1
+TX AlphaEvent 141 peers 1
+TX AlphaEvent 142 peers 1
+TX AlphaEvent 143 peers 1
+TX AlphaEvent 144 peers 1
+TX AlphaEvent 145 peers 1
+TX AlphaEvent 146 peers 1
+TX AlphaEvent 147 peers 1
+TX AlphaEvent 148 peers 1
+TX AlphaEvent 149 peers 1
+TX AlphaEvent 150 peers 1
+TX AlphaEvent 151 peers 1
+TX AlphaEvent 152 peers 1
+TX AlphaEvent 153 peers 1
+TX AlphaEvent 154 peers 1
+TX AlphaEvent 155 peers 1
+TX AlphaEvent 156 peers 1
+CALLBACK AlphaEvent
+TX AlphaEvent 157 peers 1
+TX AlphaEvent 158 peers 1
+TX AlphaEvent 159 peers 1
+TX AlphaEvent 160 peers 1
+TX AlphaEvent 161 peers 1
+TX AlphaEvent 162 peers 1
+TX AlphaEvent 163 peers 1
+TX AlphaEvent 164 peers 1
+TX AlphaEvent 165 peers 1
+TX AlphaEvent 166 peers 1
+TX AlphaEvent 167 peers 1
+TX AlphaEvent 168 peers 1
+TX AlphaEvent 169 peers 1
+TX AlphaEvent 170 peers 1
+TX AlphaEvent 171 peers 1
+TX AlphaEvent 172 peers 1
+TX AlphaEvent 173 peers 1
+TX AlphaEvent 174 peers 1
+TX AlphaEvent 175 peers 1
+TX AlphaEvent 176 peers 1
+TX AlphaEvent 177 peers 1
+TX AlphaEvent 178 peers 1
+TX AlphaEvent 179 peers 1
+TX AlphaEvent 180 peers 1
+TX AlphaEvent 181 peers 1
+TX AlphaEvent 182 peers 1
+TX AlphaEvent 183 peers 1
+TX AlphaEvent 184 peers 1
+TX AlphaEvent 185 peers 1
+TX AlphaEvent 186 peers 1
+TX AlphaEvent 187 peers 1
+TX AlphaEvent 188 peers 1
+TX AlphaEvent 189 peers 1
+TX AlphaEvent 190 peers 1
+TX AlphaEvent 191 peers 1
+TX AlphaEvent 192 peers 1
+TX AlphaEvent 193 peers 1
+TX AlphaEvent 194 peers 1
+TX AlphaEvent 195 peers 1
+TX AlphaEvent 196 peers 1
+TX AlphaEvent 197 peers 1
+TX AlphaEvent 198 peers 1
+TX AlphaEvent 199 peers 1
+TX AlphaEvent 200 peers 1
+TX AlphaEvent 201 peers 1
+TX AlphaEvent 202 peers 1
+TX AlphaEvent 203 peers 1
+TX AlphaEvent 204 peers 1
+TX AlphaEvent 205 peers 1
+TX AlphaEvent 206 peers 1
+TX AlphaEvent 207 peers 1
+TX AlphaEvent 208 peers 1
+TX AlphaEvent 209 peers 1
+TX AlphaEvent 210 peers 1
+TX AlphaEvent 211 peers 1
+TX AlphaEvent 212 peers 1
+TX AlphaEvent 213 peers 1
+TX AlphaEvent 214 peers 1
+TX AlphaEvent 215 peers 1
+TX AlphaEvent 216 peers 1
+TX AlphaEvent 217 peers 1
+TX AlphaEvent 218 peers 1
+TX AlphaEvent 219 peers 1
+TX AlphaEvent 220 peers 1
+TX AlphaEvent 221 peers 1
+TX AlphaEvent 222 peers 1
+TX AlphaEvent 223 peers 1
+TX AlphaEvent 224 peers 1
+TX AlphaEvent 225 peers 1
+TX AlphaEvent 226 peers 1
+TX AlphaEvent 227 peers 1
+INPUT BetaPeriodic 0101f3e5b1ff693b237d323e80000107
+OUTPUT BetaPeriodic 0101f3e5b1ff693b237d323e80002102
+START BetaPeriodic
+CALLBACK BetaPeriodic
+TX BetaPeriodic 0 peers 1
+TX BetaPeriodic 1 peers 1
+TX BetaPeriodic 2 peers 1
+TX BetaPeriodic 3 peers 1
+TX BetaPeriodic 4 peers 1
+TX BetaPeriodic 5 peers 1
+TX BetaPeriodic 6 peers 1
+TX BetaPeriodic 7 peers 1
+TX BetaPeriodic 8 peers 1
+TX BetaPeriodic 9 peers 1
+INPUT LateJoinState 0101f3e5b1ff693b237d323e80000207
+OUTPUT LateJoinState 0101f3e5b1ff693b237d323e80004202
+START LateJoinState
+CALLBACK LateJoinState
+TX LateJoinState 1 peers 1
+INPUT GapState 0101f3e5b1ff693b237d323e80000307
+OUTPUT GapState 0101f3e5b1ff693b237d323e80006302
+START GapState
+DISABLE_INPUT LateJoinState
+CALLBACK GapState
+TX GapState 1 peers 1
+CALLBACK AlphaEvent
+CALLBACK BetaPeriodic
+CALLBACK GapState
+DISABLE_INPUT AlphaEvent
+DISABLE_INPUT BetaPeriodic
+DISABLE_INPUT GapState
+DISABLE_OUTPUT AlphaEvent
+DISABLE_OUTPUT GapState
+DISABLE_OUTPUT LateJoinState
+DISABLE_OUTPUT BetaPeriodic
+DISABLE_INPUT 
+DISABLE_OUTPUT 

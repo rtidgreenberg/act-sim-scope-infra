@@ -1,0 +1,46 @@
+<dds>
+ <qos_library name="Probe">
+  <qos_profile name="Event">
+   <datawriter_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="State">
+   <datawriter_qos>
+    <topic_query_dispatch><enable>true</enable></topic_query_dispatch>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_LAST_HISTORY_QOS</kind><depth>1</depth></history>
+   </datawriter_qos>
+   <datareader_qos>
+    <durability><kind>TRANSIENT_LOCAL_DURABILITY_QOS</kind></durability>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+   </datareader_qos>
+  </qos_profile>
+  <qos_profile name="Periodic">
+   <datawriter_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datawriter_qos>
+   <datareader_qos><reliability><kind>BEST_EFFORT_RELIABILITY_QOS</kind></reliability></datareader_qos>
+  </qos_profile>
+  <qos_profile name="Bounded">
+   <datawriter_qos>
+    <reliability>
+     <kind>RELIABLE_RELIABILITY_QOS</kind>
+     <max_blocking_time><sec>0</sec><nanosec>20000000</nanosec></max_blocking_time>
+    </reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+    <protocol><rtps_reliable_writer><heartbeats_per_max_samples>1</heartbeats_per_max_samples></rtps_reliable_writer></protocol>
+    <resource_limits><max_samples>4</max_samples><max_instances>1</max_instances><max_samples_per_instance>4</max_samples_per_instance><initial_samples>4</initial_samples><initial_instances>1</initial_instances></resource_limits>
+   </datawriter_qos>
+   <datareader_qos>
+    <reliability><kind>RELIABLE_RELIABILITY_QOS</kind></reliability>
+    <history><kind>KEEP_ALL_HISTORY_QOS</kind></history>
+    <resource_limits><max_samples>4</max_samples><max_instances>1</max_instances><max_samples_per_instance>4</max_samples_per_instance><initial_samples>4</initial_samples><initial_instances>1</initial_instances></resource_limits>
+   </datareader_qos>
+  </qos_profile>
+ </qos_library>
+</dds>

@@ -1,0 +1,11 @@
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=Probe0, type_name=Type0, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/ProbeAll|MATCH STREAM] stream=Probe0
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=Probe1, type_name=Type1, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/ProbeAll|MATCH STREAM] stream=Probe1
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=Probe2, type_name=Type2, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/ProbeAll|MATCH STREAM] stream=Probe2
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED] name=Probe3, type_name=Type3, connection=lan_a
+LOCAL [/routing_services/SpikeAutoGateway/domain_routes/bridge|STREAM_DISCOVERED|/sessions/main|/auto_routes/ProbeAll|MATCH STREAM] stream=Probe3
+CAP 1225633687070 OUT Probe0 0101abc7d175f9cd5a020a3880000003
+CAP 1225633687126 START /Probe0
+CAP 1225636289218 DROP_OUT Probe0
