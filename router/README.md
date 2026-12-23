@@ -22,6 +22,9 @@ Content-Filtered Topic (CFT) enforcement.
   Each port remains attached until its own disable callback or route
   deletion. Losing a local subscriber must leave the publisher path
   running, and losing a publisher must leave the subscriber path running.
+  A hub stop releases the monitor and WAN reader state. LAN ports that
+  remain enabled keep their handles. The hub reinstalls receive filters
+  on the first pump after restart.
 
 The hub polls enabled LAN inputs on WAN activity and the 50 ms timer.
 Keep the explicit KEEP_ALL history override. After discovery, an enabled
@@ -144,6 +147,10 @@ The model uses the same publication and subscription batches as `GatewayControl`
 To change a single topic, send a one-entry batch with `replace_all=false`.
 With `replace_all=true`, omitted topics are disabled, including topics discovered
 later. Rules for named topics not yet discovered are staged until registration.
+For a listed topic, an empty channel or audience preserves the prior
+selection, including before discovery. The enabled flag and subscription
+source selection are explicit on each update. Empty topic names and
+publication rates below `-1` reject the batch.
 If type validation, policy validation or reader configuration fails, the
 gateway discards the new endpoint and any new type or policy entries.
 If a WAN filter update fails, the gateway attempts to restore all six
@@ -153,7 +160,11 @@ full update clears the diagnostic.
 Publication and subscription updates share a topic's WAN channel.
 Clear a positive publication rate cap before selecting an Event channel
 or set `min_separation_ms=0` in the same publication update. A value of
-`-1` retains the existing cap. A conflicting batch is rejected.
+`-1` retains the existing cap. If a staged subscription selects an Event
+channel and a publication requests a positive cap, the gateway rejects
+whichever update introduces the conflict, even before discovery. The
+previously accepted policy stays in effect. Channels that depend on LAN
+discovery are checked again at registration.
 
 For live publication changes the gateway saves the affected LAN reader
 QoS, sets the new rates and then installs the WAN filters and model.

@@ -30,6 +30,20 @@ across forced termination; use the owned harness lifecycle for cleanup.
 
 ## Active work handoff: two-topic WAN refactor (2026-11-09)
 
+**2026-12-23 standalone processor review complete.**
+[Review results](../docs/gateway-processor-simplification-plan.md#g-final-standalone-processor-review-december-23-2026)
+cover staged policy retention, invalid rate rejection and LAN ownership
+across hub stops. Flush stdout after the gateway startup log so the
+launcher sees readiness without changing host buffering. A fresh build
+passed 1 C++ target and all 106 Python tests including 5 live missions
+and 10 live UI tests. After restart, allow for peer convergence and
+check session IDs. All 42 directions recovered. Fleet removed.
+After that fleet run, fixed discovery-order dependence for staged
+Event subscriptions and positive publication caps. The conflicting
+batch is rejected. The C++ target and 88 backend and native tests
+passed on the fix. Next, characterize sustained load and requalify the release build.
+No deployment.
+
 **2026-12-22 default PlatformStatus example.**
 Use a 2 Hz simulator source with the original 1000 ms gateway cap.
 Keep the 50 ms hub timer. The [rate comparison](../docs/gateway-processor-simplification-plan.md#december-22-decision--demonstrate-downsampling)

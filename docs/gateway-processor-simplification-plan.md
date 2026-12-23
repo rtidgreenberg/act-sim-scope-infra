@@ -434,3 +434,78 @@ cases without skips. Only Platform_30 changed session on managed restart.
 It retained 1000 ms separation and resumed at 1.995 Hz sent and 0.999 Hz
 received over the last ten observations. All seven gateways were healthy
 and all 42 peer directions were alive before owned teardown. No deployment.
+
+## G. Final standalone processor review, December 23, 2026
+
+Reviewed hub and LAN ownership, forwarding and lifecycle dispatch, policy
+registration, live reader updates, filter rollback and status reporting.
+Keep the 50 ms pump, six channels, per-instance selection, writer-local
+handle cache and existing synchronization. No change to schema or XML.
+
+* A second update before discovery could replace a staged channel,
+  audience and rate with empty fields and `-1`. The regression failed
+  on the original model. Listed rules now retain these fields across
+  patches and replacements. Omitted staged rules are removed on replacement.
+  Source selection and enabled state still follow the latest request.
+* Reject empty topic names, rates below `-1` and explicit staged Event
+  channels with positive rates. When the channel depends on discovery,
+  validate again at registration. Rejected batches leave prior state intact.
+* Hub STOP used to clear endpoint maps while LAN processors retained their
+  attachment names. Each LAN port now releases its own endpoint and RX
+  keys. Hub STOP resets WAN admission counters and filter state. The first
+  subsequent pump refreshes filters. The plugin also leaves stdout buffering
+  to its host.
+
+Private Connext 7.7 verification passed one C++ target, five launcher tests,
+three configuration tests and two native gateway cases without skips.
+The native RPC test verified that rejecting `-2` preserved a 125 ms cap.
+A separate diagnostic build invoked hub STOP and START from a callback
+with enabled LAN endpoints. Reader/writer counts survived all three
+cycles (1/0, 0/1 and 3/2) and the forwarding test passed. This exercises
+the callback handlers directly. Routing Service administration sequencing
+remains unverified. The regular build contained no probe.
+
+Evidence is in `debug/test_reports/gateway_review_20261223.SjFcbTmL/`.
+
+### Full suite and live mesh follow-up
+
+The first fleet produced routing snapshots on all seven nodes but the
+launcher timed out waiting for `rs.gateway.started` in redirected logs.
+Flushing stdout once after this message preserved the host buffering
+policy and passed both a two-node smoke test and seven-node startup.
+
+Private run `container-20261223T125123-2466589` passed one C++ target
+and all 106 Python tests with no skips. These included 88 backend and
+native tests, three offline browser tests, five live missions and ten
+live UI tests. Radio isolation passed on all seven interfaces. The
+blackout case detected WAN loss and verified mission recovery separately.
+
+Immediately after the UI restart test, Platform_31 and Platform_32 still
+reported Platform_30's old session as degraded. At the recheck 12 seconds
+later all six observers agreed on its new session and all 42 directions
+were healthy. This observation does not establish a recovery deadline.
+The WAN monitor matched 542/542 settled deliveries before the missions
+and 558/558 after recovery in separate 30-second windows. These counts
+cover router-to-router delivery only and exclude the deliberate outage.
+
+Evidence is in `debug/test_reports/gateway_suite_20261223.jITsNQiC/`.
+The fleet was removed. No deployment was performed. Next, measure CPU,
+memory, latency, throughput and queue growth under sustained load, then
+requalify the release build.
+
+### Staged Event channel conflict after fleet verification
+
+A private probe staged a 250 ms High_Periodic publication and a High_Event
+subscription for the same topic. Both requests succeeded. Publisher-first
+discovery then failed to register the subscriber, while subscriber-first
+discovery silently moved both directions to High_Periodic.
+
+Validation now rejects the second conflicting batch and preserves the
+first policy. A blank publication channel also inherits a registered
+subscription's channel during validation. The new regression failed before
+the fix and passed afterward for both request orders and discovery orders.
+It also covers partial discovery and clearing the cap before switching to
+Event. The C++ target and 88 backend and native tests passed. The live
+mesh and browser results above predate this follow-up.
+
+Evidence is in `debug/test_reports/gateway_policy_20261223.VoNSB7cU/`.

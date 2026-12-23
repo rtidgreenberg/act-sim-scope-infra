@@ -207,14 +207,14 @@ public:
         if (model_.config.monitoring) {
             monitor_.reset(new GatewayMonitor(route, model_, codec_, ports));
         }
-        // Line-buffer stdout so redirected container log files flush promptly.
-        std::setvbuf(stdout, nullptr, _IOLBF, 0);
         rti::routing::Logger::instance().warn(
                 ("event=rs.gateway.started node=" + model_.config.router_name
                  + " lan=" + lan_name + " wan=" + wan_name
                  + " mode=" + std::string(monitor_ ? "mesh" : "data_plane_only")
                   + " auto_discover=auto_topic_route")
                         .c_str());
+        // The mesh launcher waits for this line in the redirected router log.
+        std::fflush(stdout);
     }
 
     /**
@@ -278,15 +278,15 @@ public:
         return topic;
     }
 
-    /// Tear down `GatewayMonitor` and release all cached LAN reader/writer handles.
+    /// STOP belongs to the hub. A surviving LAN route may never see another
+    /// enable callback, so only its own detach can release its endpoints and keys.
     void stop_hub()
     {
         monitor_.reset();
-        ports.inputs.clear();
-        ports.outputs.clear();
         ports.installed_filters.clear();
-        lan_handle_ = dds::core::InstanceHandle::nil();
-        rx_handles_.clear();
+        admission_.clear();
+        replaceable_loss_reported_.clear();
+        needs_filter_refresh_ = true;
     }
 
 private:
@@ -315,7 +315,7 @@ private:
     // LAN enable callbacks can precede hub start. All must share the status writer's participant.
     void check_lan(const dds::domain::DomainParticipant &participant, const std::string &port) const
     {
-        if (lan_handle_ != dds::core::InstanceHandle::nil()
+        if ((!ports.installed_filters.empty() || !ports.inputs.empty() || !ports.outputs.empty())
             && participant.instance_handle() != lan_handle_)
             throw std::runtime_error("LAN participant mismatch: " + port);
     }
