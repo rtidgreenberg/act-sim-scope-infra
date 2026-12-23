@@ -237,6 +237,7 @@ class GatewayProcessorE2ETests(unittest.TestCase):
                 # A channel-only patch must not move a throttled reader onto Event.
                 for rate, channel, accepted, expected in (
                     (125, "", True, 125),
+                    (-2, "", False, 125),
                     (-1, "High_Event", False, 125),
                     (0, "", True, 0),
                 ):

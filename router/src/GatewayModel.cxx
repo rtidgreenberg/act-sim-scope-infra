@@ -32,6 +32,37 @@ const std::string low_event = "Low_Event";
 const std::string low_state = "Low_State";
 const std::string low_periodic = "Low_Periodic";
 
+// A replacement discards only omitted rules. Named topics still honor
+// the same "unchanged" fields before and after discovery.
+template <typename Rule>
+void discard_omitted(std::map<std::string, Rule> &pending, const std::vector<Rule> &batch)
+{
+    if (pending.empty())
+        return;
+    std::set<std::string> names;
+    for (const auto &item : batch)
+        names.insert(item.topic_name);
+    for (auto it = pending.begin(); it != pending.end();) {
+        if (!names.count(it->first))
+            it = pending.erase(it);
+        else
+            ++it;
+    }
+}
+
+template <typename Rule>
+Rule &stage_policy(std::map<std::string, Rule> &pending, const Rule &item)
+{
+    auto entry = pending.emplace(item.topic_name, item);
+    auto &rule = entry.first->second;
+    rule.enabled = item.enabled;
+    if (!item.wan_channel.empty())
+        rule.wan_channel = item.wan_channel;
+    if (!item.audience_scope.empty())
+        rule.audience_scope = item.audience_scope;
+    return rule;
+}
+
 void validate_channel(const std::string &channel)
 {
     const auto &channels = GatewayModel::wan_channels();
@@ -412,13 +443,29 @@ const std::string &GatewayModel::channel(const std::string &topic) const
 // channels so oversized or malformed filters fail before mutating `this`.
 void GatewayModel::validate_interests() const
 {
+    const auto validate_rate = [this](const std::string &name, const std::string &tx_channel, int64_t ms) {
+        if (ms <= 0)
+            return;
+        // A staged subscription can select the shared channel after TX
+        // attaches. Reject that conflict before discovery order matters.
+        const auto rx = pending_subscriptions_.find(name);
+        if (is_event_channel(tx_channel)
+            || (rx != pending_subscriptions_.end() && is_event_channel(rx->second.wan_channel)))
+            throw std::runtime_error("TimeBasedFilter is not supported on Event topic: " + name);
+    };
+    // A blank TX channel inherits the channel of an already registered RX.
+    // Otherwise registration resolves the LAN delivery family.
+    for (const auto &entry : pending_publications_) {
+        const auto &rule = entry.second;
+        const auto &selected = rule.wan_channel.empty() && channels_.count(entry.first)
+                ? channel(entry.first) : rule.wan_channel;
+        validate_rate(entry.first, selected, rule.min_separation_ms);
+    }
     std::vector<router::WanInterest> active;
     for (const auto &topic : publications_) {
         // Both policy directions can change the shared channel. Check the
         // final batch, including rates retained by an unchanged (-1) patch.
-        if (tx_min_separation_ms(topic.first) && is_event_channel(channel(topic.first)))
-            throw std::runtime_error(
-                    "TimeBasedFilter is not supported on Event topic: " + topic.first);
+        validate_rate(topic.first, channel(topic.first), tx_min_separation_ms(topic.first));
         if (topic.second.enabled)
             active.push_back(topic.second.interest);
     }
@@ -544,6 +591,8 @@ bool GatewayModel::apply_topic_policy(
         bool is_tx,
         bool enabled)
 {
+    if (topic.empty())
+        throw std::runtime_error("topic_name is required");
     if (!channel.empty())
         validate_channel(channel);
     auto &table = is_tx ? publications_ : subscriptions_;
@@ -568,6 +617,8 @@ bool GatewayModel::apply_topic_policy(
 
 bool GatewayModel::apply_publication(const GatewayPublication &item)
 {
+    if (item.min_separation_ms < -1)
+        throw std::runtime_error("min_separation_ms must be -1 or nonnegative");
     if (!apply_topic_policy(item.topic_name, item.wan_channel,
                             item.audience_scope, true, item.enabled))
         return false;
@@ -586,14 +637,16 @@ std::map<std::string, uint32_t> GatewayModel::apply_publications(
     auto next = *this;
     if (replace_all) {
         next.publications_replace_all_ = true;
-        next.pending_publications_.clear();
+        discard_omitted(next.pending_publications_, pubs);
         for (auto &entry : next.publications_)
             entry.second.enabled = false;
     }
     std::map<std::string, uint32_t> rate_changes;
     for (const auto &item : pubs) {
         if (!next.apply_publication(item)) {
-            next.pending_publications_[item.topic_name] = item;
+            auto &rule = stage_policy(next.pending_publications_, item);
+            if (item.min_separation_ms != -1)
+                rule.min_separation_ms = item.min_separation_ms;
         } else if (item.min_separation_ms >= 0) {
             rate_changes[item.topic_name] = static_cast<uint32_t>(item.min_separation_ms);
         }
@@ -629,14 +682,17 @@ void GatewayModel::apply_subscriptions(
     auto next = *this;
     if (replace_all) {
         next.subscriptions_replace_all_ = true;
-        next.pending_subscriptions_.clear();
+        discard_omitted(next.pending_subscriptions_, subs);
         next.source_filters_.clear();
         for (auto &entry : next.subscriptions_)
             entry.second.enabled = false;
     }
     for (const auto &item : subs) {
-        if (!next.apply_subscription(item))
-            next.pending_subscriptions_[item.topic_name] = item;
+        if (!next.apply_subscription(item)) {
+            auto &rule = stage_policy(next.pending_subscriptions_, item);
+            rule.all_sources = item.all_sources;
+            rule.source_nodes = item.source_nodes;
+        }
     }
     next.validate_interests();
     *this = std::move(next);

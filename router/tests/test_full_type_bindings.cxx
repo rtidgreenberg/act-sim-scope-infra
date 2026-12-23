@@ -88,6 +88,113 @@ static void check_registration(
     check(inputs.at(topic.name) == 6 && model.config.routes.size() == 1);
 }
 
+static void check_pending_patches(const Properties &properties)
+{
+    act_rs::GatewayModel model(properties);
+    GatewayPublication pub;
+    pub.topic_name = "LatePublisher";
+    pub.enabled = false;
+    pub.wan_channel = "High_Periodic";
+    pub.audience_scope = "control";
+    pub.min_separation_ms = 250;
+    model.apply_publications({ pub }, false);
+    pub.enabled = true;
+    pub.wan_channel.clear();
+    pub.audience_scope.clear();
+    pub.min_separation_ms = -1;
+    model.apply_publications({ pub }, false);
+    pub.wan_channel = "High_Event";
+    rejected([&] { model.apply_publications({ pub }, false); });
+    pub.wan_channel.clear();
+    model.apply_publications({ pub }, true);
+    check(model.register_discovered_topic(pub.topic_name, "Periodic", true));
+    check(model.channel(pub.topic_name) == "High_Periodic");
+    check(model.tx_min_separation_ms(pub.topic_name) == 250);
+    check(model.metadata(pub.topic_name).control);
+
+    GatewaySubscription sub;
+    sub.topic_name = "LateSubscriber";
+    sub.enabled = sub.all_sources = true;
+    sub.wan_channel = "Low_State";
+    sub.audience_scope = "teams";
+    model.apply_subscriptions({ sub }, false);
+    sub.wan_channel.clear();
+    sub.audience_scope.clear();
+    sub.all_sources = false;
+    sub.source_nodes.push_back("Control_20");
+    model.apply_subscriptions({ sub }, false);
+    model.apply_subscriptions({ sub }, true);
+    check(model.register_discovered_topic(sub.topic_name, "Periodic", false));
+    check(model.channel(sub.topic_name) == "Low_State");
+    check(model.subscriptions().at(sub.topic_name).audience == "teams");
+    check(model.allowed_sources(sub.topic_name).count("Control_20") == 1);
+
+    pub.min_separation_ms = -2;
+    rejected([&] { model.apply_publications({ pub }, false); });
+    pub.topic_name = "Undiscovered";
+    rejected([&] { model.apply_publications({ pub }, false); });
+    pub.min_separation_ms = 0;
+    pub.topic_name.clear();
+    rejected([&] { model.apply_publications({ pub }, true); });
+    sub.topic_name.clear();
+    rejected([&] { model.apply_subscriptions({ sub }, true); });
+    check(model.publications().at("LatePublisher").enabled);
+    check(model.subscriptions().at("LateSubscriber").enabled);
+}
+
+static void check_staged_rate_conflicts(const Properties &properties)
+{
+    GatewayPublication pub{};
+    pub.topic_name = "SharedTopic";
+    pub.enabled = true;
+    pub.wan_channel = "High_Periodic";
+    pub.min_separation_ms = 250;
+    GatewaySubscription sub{};
+    sub.topic_name = pub.topic_name;
+    sub.enabled = sub.all_sources = true;
+    sub.wan_channel = "High_Event";
+
+    // A rejected replacement must preserve the first rule and leave
+    // default enablement intact for the other direction.
+    for (bool publish_first : { true, false }) {
+        act_rs::GatewayModel model(properties);
+        if (publish_first) {
+            model.apply_publications({ pub }, false);
+            rejected([&] { model.apply_subscriptions({ sub }, true); });
+        } else {
+            model.apply_subscriptions({ sub }, false);
+            rejected([&] { model.apply_publications({ pub }, true); });
+        }
+        for (bool tx_first : { true, false }) {
+            auto discovered = model;
+            for (bool tx : { tx_first, !tx_first })
+                check(discovered.register_discovered_topic(pub.topic_name, "Periodic", tx));
+            check(discovered.channel(pub.topic_name) ==
+                    (publish_first ? "High_Periodic" : "High_Event"));
+            check(discovered.tx_min_separation_ms(pub.topic_name) == (publish_first ? 250u : 0u));
+            check(discovered.publications().at(pub.topic_name).enabled);
+            check(discovered.subscriptions().at(pub.topic_name).enabled);
+        }
+    }
+
+    act_rs::GatewayModel tx(properties);
+    tx.register_discovered_topic(pub.topic_name, "Periodic", true);
+    tx.apply_publications({ pub }, false);
+    rejected([&] { tx.apply_subscriptions({ sub }, false); });
+    pub.min_separation_ms = 0;
+    tx.apply_publications({ pub }, false);
+    tx.apply_subscriptions({ sub }, false);
+    check(tx.register_discovered_topic(pub.topic_name, "Periodic", false));
+    check(tx.channel(pub.topic_name) == sub.wan_channel);
+
+    act_rs::GatewayModel rx(properties);
+    rx.register_discovered_topic(pub.topic_name, "Periodic", false);
+    rx.apply_subscriptions({ sub }, false);
+    pub.wan_channel.clear();
+    pub.min_separation_ms = 250;
+    rejected([&] { rx.apply_publications({ pub }, false); });
+}
+
 static void check_rate_rollback()
 {
     struct Reader {
@@ -211,6 +318,8 @@ int main(int argc, char **argv)
         check_registration(model, codec, types);
         check_filter_rollback(model);
         check_rate_rollback();
+        check_pending_patches(properties);
+        check_staged_rate_conflicts(properties);
         codec.register_dynamic_type("DeviceCommands", "DeviceCommand", types->type("DeviceCommand"));
         codec.register_dynamic_type("DeviceUpdates", "DeviceStatus", types->type("DeviceStatus"));
         for (bool tx : { true, false }) {
